@@ -1,0 +1,70 @@
+SDK NVIDIA pour PSRemote
+========================
+
+Ce dossier reçoit les SDK propriétaires de NVIDIA. Ils ne sont jamais
+redistribués avec le code source de PSRemote : chacun les obtient soi-même
+et accepte la licence « NVIDIA RTX SDKs License ».
+
+RTX Video SDK (RTX Video Super Resolution + RTX Video HDR)
+----------------------------------------------------------
+Téléchargement (compte NVIDIA Developer gratuit requis) :
+  https://developer.nvidia.com/rtx-video-sdk/getting-started
+
+Dépose l'archive telle quelle dans ce dossier :
+  third_party\nvidia\RTX_Video_SDK_v1.1.0.zip
+puis lance scripts\fetch-deps.ps1 (ou scripts\build.ps1), qui la décompresse dans :
+  third_party\nvidia\RTXVideoSDK\
+
+Avec ce SDK, PSRemote pilote lui-même RTX Video Super Resolution : le niveau
+de qualité (1 à 4, Ultra par défaut) se règle dans l'application et le
+résultat ne dépend d'aucun réglage du pilote. Il faut une carte RTX et un
+pilote 550.50 ou plus récent. L'image peut lui être confiée en 8 ou en 10 bits
+par couleur ; elle doit être SDR (un flux HDR gardé en HDR passe par le filtre
+Lanczos).
+
+Le même SDK apporte RTX Video HDR (nvngx_truehdr.dll) : une image SDR, une
+fois agrandie, est transformée en image HDR10 pour un écran en mode HDR. Le
+contraste, la saturation, la luminosité moyenne et la luminosité maximale se
+règlent dans l'application (Image et 4K > HDR).
+
+Sans ce SDK, PSRemote se rabat sur la super résolution appliquée par le pilote
+(à activer dans l'application NVIDIA : Système > Vidéo > Super résolution RTX
+Video), puis sur son filtre Lanczos.
+
+DLSS SDK (mode DLSS, expérimental)
+----------------------------------
+Dépôt public de NVIDIA, sans compte :
+  https://github.com/NVIDIA/DLSS
+
+scripts\fetch-deps.ps1 en récupère le nécessaire (en-têtes, bibliothèque NGX,
+nvngx_dlss.dll, guide de programmation) dans :
+  third_party\nvidia\DLSS\
+et vérifie que nvngx_dlss.dll est bien signée par NVIDIA. Pour s'en passer :
+scripts\fetch-deps.ps1 -NoDlss.
+
+Avec ce SDK, PSRemote propose la méthode « DLSS » : DLSS 4.5 (modèles L et M)
+ou DLSS 4 (modèle K).
+
+DLSS assemble plusieurs images successives et a besoin, pour cela, du
+mouvement de chaque pixel. Un jeu le lui fournit ; un flux vidéo ne le contient
+pas. PSRemote l'estime donc lui-même, sur la carte graphique, à partir des
+images reçues (app\src\render\MotionEstimator.cpp). Conséquences :
+
+  - DLSS n'est affiché que là où ce mouvement est fiable. Dans les zones
+    immobiles (menus, texte, HUD) et là où le mouvement est incertain, c'est
+    RTX Video Super Resolution, ou Lanczos, qui est montré : sans mouvement,
+    DLSS n'a rien à assembler et rend une image plus molle ;
+  - le modèle L est le choix par défaut, parce qu'il supporte le mieux un
+    mouvement estimé. Le modèle K (DLSS 4) exige un mouvement juste à quelques
+    centièmes de pixel près et a tendance à baver sur un flux vidéo ;
+  - le mode reste expérimental : RTX Video Super Resolution est la technique
+    que NVIDIA a conçue pour la vidéo, et le choix « Automatique » la préfère.
+
+Quand les deux SDK sont présents, c'est la bibliothèque NGX du DLSS SDK (la
+plus récente) qui sert aux deux.
+
+Usage personnel
+---------------
+Une version de PSRemote compilée avec l'un de ces SDK contient du code NVIDIA
+non libre : elle est faite pour ton usage personnel, pas pour être
+redistribuée.

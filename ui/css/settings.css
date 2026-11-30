@@ -1,0 +1,174 @@
+/* Settings rows and groups (shared by Settings, Image, Profiles and Appearance). */
+
+.set-layout {
+  display: grid;
+  grid-template-columns: 24rem minmax(0, 1fr);
+  gap: var(--gap);
+  align-items: start;
+}
+.set-nav {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  padding: 0.8rem;
+  border: var(--tile-border) solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.set-nav .navlink { justify-content: flex-start; gap: 1.2rem; padding: 0 1.2rem; }
+.set-nav .navlink > span { overflow: hidden; text-overflow: ellipsis; }
+.set-nav .navlink[aria-current="page"] { background: var(--surface-3); color: var(--ink); font-weight: 600; }
+.set-nav .navlink[aria-current="page"] > .icon { color: var(--accent-text-2, var(--accent-text)); }
+.set-nav-sep { height: 1px; margin: 0.6rem 1.2rem; background: var(--line); }
+.set-content { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.set-layout--overview { grid-template-columns: minmax(0, 1fr); }
+@container main (min-width: 92rem) {
+  .set-essentials { display: grid; grid-template-columns: 1.25fr 1fr; align-items: start; }
+  .set-essentials > :first-child { grid-row: span 2; }
+}
+.set-search { flex: 1 1 28rem; max-width: 40rem; }
+/* The switch of the view and the search box side by side while there is room. */
+.page-head-actions:has(> .set-search) { flex: 1 1 54rem; }
+.set-search .input { background: var(--surface); }
+.set-search .input:hover:not(:disabled) { background: var(--surface); border-color: var(--line-strong); }
+
+@container main (max-width: 88rem) {
+  .set-layout { grid-template-columns: minmax(0, 1fr); }
+  .set-nav { position: static; flex-direction: row; flex-wrap: wrap; }
+  .set-nav .navlink { padding: 0 1.4rem 0 1.2rem; }
+  .set-nav-sep { display: none; }
+}
+
+/* The switch between the simple view and the advanced one, in a page header. */
+.set-advanced { display: inline-flex; align-items: center; gap: 1rem; min-height: var(--hit); padding: 0 0.4rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
+/* What the simple view leaves out of a page, with the way to see it. */
+.set-more { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.6rem 1rem; margin: 0; padding: 0.4rem 1.2rem 1.2rem; color: var(--ink-2); font-size: var(--fs-sm); }
+.set-more > .icon { color: var(--ink-3); }
+/* A line computed for one setting (what the display allows...), under its help. */
+.set-info { color: var(--ink); font-size: var(--fs-sm); font-weight: 500; max-width: 68rem; }
+.set-info--warn { color: var(--warn-fg); }
+.set-row[data-off="true"] .set-info { color: var(--ink-3); }
+
+.set-section-head { display: flex; flex-direction: column; gap: 0.4rem; padding: 0.4rem 0.4rem 0; }
+.set-section-title { font-size: 2.6rem; }
+
+.set-group { gap: 0.4rem; }
+.set-group-title { margin-bottom: 0.4rem; }
+.set-list { display: flex; flex-direction: column; }
+.set-list > .set-row + .set-row,
+.set-list > .set-row + .notice,
+.set-list > .notice + .set-row { border-top: 1px var(--rule-style) var(--line); }
+.set-list > .notice { margin-block: 0.8rem; }
+
+.set-row {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem 2.4rem;
+  min-height: calc(var(--hit) + 2rem);
+  padding: 1rem 0;
+  scroll-margin: 12rem;
+}
+.set-row--stacked { flex-direction: column; align-items: stretch; }
+.set-row--stacked > .set-text { flex: 0 0 auto; }
+.set-row--stacked > .set-ctl { justify-content: flex-start; max-width: none; flex: 0 0 auto; }
+.set-row--highlight { animation: set-flash 1.8s var(--ease) 1; border-radius: var(--r-md); }
+@keyframes set-flash {
+  0%, 60% { background: var(--accent-soft); box-shadow: 0 0 0 0.8rem var(--accent-soft); }
+  100% { background: transparent; box-shadow: 0 0 0 0.8rem transparent; }
+}
+:root[data-motion="none"] .set-row--highlight { animation: none; outline: 0.2rem solid var(--accent-text); outline-offset: 0.6rem; }
+
+.set-text { display: flex; flex-direction: column; gap: 0.3rem; flex: 1 1 28rem; min-width: 0; }
+label.set-text { cursor: pointer; }
+.set-label { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; font-weight: 600; }
+.set-help { color: var(--ink-2); font-size: var(--fs-sm); max-width: 68rem; }
+.set-note { display: inline-flex; align-items: baseline; gap: 0.6rem; color: var(--warn-fg); font-size: var(--fs-sm); font-weight: 500; }
+.set-row[data-off="true"] .set-label > span:first-child,
+.set-row[data-off="true"] .set-help { color: var(--ink-3); }
+
+.set-ctl {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.8rem;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 56%;
+}
+.set-ctl > .field { flex: 1 1 auto; min-width: 0; }
+.set-slider { display: flex; align-items: center; gap: 1.2rem; min-width: 0; flex: 1 1 26rem; }
+.set-slider > .slider { flex: 1 1 14rem; min-width: 12rem; width: 22rem; }
+.set-value { flex: none; min-width: 7.2rem; text-align: right; font-weight: 600; white-space: nowrap; }
+/* The value of a slider as a field to type in (items with "entry"). */
+.set-entry { display: inline-flex; align-items: center; gap: 0.7rem; flex: none; }
+.set-entry-input { width: 13rem; padding: 0 1.2rem; text-align: right; font-weight: 600; }
+.set-entry-input::placeholder { font-weight: 500; }
+.set-entry-unit { color: var(--ink-2); font-weight: 600; white-space: nowrap; }
+/* What the default profile asks for, under its choice. */
+.set-profile-info { flex-wrap: wrap; }
+.set-profile-info .set-text { flex: 1 1 30rem; }
+.set-profile-info .set-ctl { flex: 0 0 auto; max-width: none; margin-left: auto; }
+.set-path { display: flex; align-items: flex-start; gap: 0.8rem; flex: 1 1 auto; min-width: 0; }
+.set-path > .field { flex: 1 1 auto; }
+.set-reset { color: var(--ink-3); }
+
+.hotkey { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0.6rem 1rem; }
+.hotkey-btn { min-width: 14rem; }
+.hotkey-btn .kbd { border-color: transparent; padding: 0; font-size: 1.3rem; color: inherit; }
+
+/* Keyboard keys and controller buttons: a grid of small "name + control" cells. */
+.set-ctl:has(> .keymap), .set-ctl:has(> .padmap) { align-items: flex-start; }
+.set-ctl > .keymap, .set-ctl > .padmap { flex: 1 1 auto; min-width: 0; }
+.keymap { display: flex; flex-direction: column; gap: 1.6rem; }
+.keymap-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(21rem, 1fr));
+  gap: 0.8rem 1.2rem;
+}
+.keymap-title { grid-column: 1 / -1; }
+.keymap-cell, .padmap-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.2rem;
+  min-height: var(--hit);
+  padding: 0.4rem 0.4rem 0.4rem 1.2rem;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.keymap-cell.is-changed, .padmap-cell.is-changed { border-color: var(--accent-text); }
+.keymap-name, .padmap-name { min-width: 0; font-size: var(--fs-sm); font-weight: 500; overflow-wrap: anywhere; }
+.keymap-key { flex: none; min-width: 9.6rem; justify-content: center; }
+/* At rest the key looks like a key cap, so the cell reads "this part: that key". */
+.keymap .keymap-key[aria-pressed="false"]:not(:disabled) {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  box-shadow: 0 0.2rem 0 var(--line);
+}
+.keymap-key .kbd { border-color: transparent; padding: 0; font-size: 1.3rem; color: inherit; }
+.keymap-hint { margin: 0; }
+.padmap {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(27rem, 1fr));
+  gap: 0.8rem 1.2rem;
+}
+/* Short names ("Flèche haut") stay on one line; only the long ones wrap. */
+.padmap-name { flex: 1 1 auto; min-width: 7rem; overflow-wrap: normal; }
+.padmap-cell > .icon { flex: none; color: var(--ink-3); }
+/* One width for every choice, wide enough for the longest name at the smaller size. */
+.padmap-cell > .select { flex: 0 0 14.5rem; width: 14.5rem; font-size: var(--fs-sm); }
+/* A button left as it is stays quiet; the ones that were changed stand out. */
+.padmap-cell:not(.is-changed) .select-value { color: var(--ink-2); font-weight: 400; }
+
+@container (max-width: 56rem) {
+  .set-row { flex-direction: column; align-items: stretch; }
+  .set-row > .set-text { flex: 0 0 auto; }
+  .set-ctl { justify-content: flex-start; max-width: none; }
+  .set-row:has(.switch) { flex-direction: row; align-items: center; }
+  .set-row:has(.switch) > .set-text { flex: 1 1 0; }
+  .set-row:has(.switch) > .set-ctl { flex: none; }
+  .set-value { text-align: left; }
+}

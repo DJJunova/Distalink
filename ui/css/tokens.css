@@ -1,0 +1,190 @@
+/* Design tokens.
+   - 1rem = 10px at 100 % interface scale (see --ui-scale), so every size follows the scale.
+   - Colours use light-dark(): the scheme is set on #app (never on <html>, which must stay
+     transparent for the native video) and on tiles that carry their own tone.
+   - Values written by js/lib/appearance.js at runtime are marked "(js)". */
+
+:root {
+  --ui-scale: 1;                         /* (js) 0.9 .. 1.3 */
+  font-size: calc(10px * var(--ui-scale));
+
+  /* ---- palette "bento": cool grey ground, white tiles ---- */
+  --ground: light-dark(#ECEEF2, #0B0D11);
+  --surface: light-dark(#FFFFFF, #15191F);
+  --surface-2: light-dark(#F5F6F8, #1E232B);
+  --surface-3: light-dark(#E8EBF0, #29303A);
+  --ink: light-dark(#101418, #F1F3F6);
+  --ink-2: light-dark(#4A5361, #B6BDC8);
+  --ink-3: light-dark(#5F6877, #98A1AE);
+  --line: light-dark(#DDE1E7, #2A313B);
+  --line-strong: light-dark(#5F6877, #6B7483);
+  --tile-border: 0px;
+  --rule-style: solid;
+  --label-case: none;
+  --label-tracking: 0;
+  --label-font: var(--font-body);
+  --label-size: 1.5rem;
+
+  /* ---- status (reserved: never used as decoration) ---- */
+  --ok: light-dark(#0F7B4F, #57D08C);
+  --ok-bg: light-dark(#DCF5E9, #12352A);
+  --ok-fg: light-dark(#0B5F3E, #8BE4B6);
+  --warn: light-dark(#B45309, #F6C566);
+  --warn-bg: light-dark(#FCEFD0, #3A2F14);
+  --warn-fg: light-dark(#7A4300, #F6C566);
+  --bad: light-dark(#C53030, #FF8A8A);
+  --bad-bg: light-dark(#FBE3E3, #3F1D1D);
+  --bad-fg: light-dark(#A32020, #FFA3A3);
+  --shadow-color: light-dark(rgb(16 20 24 / 0.16), rgb(0 0 0 / 0.6));
+  --scrim: light-dark(rgb(16 20 24 / 0.42), rgb(0 0 0 / 0.62));
+
+  /* ---- accent and hero (js) ---- */
+  --accent: #4B3FE4;                     /* primary buttons; re-scoped inside toned tiles */
+  --on-accent: #FFFFFF;
+  --accent-fill: #4B3FE4;                /* the accent itself, never re-scoped */
+  --on-accent-fill: #FFFFFF;
+  --on-accent-2: #D9D6FA;
+  --accent-ctl: #5D52E7;
+  --accent-ctl-2: #6C62E9;
+  --accent-line: #8F87EE;
+  --accent-scheme: dark;
+  --accent-text: #4B3FE4;                /* accent made readable on --surface */
+  --accent-text-2: #4B3FE4;              /* ... and on --surface-2 */
+  --accent-soft: color-mix(in oklab, var(--accent-fill) 13%, var(--surface));
+  --hero-bg: #101418;
+  --hero-fg: #F3F5F8;
+  --hero-fg-2: #B6BDC8;
+  --hero-ctl: #1C222B;
+  --hero-ctl-2: #272E38;
+  --hero-line: #4A5361;
+  --hero-line-strong: #6B7483;
+  --hero-scheme: dark;
+  --hero-primary-bg: #4B3FE4;
+  --hero-primary-fg: #FFFFFF;
+  --hero-accent-text: #A9A3F5;
+  --focus: var(--accent-text);
+
+  /* ---- shape (js: --radius) ---- */
+  --radius: 2.8rem;
+  --r-tile: var(--radius);
+  --r-lg: calc(var(--radius) * 0.72);
+  --r-md: calc(var(--radius) * 0.5);
+  --r-sm: calc(var(--radius) * 0.36);
+  --r-pill: calc(var(--radius) * 0.6);
+
+  /* ---- density ---- */
+  --gap: 1.6rem;
+  --pad: 2.8rem;
+  --pad-sm: 2rem;
+  --ctl-h: 4.4rem;
+  --row-h: 4.8rem;
+  --fs: 1.4rem;
+  --fs-sm: 1.3rem;
+  --fs-xs: 1.2rem;
+
+  /* ---- type (js) ---- */
+  --font-body: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+  --font-num: var(--font-display);
+  --num-features: normal;
+  --num-tracking: -0.04em;
+  --num-scale: 1;
+  --display-weight: 700;
+  --display-tracking: -0.03em;
+
+  /* ---- motion ---- */
+  --dur-1: 120ms;
+  --dur-2: 220ms;
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --shift: 0.8rem;
+
+  /* ---- background (js) ---- */
+  --bg-image: none;
+  --bg-dim: 0;
+
+  --sbw: 10px;                           /* scrollbar width, see base.css */
+}
+
+/* ---- palette "carbone": neutral graphite, hairline borders ---- */
+:root[data-palette="carbone"] {
+  --ground: light-dark(#EEEFF1, #0B0C0E);
+  --surface: light-dark(#FFFFFF, #131519);
+  --surface-2: light-dark(#F3F4F6, #191C21);
+  --surface-3: light-dark(#E7E9EC, #22262D);
+  --ink: light-dark(#14161A, #ECEDEF);
+  --ink-2: light-dark(#4B515B, #A7ADB7);
+  --ink-3: light-dark(#626973, #8A919C);
+  --line: light-dark(#D8DBE0, #24272D);
+  --line-strong: light-dark(#6A717C, #4A505A);
+  --tile-border: 1px;
+  --label-size: 1.3rem;
+}
+
+/* ---- palette "signal": warm black / warm paper, dotted rules, mono labels ---- */
+:root[data-palette="signal"] {
+  --ground: light-dark(#ECEADF, #0D0D0B);
+  --surface: light-dark(#FAF9F3, #151513);
+  --surface-2: light-dark(#F0EEE4, #1C1C19);
+  --surface-3: light-dark(#E4E1D5, #262622);
+  --ink: light-dark(#171714, #F2F1EA);
+  --ink-2: light-dark(#55534A, #B4B2A6);
+  --ink-3: light-dark(#625F53, #8F8D82);
+  --line: light-dark(#D6D3C5, #2A2A26);
+  --line-strong: light-dark(#6E6B5F, #5A5A52);
+  --tile-border: 1px;
+  --rule-style: dotted;
+  --label-case: uppercase;
+  --label-tracking: 0.08em;
+  --label-font: var(--font-mono);
+  --label-size: 1.1rem;
+  --num-scale: 1.12;
+}
+
+/* ---- density ---- */
+:root[data-density="compact"] {
+  --gap: 1.2rem;
+  --pad: 2rem;
+  --pad-sm: 1.6rem;
+  --ctl-h: 4rem;
+  --row-h: 4.2rem;
+  --fs: 1.3rem;
+  --fs-sm: 1.2rem;
+  --fs-xs: 1.1rem;
+}
+:root[data-density="airy"] {
+  --gap: 2rem;
+  --pad: 3.4rem;
+  --pad-sm: 2.4rem;
+  --ctl-h: 4.8rem;
+  --row-h: 5.4rem;
+  --fs: 1.45rem;
+  --fs-sm: 1.35rem;
+  --fs-xs: 1.25rem;
+}
+
+/* ---- numerals ---- */
+:root[data-numerals="mono"] {
+  --font-num: var(--font-mono);
+  --num-features: tabular-nums;
+  --num-tracking: -0.06em;
+}
+
+/* ---- motion: user choice, and the system preference always wins over "full" ---- */
+:root[data-motion="reduced"] {
+  --dur-1: 80ms;
+  --dur-2: 120ms;
+  --shift: 0rem;
+}
+:root[data-motion="none"] {
+  --dur-1: 0ms;
+  --dur-2: 0ms;
+  --shift: 0rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="none"]) {
+    --dur-1: 80ms;
+    --dur-2: 120ms;
+    --shift: 0rem;
+  }
+}

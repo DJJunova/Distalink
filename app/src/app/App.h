@@ -1,0 +1,363 @@
+#pragma once
+
+#include "app/ConsoleStore.h"
+#include "app/Psn.h"
+#include "app/Settings.h"
+#include "app/SystemInfo.h"
+#include "audio/AudioOutput.h"
+#include "input/InputHub.h"
+#include "render/D3DDevice.h"
+#include "render/Renderer.h"
+#include "stream/StreamSession.h"
+#include "ui/InputShield.h"
+#include "ui/MainWindow.h"
+#include "ui/PsnLoginWindow.h"
+#include "ui/WebHost.h"
+#include "util/Json.h"
+#include "util/Log.h"
+#include "util/Worker.h"
+
+#include <atomic>
+#include <filesystem>
+#include <initializer_list>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace psr {
+
+class DevPlayback;
+
+/// Options given on the command line (all of them are for development).
+struct LaunchOptions
+{
+	bool devTools = false;
+	/// Shows only the video, without the interface above it.
+	bool noUi = false;
+	/// Plays an H.264 / HEVC elementary stream file instead of a console.
+	std::wstring playFile;
+	/// Saves the rendered picture to this file, then exits.
+	std::wstring shotFile;
+	bool shotSource = false;
+	/// The saved picture is the window as presented (framing, zoom, bars) instead of the picture alone.
+	bool shotWindow = false;
+	/// With playFile: saves that picture of the playback (counted from its start,
+	/// across loops) instead of the one on screen when leaving. -1: not used.
+	int64_t shotFrame = -1;
+	/// Saves a picture of the interface to this file before exiting.
+	std::wstring uiShotFile;
+	double exitAfterSec = 0;
+	std::string upscaler;
+	/// "motion": shows the motion estimated between pictures instead of the picture (DLSS mode).
+	std::string debugView;
+	/// Logs figures about the estimated motion twice a second (DLSS mode).
+	bool motionStats = false;
+	/// Behaves as if the display were in HDR mode, to check the HDR path on a display that is not.
+	bool forceHdr = false;
+	/// With shotFrame: saves that generated picture of the interval before it
+	/// (1 = the first after the previous picture) instead of the picture itself.
+	int shotPhase = 0;
+	/// Behaves as if the display showed this many pictures per second (frame
+	/// generation never goes above what the display shows). 0: the real figure.
+	int displayHz = 0;
+	/// Pictures per second of the test playback (60 when not given).
+	int playFps = 0;
+	/// "key=value" settings applied for this run (the value is JSON, or plain text).
+	std::vector<std::string> overrides;
+	/// Adds a pretend paired console at this address (see tools/mock_console.py).
+	std::string devConsoleHost;
+	/// Starts a stream to the pretend console shortly after launch.
+	bool devConnect = false;
+	/// Exercises every command of the interface through the real bridge, then exits.
+	bool bridgeTest = false;
+	/// Screen the interface opens on, as a route ("settings/image", "about"...).
+	std::string uiRoute;
+	int width = 0;
+	int height = 0;
+};
+
+/// The application: owns every module and is the single place where they meet.
+/// It answers the interface's commands (see ui/js/contract.d.ts) and tells it
+/// about every change of state. Main thread only.
+class App
+{
+public:
+	App(HINSTANCE instance, LaunchOptions options);
+	~App();
+	App(const App &) = delete;
+	App &operator=(const App &) = delete;
+
+	bool Init(int showCommand);
+	int Run();
+
+private:
+	using Handler = void (App::*)(int64_t id, const json &args);
+
+	// ---- life cycle
+	bool CreateWeb();
+	bool LetWebStart(int maxWaitMs);
+	void OnCloseRequest();
+	void EnterStreamWindow();
+	void LeaveStreamWindow();
+	void Shutdown();
+	void Fatal(const std::wstring &message);
+	static void CALLBACK TimerProc(HWND window, UINT message, UINT_PTR id, DWORD time);
+	void UpdateTickRate();
+	void OnTick();
+	void OnSlowTick(int64_t now);
+	void FinishAutomatedRun();
+
+	// ---- window events
+	void OnResize(int width, int height, bool minimized);
+	void OnActivate(bool active);
+	void OnRawInput(HRAWINPUT input);
+	void OnRawEvent(const RawEvent &event);
+	/// Ctrl, Alt or the Windows key is held and is not itself a key of the game.
+	bool ShortcutModifierHeld();
+	/// Nothing stays pressed in the game, and the mouse goes back to Windows.
+	void ReleaseGameInput();
+	/// Releases in the game the keys whose release never reached this window.
+	void ReconcileHeldKeys();
+	void OnPower(bool suspending);
+	void OnDisplayChange();
+	void OnFullscreenChange(bool fullscreen);
+	void OnGraphicsLost();
+
+	// ---- bridge
+	void RegisterCommands();
+	void OnWebMessage(const std::string &text);
+	void Reply(int64_t id, const json &result = nullptr);
+	void ReplyError(int64_t id, std::string_view code, const std::string &message);
+	void ReplyNotImplemented(int64_t id, const json &args);
+	void Emit(std::string_view event, const json &data);
+	void PushState(std::initializer_list<std::string_view> slices);
+	void Toast(std::string_view level, const std::string &message, const json &action = nullptr);
+
+	json SliceJson(std::string_view slice);
+	json AppJson() const;
+	json SystemJson();
+	json ControllersJson();
+	json StreamJson();
+
+	// ---- commands
+	void CmdAppReady(int64_t id, const json &args);
+	void CmdProbeGraphics(int64_t id, const json &args);
+	void CmdAppWindow(int64_t id, const json &args);
+	void CmdAppOpenPath(int64_t id, const json &args);
+	void CmdAppOpenExternal(int64_t id, const json &args);
+	void CmdAppQuit(int64_t id, const json &args);
+	void CmdAppPickFolder(int64_t id, const json &args);
+	void CmdSettingsSet(int64_t id, const json &args);
+	void CmdSettingsReset(int64_t id, const json &args);
+	void CmdUiSet(int64_t id, const json &args);
+	void CmdUiOverlay(int64_t id, const json &args);
+	void CmdProfilesSave(int64_t id, const json &args);
+	void CmdProfilesDuplicate(int64_t id, const json &args);
+	void CmdProfilesDelete(int64_t id, const json &args);
+	void CmdProfilesReset(int64_t id, const json &args);
+	void CmdConsolesScan(int64_t id, const json &args);
+	void CmdConsolesAddManual(int64_t id, const json &args);
+	void CmdConsolesUpdate(int64_t id, const json &args);
+	void CmdConsolesRemove(int64_t id, const json &args);
+	void CmdConsolesWake(int64_t id, const json &args);
+	void CmdConsolesRegister(int64_t id, const json &args);
+	void CmdConsolesRegisterCancel(int64_t id, const json &args);
+	void CmdPsnLogin(int64_t id, const json &args);
+	void CmdPsnLogout(int64_t id, const json &args);
+	void CmdPsnSetAccountId(int64_t id, const json &args);
+	void CmdStreamStart(int64_t id, const json &args);
+	void CmdStreamStop(int64_t id, const json &args);
+	void CmdStreamSendPin(int64_t id, const json &args);
+	void CmdStreamButton(int64_t id, const json &args);
+	void CmdStreamGoHome(int64_t id, const json &args);
+	void CmdStreamKeyboard(int64_t id, const json &args);
+	void CmdStreamScreenshot(int64_t id, const json &args);
+	void CmdStreamCompare(int64_t id, const json &args);
+	void CmdStreamCaptureMouse(int64_t id, const json &args);
+	void CmdStreamMute(int64_t id, const json &args);
+	void CmdControllersRumbleTest(int64_t id, const json &args);
+	void CmdControllersTestMode(int64_t id, const json &args);
+	void CmdNetDiagnose(int64_t id, const json &args);
+	void CmdCapturesList(int64_t id, const json &args);
+	void CmdCapturesReveal(int64_t id, const json &args);
+	void CmdCapturesDelete(int64_t id, const json &args);
+	void CmdLogsTail(int64_t id, const json &args);
+	void CmdDevReport(int64_t id, const json &args);
+	void CmdDevSanitize(int64_t id, const json &args);
+
+	// ---- settings
+	void ApplyAllSettings();
+	void ApplyRenderConfig();
+	void ApplyInputTuning();
+	void ApplyAudio();
+	void ApplyLogLevel();
+	void ApplyFrame(const json &frame);
+	void LoadHotkeys();
+	void OnSettingChanged(const std::string &key);
+	std::filesystem::path CapturesDir() const;
+	/// Lets the page show the captures as pictures. The folder is never created
+	/// here: it appears with the first capture.
+	void MapCaptures();
+
+	// ---- consoles
+	struct HostProbe;
+	struct RegistContext;
+	static void PSR_CALL LanDiscoveryCallback(const psr_host_info *hosts, size_t count, void *user);
+	static void PSR_CALL HostDiscoveryCallback(const psr_host_info *hosts, size_t count, void *user);
+	static void PSR_CALL RegistCallback(int result, const psr_registered_host *host, void *user);
+	void StartLanDiscovery();
+	void StopLanDiscovery();
+	void SyncProbes();
+	void StopAllProbes();
+	void OnLanHosts(const std::vector<psr_host_info> &hosts);
+	void OnHostProbe(const std::string &host, const std::optional<psr_host_info> &info);
+	void ConsolesChanged();
+	void OnRegistResult(uint64_t epoch, int result, const std::optional<psr_registered_host> &host);
+	bool CancelRegistration();
+	void LinkPsnDevices();
+
+	// ---- stream
+	bool StartStream(const std::string &consoleId, const std::string &profileId, const std::string &via, std::string &errorCode,
+			std::string &errorMessage);
+	void LaunchStream(StreamRequest request);
+	void OnStreamChanged();
+	void OnStreamUnstable();
+	void UpdateInputRouting();
+	void SetMouseCaptured(bool captured);
+	void ToggleFullscreen();
+	/// The token for an attempt through PSN; renews it in the background when it expired.
+	std::string PsnTokenForStream();
+	void TakeScreenshot(int64_t replyId);
+	bool HandleHotkey(unsigned virtualKey);
+	void RunHotkey(const std::string &action);
+	void DrainLogs();
+
+	HINSTANCE instance_;
+	LaunchOptions options_;
+	bool shuttingDown_ = false;
+	bool uiReady_ = false;
+	/// The controllers' thread has said once what it found: SDL is up.
+	bool inputAnnounced_ = false;
+
+	Settings settings_;
+	ConsoleStore consoles_;
+	PsnAccount psn_;
+	MainWindow window_;
+	D3DDevice device_;
+	Renderer renderer_;
+	WebHost web_;
+	InputShield shield_;
+	PsnLoginWindow psnLogin_;
+	InputHub input_;
+	AudioOutput audio_;
+	std::unique_ptr<StreamSession> stream_;
+	StreamBoost boost_;
+	std::unique_ptr<DevPlayback> devPlayback_;
+	/// Blocking calls that must not freeze the window (discovery start / stop,
+	/// pairing clean-up, PSN requests).
+	Worker ioWorker_{ L"PSRemote io" };
+	Worker diagWorker_{ L"PSRemote diagnostics" };
+
+	std::unordered_map<std::string, Handler> commands_;
+
+	// consoles
+	psr_discovery *lanDiscovery_ = nullptr;
+	std::vector<HostProbe *> probes_;
+	int64_t discoveryStartedMs_ = 0;
+	bool offlineSweepDone_ = false;
+	bool discoveryHintDone_ = false;
+	bool storageWarned_ = false;
+	/// Sound outputs came or went since the last slow tick (set on the SDL thread).
+	std::atomic<bool> audioOutputsChanged_{ false };
+	psr_regist *regist_ = nullptr;
+	RegistContext *registContext_ = nullptr;
+	uint64_t registEpoch_ = 0;
+	int64_t psnLoginCallId_ = 0;
+	std::atomic<uint64_t> diagEpoch_{ 0 };
+
+	// stream
+	bool windowActive_ = true;
+	bool windowMaximized_ = false;
+	bool pageHasFocus_ = false;
+	bool overlayInteractive_ = false;
+	bool mouseCaptured_ = false;
+	/// Asked from a menu of the interface, which still had the mouse: the capture
+	/// starts when that menu closes.
+	bool mouseCaptureWanted_ = false;
+	bool userMuted_ = false;
+	bool compare_ = false;
+	float compareSplit_ = 0.5f;
+	std::optional<WINDOWPLACEMENT> homeBeforeStream_;
+	bool homeWasFullscreen_ = false;
+	/// The picture arrived while the window was minimised: it fills the screen when
+	/// the window comes back, not behind the user's back.
+	bool fullscreenWhenRestored_ = false;
+	/// Whether to go fullscreen was decided for the session on screen (once, when its
+	/// picture first appears: a reconnection must not force it again).
+	bool fullscreenDecided_ = false;
+	/// Counts the stream launches asked for: one waiting for a PSN token gives up
+	/// when another launch, a stop or a sign-out came in between.
+	uint64_t launchEpoch_ = 0;
+	bool psnRefreshRunning_ = false;
+	bool wasStreamActive_ = false;
+	bool wasStreaming_ = false;
+	std::string pushedUpscaler_;
+	std::string pushedUpscalerModel_;
+	bool pushedUpscalerActive_ = true;
+	int pushedOutWidth_ = 0;
+	int pushedOutHeight_ = 0;
+	bool pushedOutHdr_ = false;
+	int pushedOutBits_ = 8;
+	bool pushedRtxHdr_ = false;
+	/// What the display the window is on does with colours (HDR mode, bits per colour).
+	DisplayWatcher display_;
+	std::string resumeConsoleId_;
+	std::string resumeProfileId_;
+	int64_t resumeAtMs_ = 0;
+	int64_t autoConnectAtMs_ = 0;
+	bool autoConnectDone_ = false;
+
+	// keyboard shortcuts
+	struct Hotkey
+	{
+		std::string action;
+		unsigned virtualKey = 0;
+		unsigned modifiers = 0;
+	};
+	std::vector<Hotkey> hotkeys_;
+	std::set<uint16_t> keysDown_;
+	std::set<uint16_t> keysSwallowed_;
+	/// Held according to this window, released according to Windows at the last check.
+	std::set<uint16_t> keysSuspect_;
+
+	// development playback
+	int64_t devStartedMs_ = 0;
+	bool devExitRequested_ = false;
+	/// Pictures dropped while the playback was settling (first two seconds).
+	int64_t devWarmupDropped_ = -1;
+	bool devConnectDone_ = false;
+	int64_t bridgeTestAtMs_ = 0;
+	bool bridgeTestStarted_ = false;
+	int64_t uiRouteAtMs_ = 0;
+	int64_t devStreamStartedEpochMs_ = 0;
+	int64_t devLastStatsMs_ = 0;
+	/// A test stream is playing under the interface, which is told a console is streaming.
+	bool DevStreamShown() const;
+
+	// periodic work
+	UINT tickIntervalMs_ = 0;
+	int64_t lastSlowTickMs_ = 0;
+	int64_t lastNetworkRefreshMs_ = 0;
+	std::vector<NetworkAdapterInfo> adapters_;
+	std::filesystem::path mappedCaptures_;
+
+	std::mutex logMutex_;
+	std::vector<LogLine> pendingLogs_;
+};
+
+} // namespace psr

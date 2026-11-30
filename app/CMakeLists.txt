@@ -1,0 +1,175 @@
+# PSRemote.exe -- native host: window, WebView2 interface, Direct3D 11 video
+# pipeline, audio, controllers. Built with MSVC; dependencies come from vcpkg.
+cmake_minimum_required(VERSION 3.24)
+project(PSRemote VERSION 0.1.0 LANGUAGES CXX)
+
+if(NOT MSVC)
+	message(FATAL_ERROR "PSRemote.exe is built with MSVC. Use scripts/build.ps1.")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+set(PSR_CORE_DIR "" CACHE PATH "Folder with psremote_core.dll and psremote_core.lib")
+if(NOT EXISTS "${PSR_CORE_DIR}/psremote_core.lib")
+	message(FATAL_ERROR "psremote_core.lib not found in PSR_CORE_DIR='${PSR_CORE_DIR}'. Build the core first.")
+endif()
+
+find_package(nlohmann_json CONFIG REQUIRED)
+find_package(wil CONFIG REQUIRED)
+find_package(unofficial-webview2 CONFIG REQUIRED)
+find_package(SDL3 CONFIG REQUIRED)
+find_package(FFMPEG REQUIRED)
+
+file(GLOB_RECURSE PSR_SOURCES CONFIGURE_DEPENDS
+	"${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
+	"${CMAKE_CURRENT_SOURCE_DIR}/src/*.h")
+
+add_executable(PSRemote WIN32 ${PSR_SOURCES} res/PSRemote.manifest res/PSRemote.rc)
+
+# Compile Shader Model 5 bytecode with the Windows SDK when building the app.
+# The generated headers are embedded in the executable, including the optional
+# motion and frame generation passes. No shader compiler is needed at runtime.
+get_filename_component(_psr_sdk_bin "${CMAKE_RC_COMPILER}" DIRECTORY)
+find_program(PSR_FXC NAMES fxc HINTS "${_psr_sdk_bin}" "$ENV{WindowsSdkVerBinPath}/x64" REQUIRED)
+
+function(psr_shader_group group)
+	set(source "${CMAKE_CURRENT_SOURCE_DIR}/src/render/shaders/${group}.hlsl")
+	set(outdir "${CMAKE_CURRENT_BINARY_DIR}/shaders/${group}")
+	file(MAKE_DIRECTORY "${outdir}")
+	set(includes "")
+	foreach(entry IN LISTS ARGN)
+		if(entry STREQUAL "VSMain")
+			set(profile vs_5_0)
+		else()
+			set(profile ps_5_0)
+		endif()
+		set(header "${outdir}/${entry}.h")
+		add_custom_command(OUTPUT "${header}"
+			COMMAND "${PSR_FXC}" /nologo /O3 /T ${profile} /E ${entry} /Vn ${entry} /Fh "${header}" "${source}"
+			DEPENDS "${source}"
+			COMMENT "Compiling ${group}.${entry}"
+			VERBATIM)
+		target_sources(PSRemote PRIVATE "${header}")
+		string(APPEND includes "#include \"${group}/${entry}.h\"\n")
+	endforeach()
+	file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/shaders/${group}.h"
+		CONTENT "#pragma once\nnamespace psr::${group} {\n${includes}}\n")
+endfunction()
+
+psr_shader_group(video VSMain PSConvert PSBilinear PSNearest PSBicubic PSLanczos PSFinal PSHybrid)
+psr_shader_group(framegen VSMain PSVectors PSPropagate PSCompose)
+psr_shader_group(motion VSMain PSLuma PSDown PSSoften PSGradient PSTensor PSBlurH PSBlurV
+	PSProducts PSSolve PSProductsCubic PSMedian PSResidual PSConfidence PSSpread PSSmooth
+	PSSettle PSMotion PSTrustRaw PSTrust PSGrey PSVisualize)
+
+target_include_directories(PSRemote PRIVATE
+	src
+	"${CMAKE_CURRENT_BINARY_DIR}"
+	"${CMAKE_CURRENT_SOURCE_DIR}/../core/include"
+	${FFMPEG_INCLUDE_DIRS})
+target_link_directories(PSRemote PRIVATE ${FFMPEG_LIBRARY_DIRS})
+
+target_compile_definitions(PSRemote PRIVATE
+	UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
+	_WIN32_WINNT=0x0A00
+	PSR_VERSION="${PROJECT_VERSION}")
+
+target_compile_options(PSRemote PRIVATE /W4 /permissive- /utf-8 /MP /Zc:__cplusplus /EHsc
+	/wd4100   # unreferenced parameter: common in COM callbacks
+	/wd4324)  # padding from alignas
+
+target_link_libraries(PSRemote PRIVATE
+	nlohmann_json::nlohmann_json
+	WIL::WIL
+	unofficial::webview2::webview2
+	SDL3::SDL3
+	${FFMPEG_LIBRARIES}
+	"${PSR_CORE_DIR}/psremote_core.lib"
+	d3d11 dxgi dxguid dwmapi shlwapi windowscodecs wlanapi avrt winmm iphlpapi ws2_32
+	ole32 oleaut32 uuid shell32 user32 gdi32 advapi32 crypt32 version propsys powrprof)
+
+# NVIDIA NGX features (optional):
+#   - RTX Video Super Resolution with direct control, from the RTX Video SDK;
+#   - the experimental DLSS mode, from the DLSS SDK.
+# Neither SDK can be redistributed with the sources: each one is used when the
+# developer has put it in third_party/nvidia (see third_party/nvidia/LISEZMOI.txt).
+set(PSR_RTX_VIDEO_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/nvidia/RTXVideoSDK" CACHE PATH "NVIDIA RTX Video SDK folder (optional)")
+set(PSR_DLSS_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/nvidia/DLSS" CACHE PATH "NVIDIA DLSS SDK folder (optional)")
+set(_psr_have_rtx_video OFF)
+set(_psr_have_dlss OFF)
+if(EXISTS "${PSR_RTX_VIDEO_SDK_DIR}/include/nvsdk_ngx_helpers_vsr.h" AND EXISTS "${PSR_RTX_VIDEO_SDK_DIR}/lib/Windows/x64/nvsdk_ngx_d.lib")
+	set(_psr_have_rtx_video ON)
+endif()
+if(EXISTS "${PSR_DLSS_SDK_DIR}/include/nvsdk_ngx_helpers.h" AND EXISTS "${PSR_DLSS_SDK_DIR}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
+	set(_psr_have_dlss ON)
+endif()
+
+if(_psr_have_dlss OR _psr_have_rtx_video)
+	# One NGX core library serves both features; the DLSS SDK carries the more
+	# recent one. "_d": built for the dynamic C runtime, like the rest of the
+	# application. The libraries are copied into the build folder first: the
+	# linker reads its argument file in the system code page and trips over
+	# accented folder names.
+	if(_psr_have_dlss)
+		set(_psr_ngx_lib_dir "${PSR_DLSS_SDK_DIR}/lib/Windows_x86_64/x64")
+	else()
+		set(_psr_ngx_lib_dir "${PSR_RTX_VIDEO_SDK_DIR}/lib/Windows/x64")
+	endif()
+	file(COPY "${_psr_ngx_lib_dir}/nvsdk_ngx_d.lib" "${_psr_ngx_lib_dir}/nvsdk_ngx_d_dbg.lib"
+		DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/ngx_sdk")
+	target_link_libraries(PSRemote PRIVATE
+		optimized "${CMAKE_CURRENT_BINARY_DIR}/ngx_sdk/nvsdk_ngx_d.lib"
+		debug "${CMAKE_CURRENT_BINARY_DIR}/ngx_sdk/nvsdk_ngx_d_dbg.lib")
+endif()
+
+if(_psr_have_dlss)
+	message(STATUS "DLSS SDK: ${PSR_DLSS_SDK_DIR}")
+	target_compile_definitions(PSRemote PRIVATE PSR_HAVE_DLSS)
+	# Before the RTX Video SDK's folder: both carry the NGX headers, these are newer.
+	target_include_directories(PSRemote SYSTEM PRIVATE "${PSR_DLSS_SDK_DIR}/include")
+	if(EXISTS "${PSR_DLSS_SDK_DIR}/lib/Windows_x86_64/rel/nvngx_dlss.dll")
+		add_custom_command(TARGET PSRemote POST_BUILD
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PSR_DLSS_SDK_DIR}/lib/Windows_x86_64/rel/nvngx_dlss.dll" "$<TARGET_FILE_DIR:PSRemote>"
+			VERBATIM)
+	endif()
+else()
+	message(STATUS "DLSS SDK: not found (DLSS mode disabled)")
+endif()
+
+if(_psr_have_rtx_video)
+	message(STATUS "RTX Video SDK: ${PSR_RTX_VIDEO_SDK_DIR}")
+	target_compile_definitions(PSRemote PRIVATE PSR_HAVE_RTX_VIDEO)
+	target_include_directories(PSRemote SYSTEM PRIVATE "${PSR_RTX_VIDEO_SDK_DIR}/include")
+	# Only the features the application uses are shipped.
+	# (nvngx_vsr: RTX Video Super Resolution, nvngx_truehdr: RTX Video HDR)
+	foreach(feature nvngx_vsr nvngx_truehdr)
+		if(EXISTS "${PSR_RTX_VIDEO_SDK_DIR}/bin/Windows/x64/rel/${feature}.dll")
+			add_custom_command(TARGET PSRemote POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PSR_RTX_VIDEO_SDK_DIR}/bin/Windows/x64/rel/${feature}.dll" "$<TARGET_FILE_DIR:PSRemote>"
+				VERBATIM)
+		endif()
+	endforeach()
+else()
+	message(STATUS "RTX Video SDK: not found (RTX VSR direct control disabled)")
+endif()
+
+# Debug information in release builds too: it is what makes a crash dump readable.
+target_compile_options(PSRemote PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:/Zi /O2 /Gy>)
+target_link_options(PSRemote PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO>)
+
+# Exercise the streaming input path with an SDL virtual controller on demand.
+add_executable(psr_input_check EXCLUDE_FROM_ALL
+	../tests/input_check.cpp src/input/InputHub.cpp src/util/Log.cpp src/util/Strings.cpp)
+target_include_directories(psr_input_check PRIVATE src "${CMAKE_CURRENT_SOURCE_DIR}/../core/include")
+target_compile_definitions(psr_input_check PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+target_compile_options(psr_input_check PRIVATE /utf-8 /EHsc /W4)
+target_link_libraries(psr_input_check PRIVATE SDL3::SDL3 WIL::WIL nlohmann_json::nlohmann_json
+	"${PSR_CORE_DIR}/psremote_core.lib" crypt32)
+
+foreach(target PSRemote psr_input_check)
+	add_custom_command(TARGET ${target} POST_BUILD
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PSR_CORE_DIR}/psremote_core.dll" "$<TARGET_FILE_DIR:${target}>"
+		VERBATIM)
+endforeach()

@@ -1,0 +1,171 @@
+diff --git a/lib/include/chiaki/takion.h b/lib/include/chiaki/takion.h
+index b8e4415..64cfe7c 100644
+--- a/lib/include/chiaki/takion.h
++++ b/lib/include/chiaki/takion.h
+@@ -187,6 +187,15 @@ typedef struct chiaki_takion_t
+ 	ChiakiKeyState key_state;
+ 
+ 	bool enable_dualsense;
++
++#ifdef _WIN32
++	// PSRemote: what the Takion thread keeps to read its socket without creating
++	// and destroying an event for every packet (see takion_recv in takion.c).
++	void *recv_event;     // signalled when the socket has something to read; NULL: not available
++	bool recv_selected;   // the event is attached to the socket
++	bool recv_burst;      // packets come faster than they are read: read before waiting
++	unsigned int recv_run; // packets read in a row without looking at the stop pipe
++#endif
+ } ChiakiTakion;
+ 
+ 
+diff --git a/lib/src/takion.c b/lib/src/takion.c
+index a130c3f..1163ed7 100644
+--- a/lib/src/takion.c
++++ b/lib/src/takion.c
+@@ -472,6 +472,15 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
+ 		}
+ 	}
+ 
++#ifdef _WIN32
++	// PSRemote: one event for the whole life of the socket (see takion_recv).
++	// Without it the thread reads the socket the former way.
++	takion->recv_event = CreateEventW(NULL, FALSE, FALSE, NULL);
++	takion->recv_selected = false;
++	takion->recv_burst = false;
++	takion->recv_run = 0;
++#endif
++
+ 	err = chiaki_thread_create(&takion->thread, takion_thread_func, takion);
+ 
+ 	chiaki_thread_set_name(&takion->thread, "Chiaki Takion");
+@@ -499,6 +508,14 @@ CHIAKI_EXPORT void chiaki_takion_close(ChiakiTakion *takion)
+ {
+ 	chiaki_stop_pipe_stop(&takion->stop_pipe);
+ 	chiaki_thread_join(&takion->thread, NULL);
++#ifdef _WIN32
++	// PSRemote: the thread has detached it from the socket on its way out.
++	if(takion->recv_event)
++	{
++		CloseHandle((HANDLE)takion->recv_event);
++		takion->recv_event = NULL;
++	}
++#endif
+ 	chiaki_stop_pipe_fini(&takion->stop_pipe);
+ 	chiaki_mutex_fini(&takion->send_buffer_active_mutex);
+ 	chiaki_mutex_fini(&takion->seq_num_local_mutex);
+@@ -1254,6 +1271,13 @@ beach:
+ 		event.type = CHIAKI_TAKION_EVENT_TYPE_DISCONNECT;
+ 		takion->cb(&event, takion->cb_user);
+ 	}
++#ifdef _WIN32
++	// PSRemote: the socket may outlive this thread (close_socket false): it must
++	// not keep pointing at an event that is about to be closed.
++	if(takion->recv_selected && !CHIAKI_SOCKET_IS_INVALID(takion->sock))
++		WSAEventSelect(takion->sock, NULL, 0);
++	takion->recv_selected = false;
++#endif
+ 	if(takion->close_socket)
+ 	{
+ 		if(!CHIAKI_SOCKET_IS_INVALID(takion->sock))
+@@ -1265,8 +1289,101 @@ beach:
+ 	return NULL;
+ }
+ 
++#ifdef _WIN32
++// PSRemote: reading the socket on Windows without paying five system calls per
++// packet. chiaki_stop_pipe_select_single creates an event, attaches it to the
++// socket, waits, closes it, and only then is the packet read: at 100 Mbit/s
++// (9000 packets a second) that is where the Takion thread spent most of its
++// time (measured by tests/receive_bench.c).
++//
++// Here one event stays attached to the socket for as long as the thread lives.
++// Windows signals it again after every read that leaves something behind, so
++// one read per signal is enough (the documented behaviour of WSAEventSelect for
++// FD_READ), and the event resets itself when a wait returns. A signal left over
++// from a packet that was already read only costs one read that finds nothing.
++//
++// While packets come faster than they are read (a picture arrives as a burst),
++// the socket is read first and waited on only when it is empty: one system call
++// per packet. The stop pipe is still looked at every TAKION_RECV_RUN_MAX packets.
++#define TAKION_RECV_RUN_MAX 64
++// A wait that returns this fast did not wait: the packet was already there.
++// (a wrong guess either way costs one system call, nothing else)
++#define TAKION_RECV_BURST_US 4
++
++static ChiakiErrorCode takion_recv_event(ChiakiTakion *takion, uint8_t *buf, size_t *buf_size, uint64_t timeout_ms)
++{
++	if(!takion->recv_selected)
++	{
++		// (this also makes the socket non-blocking, as the former way did)
++		if(WSAEventSelect(takion->sock, (WSAEVENT)takion->recv_event, FD_READ) != 0)
++		{
++			CHIAKI_LOGE(takion->log, "Takion failed to attach its event to the socket: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
++			return CHIAKI_ERR_UNKNOWN;
++		}
++		takion->recv_selected = true;
++	}
++
++	const bool forever = timeout_ms == UINT64_MAX;
++	const uint64_t deadline_ms = forever ? 0 : chiaki_time_now_monotonic_ms() + timeout_ms;
++	bool readable = takion->recv_burst && takion->recv_run < TAKION_RECV_RUN_MAX;
++	while(true)
++	{
++		if(readable)
++		{
++			int received_sz = recv(takion->sock, (char *)buf, (int)*buf_size, 0);
++			if(received_sz > 0)
++			{
++				takion->recv_run++;
++				*buf_size = (size_t)received_sz;
++				return CHIAKI_ERR_SUCCESS;
++			}
++			if(received_sz == 0)
++			{
++				CHIAKI_LOGE(takion->log, "Takion recv returned 0");
++				return CHIAKI_ERR_NETWORK;
++			}
++			if(WSAGetLastError() != WSAEWOULDBLOCK)
++			{
++				CHIAKI_LOGE(takion->log, "Takion recv failed: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
++				return CHIAKI_ERR_NETWORK;
++			}
++			// Nothing was waiting after all.
++			takion->recv_burst = false;
++		}
++		takion->recv_run = 0;
++
++		DWORD wait_ms = WSA_INFINITE;
++		if(!forever)
++		{
++			const uint64_t now_ms = chiaki_time_now_monotonic_ms();
++			wait_ms = now_ms < deadline_ms ? (DWORD)(deadline_ms - now_ms) : 0;
++		}
++		WSAEVENT events[2];
++		events[0] = takion->stop_pipe.event;
++		events[1] = (WSAEVENT)takion->recv_event;
++		const uint64_t before_us = chiaki_time_now_monotonic_us();
++		const DWORD r = WSAWaitForMultipleEvents(2, events, FALSE, wait_ms, FALSE);
++		if(r == WSA_WAIT_EVENT_0)
++			return CHIAKI_ERR_CANCELED;
++		if(r == WSA_WAIT_TIMEOUT)
++			return CHIAKI_ERR_TIMEOUT;
++		if(r != WSA_WAIT_EVENT_0 + 1)
++		{
++			CHIAKI_LOGE(takion->log, "Takion select failed: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
++			return CHIAKI_ERR_UNKNOWN;
++		}
++		takion->recv_burst = chiaki_time_now_monotonic_us() - before_us < TAKION_RECV_BURST_US;
++		readable = true;
++	}
++}
++#endif
++
+ static ChiakiErrorCode takion_recv(ChiakiTakion *takion, uint8_t *buf, size_t *buf_size, uint64_t timeout_ms)
+ {
++#ifdef _WIN32
++	if(takion->recv_event)
++		return takion_recv_event(takion, buf, buf_size, timeout_ms);
++#endif
+ 	ChiakiErrorCode err = chiaki_stop_pipe_select_single(&takion->stop_pipe, takion->sock, false, timeout_ms);
+ 	if(err == CHIAKI_ERR_TIMEOUT || err == CHIAKI_ERR_CANCELED)
+ 		return err;

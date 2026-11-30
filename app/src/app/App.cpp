@@ -1,0 +1,1500 @@
+#include "app/App.h"
+
+#include "app/MainThread.h"
+#include "dev/BridgeTest.h"
+#include "dev/DevPlayback.h"
+#include "util/Paths.h"
+#include "util/Strings.h"
+#include "util/Text.h"
+
+#include <shellapi.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace psr {
+
+namespace {
+
+App *g_app = nullptr;
+constexpr UINT_PTR kTickTimer = 1;
+constexpr UINT kTickMs = 100;
+constexpr UINT kIdleTickMs = 1000;
+constexpr wchar_t kCapturesHost[] = L"captures.psremote.app";
+constexpr char kHomePlacement[] = "host.windowPlacement";
+constexpr char kStreamPlacement[] = "host.streamWindowPlacement";
+
+bool ReadPlacement(const Settings &settings, const char *key, WINDOWPLACEMENT &placement)
+{
+	const auto stored = JsonValue<json>(settings.UiJson(), key, nullptr);
+	const auto left = JsonValue<int64_t>(stored, "left", 0);
+	const auto top = JsonValue<int64_t>(stored, "top", 0);
+	const auto width = JsonValue<int64_t>(stored, "width", 0);
+	const auto height = JsonValue<int64_t>(stored, "height", 0);
+	if(left < -1000000 || left > 1000000 || top < -1000000 || top > 1000000
+			|| width <= 0 || width > 65535 || height <= 0 || height > 65535)
+		return false;
+	placement = { sizeof(WINDOWPLACEMENT) };
+	placement.showCmd = JsonValue<bool>(stored, "maximized", false) ? SW_SHOWMAXIMIZED : SW_SHOWNOACTIVATE;
+	placement.rcNormalPosition = { static_cast<LONG>(left), static_cast<LONG>(top),
+			static_cast<LONG>(left + width), static_cast<LONG>(top + height) };
+	return true;
+}
+
+bool RestoresMaximized(const WINDOWPLACEMENT &placement)
+{
+	return placement.showCmd == SW_SHOWMAXIMIZED || (placement.flags & WPF_RESTORETOMAXIMIZED) != 0;
+}
+
+void StorePlacement(Settings &settings, const char *key, const WINDOWPLACEMENT &placement)
+{
+	const RECT &rect = placement.rcNormalPosition;
+	settings.SetUi(key, { { "left", rect.left }, { "top", rect.top }, { "width", rect.right - rect.left },
+			{ "height", rect.bottom - rect.top }, { "maximized", RestoresMaximized(placement) } });
+}
+
+void ShowPlacement(HWND hwnd, WINDOWPLACEMENT placement, bool minimized)
+{
+	const bool maximized = RestoresMaximized(placement);
+	placement.flags = minimized && maximized ? WPF_RESTORETOMAXIMIZED : 0;
+	placement.showCmd = minimized ? SW_SHOWMINNOACTIVE : maximized ? SW_SHOWMAXIMIZED : SW_SHOWNOACTIVATE;
+	SetWindowPlacement(hwnd, &placement);
+}
+
+void PSR_CALL CoreLog(int level, const char *message, void *)
+{
+	if(!message)
+		return;
+	if(level & PSR_LOG_ERROR)
+		LogError("core", "{}", message);
+	else if(level & PSR_LOG_WARNING)
+		LogWarn("core", "{}", message);
+	else if(level & PSR_LOG_INFO)
+		LogInfo("core", "{}", message);
+	else
+		LogDebug("core", "{}", message);
+}
+
+const char *UpscalerLabel(const std::string &id, bool intel)
+{
+	if(id == "vsr_sdk")
+		return "RTX Video Super Resolution";
+	if(id == "dlss")
+		return "DLSS";
+	if(id == "vsr_driver")
+		return intel ? Tr("Intel Video Super Resolution (pilote)", "Intel Video Super Resolution (driver)")
+					 : Tr("RTX Video Super Resolution (pilote)", "RTX Video Super Resolution (driver)");
+	if(id == "sharp")
+		return Tr("Lanczos + netteté adaptative", "Lanczos + adaptive sharpening");
+	if(id == "lanczos")
+		return "Lanczos";
+	if(id == "bicubic")
+		return Tr("Bicubique", "Bicubic");
+	if(id == "bilinear")
+		return Tr("Bilinéaire", "Bilinear");
+	if(id == "nearest")
+		return Tr("Pixels nets", "Sharp pixels");
+	if(id == "none")
+		return Tr("Taille d'origine", "Native size");
+	return Tr("Automatique", "Automatic");
+}
+
+} // namespace
+
+App::App(HINSTANCE instance, LaunchOptions options) : instance_(instance), options_(std::move(options))
+{
+	g_app = this;
+}
+
+App::~App()
+{
+	Shutdown();
+	g_app = nullptr;
+}
+
+void App::Fatal(const std::wstring &message)
+{
+	LogError("app", "{}", Narrow(message));
+	MessageBoxW(nullptr, message.c_str(), L"PSRemote", MB_ICONERROR | MB_OK);
+}
+
+bool App::Init(int showCommand)
+{
+	std::string error;
+	const auto schema = Paths::UiDir() / L"data" / L"settings.schema.json";
+	if(!settings_.Load(schema, Paths::ConfigDir() / L"settings.json", error))
+	{
+		Fatal(L"PSRemote ne trouve pas ses fichiers d'interface.\n\n" + schema.wstring() + L"\n\n" + Widen(error));
+		return false;
+	}
+	SetLanguage(settings_.GetString("system.language"));
+	Log::SetSanitize(settings_.GetBool("system.logSanitize"));
+	if(!options_.upscaler.empty())
+		options_.overrides.push_back("image.upscaler=" + options_.upscaler);
+	for(const auto &entry : options_.overrides)
+	{
+		const size_t equals = entry.find('=');
+		if(equals == std::string::npos)
+			continue;
+		const std::string key = entry.substr(0, equals);
+		const std::string text = entry.substr(equals + 1);
+		json value = json::parse(text, nullptr, false);
+		if(value.is_discarded())
+			value = text;
+		std::string refusal;
+		if(!settings_.Set(key, value, refusal))
+			LogWarn("app", "Setting override refused: {} ({})", entry, refusal);
+	}
+	consoles_.Load(Paths::ConfigDir() / L"consoles.json");
+	const bool pretendConsole = !options_.devConsoleHost.empty() || (!options_.playFile.empty() && !options_.noUi);
+	if(pretendConsole && !consoles_.Find("aabbccddeeff"))
+	{
+		// Matches the identity tools/mock_console.py announces. The keys are
+		// made up: a session with it can never be established, which is exactly
+		// what the connection logic is checked against.
+		ConsoleEntry console;
+		console.id = "aabbccddeeff";
+		console.name = "PS5-Simulee";
+		console.host = options_.devConsoleHost.empty() ? "127.0.0.1" : options_.devConsoleHost;
+		console.registered = true;
+		std::memcpy(console.registKey.data(), "1a2b3c4d", 8);
+		console.morning.fill(0x42);
+		consoles_.All().push_back(console);
+	}
+	psn_.Load(Paths::ConfigDir() / L"psn.json");
+
+	// The protocol library is built by another compiler: check that both sides
+	// agree on every structure before exchanging any.
+	const uint32_t sizes[] = PSR_LAYOUT_SIZES;
+	if(psr_core_abi_version() != PSR_CORE_ABI_VERSION || psr_core_check_layout(sizes, std::size(sizes)) != 0)
+	{
+		Fatal(Widen(Tr("psremote_core.dll ne correspond pas à cette version de PSRemote. Réinstalle l'application.",
+				"psremote_core.dll does not match this version of PSRemote. Reinstall the application.")));
+		return false;
+	}
+	if(psr_core_init(CoreLog, nullptr, PSR_LOG_ERROR | PSR_LOG_WARNING | PSR_LOG_INFO) != 0)
+	{
+		Fatal(Widen(Tr("Le moteur de Lecture à distance n'a pas pu démarrer.", "The Remote Play engine could not start.")));
+		return false;
+	}
+	ApplyLogLevel();
+	LogInfo("app", "Protocol library: {}", psr_core_protocol_version());
+	VideoDecoder::InstallFfmpegLogging();
+
+	MainWindow::Events events;
+	events.onResize = [this](int width, int height, bool minimized) { OnResize(width, height, minimized); };
+	events.onCloseRequest = [this] { OnCloseRequest(); };
+	events.onActivate = [this](bool active) { OnActivate(active); };
+	events.onRawInput = [this](HRAWINPUT input) { OnRawInput(input); };
+	events.onPower = [this](bool suspending) { OnPower(suspending); };
+	events.onDisplayChange = [this] { OnDisplayChange(); };
+	events.onFullscreenChange = [this](bool fullscreen) { OnFullscreenChange(fullscreen); };
+	if(!window_.Create(instance_, std::move(events)))
+	{
+		Fatal(L"La fenêtre n'a pas pu être créée.");
+		return false;
+	}
+	bool restoreMaximized = false;
+	if(options_.width > 0 && options_.height > 0)
+		SetWindowPos(window_.Handle(), nullptr, 0, 0, options_.width, options_.height, SWP_NOMOVE | SWP_NOZORDER);
+	else
+	{
+		WINDOWPLACEMENT placement{};
+		if(ReadPlacement(settings_, kHomePlacement, placement))
+		{
+			// Keep workspace coordinates paired with GetWindowPlacement. Windows
+			// relocates the window if its previous monitor has gone away.
+			const bool maximized = RestoresMaximized(placement);
+			placement.showCmd = SW_HIDE;
+			if(SetWindowPlacement(window_.Handle(), &placement))
+				restoreMaximized = maximized;
+		}
+	}
+	display_.Poll(window_.Handle(), true);
+
+	// The interface first. Its browser takes a few hundred milliseconds to start,
+	// all of it in other processes: asked for here, it starts while the graphics
+	// card, the renderer and the controllers are set up below, instead of after
+	// them. Its first step only completes through the message queue, hence the
+	// short wait (some ten milliseconds as a rule; on a PC where it takes longer,
+	// it is looked at once more after the graphics card). The page itself is
+	// loaded later, from the message loop, once everything below exists.
+	// (an empty window would be all there is without the interface)
+	RegisterCommands();
+	if(!options_.noUi)
+	{
+		if(!CreateWeb())
+			return false;
+		// (false: the application was asked to leave meanwhile)
+		if(!LetWebStart(60) || shuttingDown_ || !window_.Handle())
+			return false;
+	}
+
+	if(!device_.Create(settings_.GetString("system.gpu")))
+	{
+		Fatal(Widen(Tr("Direct3D 11 n'est pas disponible sur cette carte graphique.", "Direct3D 11 is not available on this graphics card.")));
+		return false;
+	}
+	if(!options_.noUi && (!LetWebStart(0) || shuttingDown_ || !window_.Handle()))
+		return false;
+	LogInfo("app", "Graphics card: {} (HEVC {}, HEVC 10-bit {})", device_.Info().name, device_.CanDecodeHevc(), device_.CanDecodeHevc10());
+	ApplyFrame(JsonValue<json>(settings_.UiJson(), "host.frame", json::object()));
+	renderer_.SetCapabilitiesChanged([this] {
+		PushState({ "system" });
+		// Development playback starts once the renderer can take pictures.
+		if(!options_.playFile.empty() && !devPlayback_ && !shuttingDown_)
+		{
+			if(renderer_.RequestStreamGraphics())
+				return;
+			devPlayback_ = std::make_unique<DevPlayback>(&device_, &renderer_);
+			if(options_.shotFrame >= 0 && !options_.shotFile.empty())
+			{
+				devPlayback_->SetPictureHook(static_cast<uint64_t>(options_.shotFrame), [this] {
+					renderer_.RequestScreenshot(options_.shotFile, options_.shotSource, [](bool ok, std::filesystem::path file) {
+						LogInfo("dev", "Screenshot {}: {}", ok ? "saved" : "failed", Narrow(file.wstring()));
+					});
+				});
+			}
+			if(!devPlayback_->Start(options_.playFile, settings_.GetString("decoder.mode") != "software", options_.playFps > 0 ? options_.playFps : 60))
+				LogError("dev", "Cannot play {}", Narrow(options_.playFile));
+			else if(!options_.noUi)
+				EnterStreamWindow();
+			devStreamStartedEpochMs_ = EpochMs();
+			ApplyRenderConfig(); // (the rate of the playback is part of it)
+			UpdateInputRouting();
+			PushState({ "stream" });
+		}
+	});
+	renderer_.SetDeviceLost([this] { OnGraphicsLost(); });
+	if(!renderer_.Start(window_.Handle(), &device_, (Paths::LocalDir() / L"rtx").wstring()))
+	{
+		Fatal(Widen(Tr("L'affichage n'a pas pu démarrer.", "The display could not start.")));
+		return false;
+	}
+
+	// Controllers and sound start on their own thread (SDL takes a moment to look
+	// at every device): nothing here waits for them. What is asked of them in the
+	// meantime is kept, and the interface is told when the devices are known.
+	// (what that thread reports is wired first: it must find someone to tell)
+	input_.SetControllersChanged([this] {
+		MainThread::Post([this] {
+			// The first time is SDL saying it is up: the sound outputs can be listed too.
+			if(!inputAnnounced_)
+			{
+				inputAnnounced_ = true;
+				PushState({ "controllers", "system" });
+			}
+			else
+				PushState({ "controllers" });
+		});
+	});
+	// (SDL announces every device one by one at start-up: taken together, once a second)
+	input_.SetAudioOutputsChanged([this] { audioOutputsChanged_ = true; });
+	input_.Start(false);
+
+	stream_ = std::make_unique<StreamSession>(&device_, &renderer_, &audio_, &input_);
+	StreamSession::Callbacks callbacks;
+	callbacks.changed = [this] { OnStreamChanged(); };
+	callbacks.stats = [this](const json &stats) { Emit("stream.stats", stats); };
+	callbacks.toast = [this](const char *level, const std::string &message) { Toast(level, message); };
+	callbacks.summary = [this](const std::string &consoleId, const SessionSummary &summary) {
+		if(ConsoleEntry *console = consoles_.Find(consoleId))
+		{
+			console->lastSession = summary;
+			consoles_.MarkDirty();
+			PushState({ "consoles" });
+		}
+	};
+	callbacks.streaming = [this](bool) { UpdateInputRouting(); };
+	callbacks.unstable = [this] { OnStreamUnstable(); };
+	callbacks.nickname = [this](const std::string &consoleId, const std::string &nickname) {
+		ConsoleEntry *console = consoles_.Find(consoleId);
+		if(!console)
+			return;
+		if(console->hostName != nickname)
+		{
+			console->hostName = nickname;
+			consoles_.MarkDirty();
+		}
+		if(!console->customName && console->name != nickname)
+		{
+			console->name = nickname;
+			consoles_.MarkDirty();
+			PushState({ "consoles" });
+		}
+	};
+	callbacks.psnToken = [this] { return PsnTokenForStream(); };
+	stream_->SetCallbacks(std::move(callbacks));
+
+	shield_.Create(instance_, window_.Handle(), [this](float x, float y) { input_.MousePosition(x, y); });
+	input_.SetMenuChord([this] {
+		MainThread::Post([this] {
+			if(stream_ && stream_->Streaming())
+				Emit("hotkey", { { "action", "quickMenu" } });
+		});
+	});
+	input_.SetDpadTouchChanged([this](bool swipes) {
+		MainThread::Post([this, swipes] {
+			if(stream_ && stream_->Streaming())
+			{
+				Toast("info", swipes ? Tr("Flèches de la manette : glissements sur le pavé tactile.", "D-pad: swipes on the touchpad.")
+									 : Tr("Flèches de la manette : rôle normal.", "D-pad: back to normal."));
+			}
+		});
+	});
+	Log::SetSink([this](const LogLine &line) {
+		std::lock_guard lock(logMutex_);
+		if(pendingLogs_.size() < 400)
+			pendingLogs_.push_back(line);
+	});
+
+	ApplyAllSettings();
+	adapters_ = ListNetworkAdapters();
+
+	if(options_.exitAfterSec > 0)
+	{
+		// An automated check stays behind whatever the user is doing.
+		if(restoreMaximized)
+			window_.Show(SW_SHOWMAXIMIZED);
+		SetWindowPos(window_.Handle(), HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+	}
+	else
+		window_.Show(restoreMaximized && showCommand != SW_SHOWMINIMIZED && showCommand != SW_SHOWMINNOACTIVE
+				? SW_SHOWMAXIMIZED : showCommand);
+
+	if(options_.playFile.empty())
+	{
+		if(settings_.GetBool("net.discovery"))
+			StartLanDiscovery();
+		SyncProbes();
+		discoveryStartedMs_ = SteadyMs();
+	}
+
+	if(SetTimer(window_.Handle(), kTickTimer, kTickMs, TimerProc))
+		tickIntervalMs_ = kTickMs;
+	return true;
+}
+
+bool App::CreateWeb()
+{
+	WebHost::Options options;
+	options.userDataDir = (Paths::LocalDir() / L"WebView2").wstring();
+	options.uiDir = Paths::UiDir().wstring();
+	options.devTools = options_.devTools;
+	options.renderWhenCovered = options_.exitAfterSec > 0;
+	web_.SetMessageHandler([this](const std::string &text) { OnWebMessage(text); });
+	web_.SetFailureHandler([this](WebHost::Failure failure) {
+		uiReady_ = false;
+		if(failure == WebHost::Failure::BrowserExited)
+		{
+			// The whole browser process is gone: build the interface again. The
+			// stream, if any, keeps running underneath.
+			MainThread::Post([this] {
+				if(shuttingDown_)
+					return;
+				web_.Destroy();
+				if(!CreateWeb())
+					OnCloseRequest();
+			});
+		}
+	});
+	const bool started = web_.Create(window_.Handle(), options, [this](bool ok) {
+		if(!ok)
+		{
+			Fatal(Widen(Tr("L'interface n'a pas pu démarrer : le composant Microsoft Edge WebView2 est introuvable ou endommagé.",
+					"The interface could not start: the Microsoft Edge WebView2 component is missing or damaged.")));
+			OnCloseRequest();
+			return;
+		}
+		window_.RaiseResizeHandle();
+		mappedCaptures_.clear();
+		MapCaptures();
+		if(options_.devTools)
+			web_.OpenDevTools();
+		UpdateInputRouting();
+	});
+	if(!started)
+	{
+		Fatal(Widen(Tr("L'interface n'a pas pu démarrer : le composant Microsoft Edge WebView2 est introuvable.",
+				"The interface could not start: the Microsoft Edge WebView2 component is missing.")));
+	}
+	return started;
+}
+
+/// Dispatches messages until the browser of the interface has been asked for the
+/// page's view (WebHost::EnvironmentSettled), waiting for that at most maxWaitMs
+/// (0: only what is already in the queue). Only that step can complete here: the
+/// view itself takes far longer to come, and arrives in the message loop, after
+/// Init. The window is not shown yet, so nothing of the user's reaches it
+/// either. false: the application was told to quit meanwhile.
+bool App::LetWebStart(int maxWaitMs)
+{
+	const int64_t deadline = SteadyMs() + maxWaitMs;
+	for(;;)
+	{
+		MSG message;
+		while(!web_.EnvironmentSettled() && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+		{
+			if(message.message == WM_QUIT)
+				return false;
+			TranslateMessage(&message);
+			DispatchMessageW(&message);
+		}
+		if(web_.EnvironmentSettled() || shuttingDown_)
+			break;
+		const int64_t left = deadline - SteadyMs();
+		if(left <= 0)
+			break;
+		MsgWaitForMultipleObjects(0, nullptr, FALSE, static_cast<DWORD>(left), QS_ALLINPUT);
+	}
+	return true;
+}
+
+int App::Run()
+{
+	MSG message{};
+	while(GetMessageW(&message, nullptr, 0, 0) > 0)
+	{
+		TranslateMessage(&message);
+		DispatchMessageW(&message);
+	}
+	return static_cast<int>(message.wParam);
+}
+
+void App::EnterStreamWindow()
+{
+	WINDOWPLACEMENT home{};
+	if(homeBeforeStream_ || !window_.GetWindowedPlacement(home))
+		return;
+	homeBeforeStream_ = home;
+	homeWasFullscreen_ = window_.Fullscreen();
+	const bool minimized = window_.Minimized();
+	if(homeWasFullscreen_)
+		window_.SetFullscreen(false);
+	if(options_.width <= 0)
+	{
+		StorePlacement(settings_, kHomePlacement, home);
+		WINDOWPLACEMENT stream{};
+		if(ReadPlacement(settings_, kStreamPlacement, stream))
+			ShowPlacement(window_.Handle(), stream, minimized);
+	}
+}
+
+void App::LeaveStreamWindow()
+{
+	if(!homeBeforeStream_ || shuttingDown_)
+		return;
+	WINDOWPLACEMENT stream{};
+	if(options_.width <= 0 && window_.GetWindowedPlacement(stream))
+		StorePlacement(settings_, kStreamPlacement, stream);
+	const bool minimized = window_.Minimized();
+	window_.SetFullscreen(false);
+	ShowPlacement(window_.Handle(), *homeBeforeStream_, minimized);
+	homeBeforeStream_.reset();
+	if(homeWasFullscreen_ && !minimized)
+		window_.SetFullscreen(true);
+}
+
+void App::OnCloseRequest()
+{
+	if(shuttingDown_)
+		return;
+	WINDOWPLACEMENT placement{};
+	if(options_.width <= 0 && window_.GetWindowedPlacement(placement))
+		StorePlacement(settings_, homeBeforeStream_ ? kStreamPlacement : kHomePlacement, placement);
+	// Ending a session can take a second or two: do it out of sight.
+	ShowWindow(window_.Handle(), SW_HIDE);
+	Shutdown();
+	if(window_.Handle())
+		DestroyWindow(window_.Handle());
+}
+
+void App::Shutdown()
+{
+	if(shuttingDown_)
+		return;
+	shuttingDown_ = true;
+	LogInfo("app", "Shutting down");
+	if(window_.Handle())
+		KillTimer(window_.Handle(), kTickTimer);
+	// Nothing queued by other threads may run from here on.
+	MainThread::Shutdown();
+	Log::SetSink(nullptr);
+	uiReady_ = false;
+
+	psnLogin_.Close();
+	if(devPlayback_)
+		devPlayback_->Stop();
+	if(stream_)
+		stream_->Shutdown();
+	boost_.End();
+	ClipCursor(nullptr);
+	shield_.Destroy();
+
+	++diagEpoch_;
+	StopLanDiscovery();
+	StopAllProbes();
+	CancelRegistration();
+	ioWorker_.Stop();
+	diagWorker_.Stop();
+
+	input_.SetTestSink(nullptr);
+	input_.SetControllersChanged(nullptr);
+	input_.SetAudioOutputsChanged(nullptr);
+	input_.SetMenuChord(nullptr);
+	input_.SetDpadTouchChanged(nullptr);
+	audio_.Close();
+	input_.Stop();
+	renderer_.Stop();
+	web_.Destroy();
+	// Settings forced from the command line are for that run only.
+	if(options_.overrides.empty())
+		settings_.Flush();
+	consoles_.Flush();
+}
+
+// ------------------------------------------------------------- periodic work
+
+void CALLBACK App::TimerProc(HWND, UINT, UINT_PTR id, DWORD)
+{
+	if(id == kTickTimer && g_app && !g_app->shuttingDown_)
+		g_app->OnTick();
+}
+
+void App::UpdateTickRate()
+{
+	if(!tickIntervalMs_ || shuttingDown_)
+		return;
+	const bool timedWork = (stream_ && stream_->Active()) || devPlayback_ || !keysDown_.empty()
+			|| (!options_.uiRoute.empty() && uiRouteAtMs_ >= 0) || (options_.bridgeTest && !bridgeTestStarted_);
+	const UINT interval = timedWork ? kTickMs : kIdleTickMs;
+	if(interval != tickIntervalMs_ && SetTimer(window_.Handle(), kTickTimer, interval, TimerProc))
+		tickIntervalMs_ = interval;
+}
+
+void App::OnTick()
+{
+	const int64_t now = SteadyMs();
+	if(stream_)
+		stream_->Tick();
+	ReconcileHeldKeys();
+	DrainLogs();
+	if(uiRouteAtMs_ > 0 && now >= uiRouteAtMs_)
+	{
+		uiRouteAtMs_ = -1; // once
+		std::wstring route;
+		for(wchar_t c : Widen(options_.uiRoute))
+		{
+			// Letters, digits and a few separators only: this goes into a script.
+			if(iswalnum(c) || c == L'/' || c == L'-' || c == L'_' || c == L'.' || c == L'?' || c == L'=' || c == L'&')
+				route.push_back(c);
+		}
+		web_.ExecuteScript(L"location.hash = '#/" + route + L"';");
+	}
+	if(bridgeTestAtMs_ != 0 && !bridgeTestStarted_ && now >= bridgeTestAtMs_)
+	{
+		bridgeTestStarted_ = true;
+		LogInfo("bridge-test", "Starting");
+		web_.ExecuteScript(kBridgeTestScript);
+	}
+	if(DevStreamShown() && now - devLastStatsMs_ >= 250)
+	{
+		// The interface is shown the test playback as if it were a console.
+		devLastStatsMs_ = now;
+		const RenderStats render = renderer_.Stats();
+		Emit("stream.stats", { { "fps", std::round(render.fps * 10.0) / 10.0 },
+									 { "bitrateMbps", 15.0 },
+									 { "latencyMs", 1.0 },
+									 { "jitterMs", std::round(render.pacingDelayMs * 10.0) / 10.0 },
+									 { "lossPct", 0.0 },
+									 { "framesLost", 0 },
+									 { "framesDropped", render.framesDropped },
+									 { "decodeMs", std::round(devPlayback_->DecodeMs() * 10.0) / 10.0 },
+									 { "upscaleMs", std::round(render.upscaleMs * 100.0) / 100.0 },
+									 { "renderMs", std::round(render.renderMs * 100.0) / 100.0 },
+									 { "displayFps", std::round(render.displayFps * 10.0) / 10.0 },
+									 { "frameGen", render.frameGen },
+									 { "frameGenDelayMs", std::round(render.frameGenDelayMs * 10.0) / 10.0 },
+									 { "frameGenGpuMs", std::round(render.frameGenGpuMs * 100.0) / 100.0 },
+									 { "health", 100 },
+									 { "healthLabel", "excellent" } });
+	}
+	if(tickIntervalMs_ == kIdleTickMs || now - lastSlowTickMs_ >= kIdleTickMs)
+	{
+		lastSlowTickMs_ = now;
+		OnSlowTick(now);
+	}
+	UpdateTickRate();
+}
+
+void App::OnSlowTick(int64_t now)
+{
+	// Settings forced from the command line are for that run only.
+	if(options_.overrides.empty())
+		settings_.Flush();
+	consoles_.Flush();
+
+	// A sound output was plugged in or removed: the list shown follows, and the sound
+	// itself when the device chosen by name is the one that left or came back.
+	if(audioOutputsChanged_.exchange(false))
+	{
+		audio_.DevicesChanged();
+		if(uiReady_)
+			PushState({ "system" });
+	}
+
+	// What was saved could not be read at start-up: say it once, it explains the
+	// empty lists and why nothing done now will be kept.
+	if(!storageWarned_ && uiReady_ && (settings_.ReadFailed() || consoles_.ReadFailed()))
+	{
+		storageWarned_ = true;
+		Toast("error", Tr("Les réglages ou les consoles enregistrés n'ont pas pu être lus (fichier tenu par un autre programme ?). "
+						   "Rien ne sera enregistré cette fois, pour ne pas les écraser : ferme PSRemote puis relance-le.",
+								"The saved settings or consoles could not be read (file held by another program?). Nothing will be "
+								"saved this time, so as not to overwrite them: close PSRemote and start it again."));
+	}
+
+	// Saved consoles that nothing confirmed a few seconds after start-up are offline.
+	if(!offlineSweepDone_ && discoveryStartedMs_ != 0 && now - discoveryStartedMs_ > 3500)
+	{
+		offlineSweepDone_ = true;
+		if(consoles_.MarkUnseenOffline())
+			PushState({ "consoles" });
+	}
+
+	// First steps: nothing found and nothing saved yet. On a network Windows
+	// calls "public" its firewall is the usual reason: say so instead of
+	// leaving an empty list.
+	if(!discoveryHintDone_ && uiReady_ && discoveryStartedMs_ != 0 && now - discoveryStartedMs_ > 9000)
+	{
+		discoveryHintDone_ = true;
+		if(consoles_.All().empty() && settings_.GetBool("net.discovery") && OnPublicNetwork())
+		{
+			Toast("info", Tr("Aucune console trouvée pour l'instant. Windows classe ce réseau comme « public » et son pare-feu peut bloquer "
+							   "la recherche : ajoute la console par son adresse IP (onglet Consoles), ou passe le réseau en « privé » "
+							   "dans les paramètres Windows.",
+									"No console found yet. Windows treats this network as \"public\" and its firewall may block the search: "
+									"add the console by its IP address (Consoles tab), or switch the network to \"private\" in Windows "
+									"settings."));
+		}
+	}
+
+	// The window may have moved to another monitor, or HDR may have been switched
+	// (cheap unless something did change).
+	if(display_.Poll(window_.Handle()))
+	{
+		ApplyRenderConfig();
+		PushState({ "system" });
+	}
+
+	const bool streaming = stream_ && stream_->Streaming();
+	if((streaming && !stream_->Request().disableVideo) || devPlayback_)
+	{
+		if(renderer_.TakeHdrFailedNotice())
+		{
+			Toast("warning", Tr("La sortie HDR n'a pas pu être activée : l'image est affichée en SDR.",
+									 "HDR output could not be enabled: the picture is shown in SDR."));
+		}
+		if(renderer_.TakeVsrInactiveNotice())
+		{
+			Toast("warning", device_.Info().Intel()
+									 ? Tr("La super résolution vidéo Intel n'est pas appliquée par le pilote. Le filtre Lanczos est utilisé à la place.",
+											   "Intel Video Super Resolution is not being applied by the driver. The Lanczos filter is used instead.")
+									 : Tr("RTX Video Super Resolution n'est pas appliqué par le pilote. Active « Super résolution vidéo RTX » dans "
+										  "l'application NVIDIA (Système > Vidéo). En attendant, le filtre Lanczos est utilisé.",
+											   "RTX Video Super Resolution is not being applied by the driver. Enable \"RTX Video Super Resolution\" in "
+											   "the NVIDIA app (System > Video). Meanwhile the Lanczos filter is used."));
+		}
+		if(renderer_.TakeFrameGenSlowNotice())
+		{
+			Toast("warning", Tr("La carte graphique ne suit pas ce niveau de génération d'images : il a été réduit pour ce flux.",
+									 "The graphics card cannot keep up with this level of frame generation: it was lowered for this stream."));
+		}
+		if(renderer_.TakeDlssFailedNotice())
+		{
+			Toast("warning", Tr("DLSS n'a pas pu démarrer avec ce flux. Une autre méthode de mise à l'échelle a pris le relais.",
+									 "DLSS could not start with this stream. Another upscaling method took over."));
+		}
+		const RenderStats render = renderer_.Stats();
+		if(render.upscaler != pushedUpscaler_ || render.upscalerModel + render.upscalerStill != pushedUpscalerModel_
+				|| render.upscalerActive != pushedUpscalerActive_
+				|| render.outputWidth != pushedOutWidth_ || render.outputHeight != pushedOutHeight_
+				|| render.outputHdr != pushedOutHdr_ || render.outputBits != pushedOutBits_ || render.rtxHdr != pushedRtxHdr_)
+			PushState({ "stream" });
+	}
+
+	// Network adapters change rarely; never query them during a stream (Wi-Fi
+	// drivers can hiccup when asked for details).
+	if(!streaming && now - lastNetworkRefreshMs_ > 15000)
+	{
+		lastNetworkRefreshMs_ = now;
+		auto adapters = ListNetworkAdapters();
+		const bool gpuListChanged = device_.RefreshAdapterNames();
+		if(adapters != adapters_ || gpuListChanged)
+		{
+			adapters_ = std::move(adapters);
+			PushState({ "system" });
+		}
+	}
+
+	if(resumeAtMs_ != 0 && now >= resumeAtMs_)
+	{
+		resumeAtMs_ = 0;
+		std::string code, message;
+		if(!resumeConsoleId_.empty() && !stream_->Active())
+			StartStream(resumeConsoleId_, resumeProfileId_, "auto", code, message);
+		resumeConsoleId_.clear();
+	}
+
+	if(options_.devConnect && !devConnectDone_ && discoveryStartedMs_ != 0 && now - discoveryStartedMs_ > 2000)
+	{
+		devConnectDone_ = true;
+		std::string code, message;
+		if(!StartStream("aabbccddeeff", "", "lan", code, message))
+			LogError("dev", "Cannot start the test stream: {} ({})", message, code);
+	}
+
+	if(autoConnectAtMs_ != 0 && now >= autoConnectAtMs_)
+	{
+		autoConnectAtMs_ = 0;
+		if(!stream_->Active())
+		{
+			for(const auto &console : consoles_.All())
+			{
+				if(console.pinned && console.registered && !console.hidden)
+				{
+					std::string code, message;
+					StartStream(console.id, "", "auto", code, message);
+					break;
+				}
+			}
+		}
+	}
+
+	if(options_.exitAfterSec > 0 && (options_.playFile.empty() || devPlayback_))
+	{
+		if(devStartedMs_ == 0)
+			devStartedMs_ = now;
+		if(devPlayback_ && devWarmupDropped_ < 0 && now - devStartedMs_ >= 2000)
+			devWarmupDropped_ = static_cast<int64_t>(renderer_.Stats().framesDropped);
+		if(!devExitRequested_ && static_cast<double>(now - devStartedMs_) / 1000.0 >= options_.exitAfterSec)
+		{
+			devExitRequested_ = true;
+			FinishAutomatedRun();
+		}
+	}
+}
+
+/// End of a run started with --exit-after: report, save the requested pictures, leave.
+void App::FinishAutomatedRun()
+{
+	if(devPlayback_)
+	{
+		const RenderStats stats = renderer_.Stats();
+		const VideoStreamInfo video = devPlayback_->Info();
+		LogInfo("dev",
+				"Playback check: {:.1f} fps, shown {:.1f} (x{}, +{:.1f} ms, {:.2f} ms GPU), {}x{} -> {}x{}, upscaler {}{} (active {}), upscale {:.2f} ms GPU, render {:.2f} ms CPU, "
+				"decode {} {:.2f} ms, dropped {} while settling then {}",
+				stats.fps, stats.displayFps, stats.frameGen, stats.frameGenDelayMs, stats.frameGenGpuMs, stats.sourceWidth, stats.sourceHeight, stats.outputWidth, stats.outputHeight, stats.upscaler,
+				stats.upscalerModel.empty() ? std::string() : " model " + stats.upscalerModel + (stats.upscalerStill.empty() ? "" : " + " + stats.upscalerStill),
+				stats.upscalerActive,
+				stats.upscaleMs, stats.renderMs, video.hardware ? "GPU" : "CPU", devPlayback_->DecodeMs(), std::max<int64_t>(devWarmupDropped_, 0),
+				static_cast<int64_t>(stats.framesDropped) - std::max<int64_t>(devWarmupDropped_, 0));
+	}
+
+	// Only the application's own layers are ever saved (the rendered video and
+	// the page), never the screen: a screen capture would show whatever else
+	// the user has open.
+	auto captureInterface = [this] {
+		if(options_.uiShotFile.empty() || !web_.Ready())
+		{
+			OnCloseRequest();
+			return;
+		}
+		web_.CapturePreview(options_.uiShotFile, [this](bool ok) {
+			LogInfo("dev", "Interface picture {}", ok ? "saved" : "failed");
+			// Not from inside the page's own callback.
+			MainThread::Post([this] { OnCloseRequest(); });
+		});
+	};
+	if(!options_.shotFile.empty() && options_.shotFrame < 0 && (devPlayback_ || (stream_ && stream_->Streaming())))
+	{
+		renderer_.RequestScreenshot(options_.shotFile, options_.shotSource, [this, captureInterface](bool ok, std::filesystem::path file) {
+			LogInfo("dev", "Screenshot {}: {}", ok ? "saved" : "failed", Narrow(file.wstring()));
+			captureInterface();
+		});
+	}
+	else
+		captureInterface();
+}
+
+void App::DrainLogs()
+{
+	std::vector<LogLine> lines;
+	{
+		std::lock_guard lock(logMutex_);
+		lines.swap(pendingLogs_);
+	}
+	if(!uiReady_)
+		return;
+	// The log is shown by a page of the main window, which asks for the last
+	// lines when it opens ("logs.tail"). While a session has the window nothing
+	// reads these, and a bad moment on the network writes them by the hundred:
+	// each would cost this thread (the one the keyboard goes through) and the
+	// page a message for nothing.
+	if((stream_ && stream_->Active()) || DevStreamShown())
+		return;
+	for(const auto &line : lines)
+	{
+		Emit("log", { { "time", line.timeMs }, { "level", LogLevelName(line.level) }, { "source", line.source }, { "message", line.message } });
+	}
+}
+
+// ---------------------------------------------------------------- window events
+
+void App::OnResize(int width, int height, bool minimized)
+{
+	if(minimized)
+	{
+		web_.SetVisible(false);
+		return;
+	}
+	renderer_.Resize(width, height);
+	if(window_.Maximized() != windowMaximized_)
+	{
+		windowMaximized_ = window_.Maximized();
+		PushState({ "app" });
+	}
+	web_.SetVisible(true);
+	web_.SetBounds(RECT{ 0, 0, width, height });
+	shield_.Layout();
+	if(mouseCaptured_)
+		SetMouseCaptured(false);
+	if(fullscreenWhenRestored_)
+	{
+		// The window is back: the fullscreen it was owed (not from inside this resize).
+		fullscreenWhenRestored_ = false;
+		MainThread::Post([this] {
+			if(shuttingDown_ || !stream_ || !stream_->Streaming() || window_.Fullscreen() || window_.Minimized())
+				return;
+			window_.SetFullscreen(true);
+		});
+	}
+}
+
+void App::OnActivate(bool active)
+{
+	windowActive_ = active;
+	if(!active)
+	{
+		ReleaseGameInput();
+		UpdateInputRouting();
+		return;
+	}
+	// Windows gives the focus to the window itself once this message returns:
+	// hand it to the page (or keep it for the game) right after.
+	pageHasFocus_ = false;
+	MainThread::Post([this] {
+		if(!shuttingDown_)
+			UpdateInputRouting();
+	});
+}
+
+void App::OnPower(bool suspending)
+{
+	if(suspending)
+	{
+		if(stream_ && stream_->Active())
+		{
+			// "session.onSuspend": resume at wake, put the console to rest too, or just leave.
+			const std::string action = settings_.GetString("session.onSuspend");
+			const bool sleepConsole = action == "sleep" && stream_->Streaming();
+			LogInfo("app", "The PC is going to sleep: closing the stream{}", sleepConsole ? " and putting the console in rest mode" : "");
+			resumeConsoleId_.clear();
+			resumeAtMs_ = 0;
+			if(action == "reconnect")
+			{
+				resumeConsoleId_ = stream_->Request().console.id;
+				resumeProfileId_ = stream_->Request().profileId;
+			}
+			stream_->Stop(sleepConsole);
+			if(sleepConsole)
+			{
+				// Windows suspends as soon as this returns: give the order the time
+				// to leave, then close the session (what the regular tick would do).
+				Sleep(750);
+				stream_->Tick();
+			}
+		}
+	}
+	else if(!resumeConsoleId_.empty())
+		resumeAtMs_ = SteadyMs() + 5000; // leave the network time to come back
+}
+
+void App::OnDisplayChange()
+{
+	// A display mode changed (HDR switched on or off counts): the renderer must know.
+	if(display_.Poll(window_.Handle(), true))
+		ApplyRenderConfig();
+	PushState({ "system" });
+}
+
+void App::OnFullscreenChange(bool)
+{
+	if(mouseCaptured_)
+		SetMouseCaptured(false);
+	PushState({ "stream" });
+}
+
+/// The graphics driver was restarted under us (update, crash, card unplugged):
+/// rebuild the whole display path and resume the stream.
+void App::OnGraphicsLost()
+{
+	if(shuttingDown_)
+		return;
+	LogWarn("app", "Rebuilding the display after a graphics device loss");
+	const bool wasActive = stream_ && stream_->Active();
+	std::string consoleId, profileId;
+	if(wasActive)
+	{
+		consoleId = stream_->Request().console.id;
+		profileId = stream_->Request().profileId;
+		stream_->Abort();
+	}
+	if(devPlayback_)
+		devPlayback_->Stop();
+	renderer_.Stop();
+	// (stopping dispatches messages: the window may have been closed meanwhile)
+	if(shuttingDown_)
+		return;
+
+	if(!device_.Create(settings_.GetString("system.gpu")) || !renderer_.Start(window_.Handle(), &device_, (Paths::LocalDir() / L"rtx").wstring()))
+	{
+		Fatal(Widen(Tr("L'affichage n'a pas pu redémarrer après la réinitialisation de la carte graphique.",
+				"The display could not restart after the graphics card was reset.")));
+		OnCloseRequest();
+		return;
+	}
+	const SIZE client = window_.ClientSize();
+	renderer_.Resize(client.cx, client.cy);
+	ApplyRenderConfig();
+	ApplyFrame(JsonValue<json>(settings_.UiJson(), "host.frame", json::object()));
+	Toast("warning", Tr("Le pilote graphique a redémarré : l'affichage a été reconstruit.", "The graphics driver restarted: the display was rebuilt."));
+	if(wasActive)
+	{
+		resumeConsoleId_ = consoleId;
+		resumeProfileId_ = profileId;
+		resumeAtMs_ = SteadyMs() + 1500;
+	}
+	else if(devPlayback_)
+		devPlayback_->Start(options_.playFile, settings_.GetString("decoder.mode") != "software", options_.playFps > 0 ? options_.playFps : 60);
+	PushState({ "system", "stream" });
+}
+
+// ----------------------------------------------------------------------- bridge
+
+void App::OnWebMessage(const std::string &text)
+{
+	json message = json::parse(text, nullptr, false);
+	if(!message.is_object())
+		return;
+	const int64_t id = JsonValue<int64_t>(message, "id", 0);
+	const std::string command = JsonString(message, "cmd");
+	if(command.empty())
+		return;
+	json args = json::object();
+	if(auto it = message.find("args"); it != message.end() && it->is_object())
+		args = *it;
+
+	LogDebug("bridge", "<- {} #{}", command, id);
+	const auto handler = commands_.find(command);
+	if(handler == commands_.end())
+	{
+		LogWarn("bridge", "Unknown command from the interface: {}", command);
+		ReplyError(id, "not_implemented", std::string(Tr("Fonction pas encore disponible : ", "Not available yet: ")) + command);
+		return;
+	}
+	try
+	{
+		(this->*(handler->second))(id, args);
+	}
+	catch(const std::exception &error)
+	{
+		LogError("bridge", "{} failed: {}", command, error.what());
+		ReplyError(id, "internal", error.what());
+	}
+}
+
+void App::Reply(int64_t id, const json &result)
+{
+	if(id == 0)
+		return;
+	json message = { { "id", id }, { "ok", true } };
+	if(!result.is_null())
+		message["result"] = result;
+	web_.PostJson(JsonDump(message));
+}
+
+void App::ReplyError(int64_t id, std::string_view code, const std::string &message)
+{
+	if(id == 0)
+		return;
+	web_.PostJson(JsonDump({ { "id", id }, { "ok", false }, { "error", { { "code", code }, { "message", message } } } }));
+}
+
+void App::ReplyNotImplemented(int64_t id, const json &)
+{
+	ReplyError(id, "not_implemented", Tr("Cette fonction arrive dans une prochaine version.", "This feature comes in a later version."));
+}
+
+void App::Emit(std::string_view event, const json &data)
+{
+	if(!uiReady_)
+		return;
+	web_.PostJson(JsonDump({ { "event", event }, { "data", data } }));
+}
+
+void App::PushState(std::initializer_list<std::string_view> slices)
+{
+	if(!uiReady_)
+		return;
+	json data = json::object();
+	for(std::string_view slice : slices)
+		data[std::string(slice)] = SliceJson(slice);
+	if(Log::Level() >= LogLevel::Debug)
+	{
+		std::string names;
+		for(std::string_view slice : slices)
+			names.append(names.empty() ? "" : ", ").append(slice);
+		// (the sound outputs are only known once SDL is up: worth seeing in the log)
+		const auto system = data.find("system");
+		if(system != data.end())
+			names += std::format(" ({} sound outputs)", (*system)["devices"]["audioOutput"].size());
+		LogDebug("bridge", "-> state: {}", names);
+	}
+	Emit("state", data);
+}
+
+void App::Toast(std::string_view level, const std::string &message, const json &action)
+{
+	LogInfo("toast", "[{}] {}", level, message);
+	json data = { { "level", level }, { "message", message } };
+	if(action.is_object())
+		data["action"] = action;
+	Emit("toast", data);
+}
+
+json App::SliceJson(std::string_view slice)
+{
+	if(slice == "app")
+		return AppJson();
+	if(slice == "system")
+		return SystemJson();
+	if(slice == "settings")
+		return settings_.GlobalJson();
+	if(slice == "ui")
+		return settings_.UiJson();
+	if(slice == "profiles")
+		return settings_.ProfilesJson(Language());
+	if(slice == "consoles")
+		return consoles_.ToJson();
+	if(slice == "psn")
+		return psn_.ToJson();
+	if(slice == "controllers")
+		return ControllersJson();
+	if(slice == "stream")
+		return StreamJson();
+	return nullptr;
+}
+
+json App::AppJson() const
+{
+	return { { "name", "PSRemote" },
+		{ "version", PSR_VERSION },
+		{ "protocol", psr_core_protocol_version() },
+		{ "firstRun", settings_.FirstRun() },
+		{ "mock", false },
+		{ "language", Language() },
+		{ "maximized", window_.Maximized() } };
+}
+
+json App::SystemJson()
+{
+	const GpuInfo &gpu = device_.Info();
+	const bool rtx = gpu.Nvidia() && gpu.name.find("RTX") != std::string::npos;
+	const bool arc = gpu.Intel() && gpu.name.find("Arc") != std::string::npos;
+
+	json audioOutputs = json::array();
+	// (the sound devices are SDL's to list: not before it has started, on its own
+	// thread; the list is pushed again the moment it has)
+	if(input_.Ready())
+	{
+		for(const auto &device : AudioOutput::PlaybackDevices())
+			audioOutputs.push_back({ { "id", device.name }, { "name", device.name } });
+	}
+	json gpus = json::array();
+	device_.RefreshAdapterNames();
+	for(const auto &name : device_.AdapterNames())
+		gpus.push_back({ { "id", name }, { "name", name } });
+
+	json system = { { "gpu",
+							{ { "name", gpu.name },
+									{ "vendor", gpu.VendorName() },
+									{ "vsrDriver", renderer_.VsrDriverAvailable() && (rtx || arc) },
+									{ "vsrSdk", renderer_.VsrSdkAvailable() },
+									{ "rtxPending", renderer_.RtxPending() },
+									{ "rtxHdr", renderer_.RtxHdrAvailable() },
+									{ "dlss", renderer_.DlssAvailable() },
+									{ "hevc", device_.CanDecodeHevc() },
+									{ "hevc10", device_.CanDecodeHevc10() } } },
+		{ "display", DisplayInfoJson(window_.Handle(), display_.State()) },
+		{ "network", NetworkAdaptersJson(adapters_) },
+		{ "devices", { { "audioOutput", std::move(audioOutputs) }, { "audioInput", json::array() }, { "gpu", std::move(gpus) } } } };
+	return system;
+}
+
+json App::ControllersJson()
+{
+	json list = json::array();
+	for(const auto &controller : input_.Controllers())
+	{
+		list.push_back({ { "id", controller.id },
+				{ "name", controller.name },
+				{ "kind", controller.kind },
+				{ "connection", controller.connection },
+				{ "batteryPct", controller.batteryPct },
+				{ "charging", controller.charging },
+				{ "features",
+						{ { "rumble", controller.rumble },
+								{ "triggerEffects", controller.triggerEffects },
+								{ "touchpad", controller.touchpad },
+								{ "motion", controller.motion },
+								{ "haptics", controller.rumble },
+								{ "led", controller.led } } } });
+	}
+	return list;
+}
+
+bool App::DevStreamShown() const
+{
+	return devPlayback_ && !options_.noUi;
+}
+
+json App::StreamJson()
+{
+	StreamSnapshot snapshot = stream_ ? stream_->Snapshot() : StreamSnapshot{};
+	if(DevStreamShown())
+	{
+		// Test playback: described to the interface as a running stream.
+		snapshot = {};
+		snapshot.phase = StreamPhase::Streaming;
+		snapshot.consoleId = "aabbccddeeff";
+		snapshot.profileId = settings_.DefaultProfile().id;
+		snapshot.startedAtMs = devStreamStartedEpochMs_;
+		snapshot.video = devPlayback_->Info();
+		snapshot.haveVideo = snapshot.video.width > 0;
+		snapshot.fps = 60;
+	}
+	const RenderStats render = snapshot.carriesVideo ? renderer_.Stats() : RenderStats{};
+
+	json stream;
+	stream["phase"] = StreamPhaseName(snapshot.phase);
+	stream["consoleId"] = snapshot.consoleId.empty() ? json(nullptr) : json(snapshot.consoleId);
+	stream["profileId"] = snapshot.profileId.empty() ? json(nullptr) : json(snapshot.profileId);
+	stream["startedAt"] = snapshot.startedAtMs;
+	if(snapshot.phase == StreamPhase::Error)
+		stream["error"] = { { "code", snapshot.errorCode }, { "message", snapshot.errorMessage }, { "canRetry", snapshot.errorCanRetry } };
+	else
+		stream["error"] = nullptr;
+	stream["pinIncorrect"] = snapshot.pinIncorrect;
+	if(snapshot.phase == StreamPhase::Reconnecting)
+		stream["reconnect"] = { { "attempt", std::max(1, snapshot.reconnectAttempt) }, { "max", snapshot.reconnectAttempts } };
+	else
+		stream["reconnect"] = nullptr;
+	if(snapshot.haveVideo)
+	{
+		stream["video"] = { { "width", snapshot.video.width },
+			{ "height", snapshot.video.height },
+			{ "fps", snapshot.fps },
+			{ "codec", snapshot.video.hevc ? "hevc" : "h264" },
+			{ "hdr", snapshot.video.hdr } };
+	}
+	else
+		stream["video"] = nullptr;
+
+	// The method really in use, which may differ from the one asked for.
+	std::string upscaler = render.upscaler;
+	if(upscaler.empty())
+		upscaler = settings_.GetString("image.upscaler");
+	pushedUpscaler_ = render.upscaler;
+	pushedUpscalerModel_ = render.upscalerModel + render.upscalerStill;
+	pushedUpscalerActive_ = render.upscalerActive;
+	pushedOutWidth_ = render.outputWidth;
+	pushedOutHeight_ = render.outputHeight;
+	pushedOutHdr_ = render.outputHdr;
+	pushedOutBits_ = render.outputBits;
+	pushedRtxHdr_ = render.rtxHdr;
+	std::string upscalerLabel = UpscalerLabel(upscaler, device_.Info().Intel());
+	if(upscaler == "dlss" && !render.upscalerModel.empty())
+	{
+		// Model K is the DLSS 4 generation, L and M the DLSS 4.5 one.
+		upscalerLabel = std::string(render.upscalerModel == "K" ? "DLSS 4" : "DLSS 4.5") + Tr(" (modèle ", " (model ") + render.upscalerModel + ")";
+		// Where nothing moves, another method shows through.
+		if(render.upscalerStill == "vsr_sdk")
+			upscalerLabel += " + RTX VSR";
+		else if(render.upscalerStill == "lanczos")
+			upscalerLabel += " + Lanczos";
+	}
+	stream["upscaler"] = { { "id", upscaler },
+		{ "label", upscalerLabel },
+		{ "model", render.upscalerModel },
+		{ "active", snapshot.carriesVideo && render.upscalerActive },
+		{ "outWidth", render.outputWidth },
+		{ "outHeight", render.outputHeight } };
+
+	// What the display receives: an HDR10 or an SDR picture, 8 or 10 bits per
+	// colour; rtxHdr: that HDR picture is made from an SDR stream by RTX Video HDR.
+	stream["output"] = { { "hdr", render.outputHdr }, { "bits", render.outputBits }, { "rtxHdr", render.rtxHdr } };
+
+	stream["compare"] = { { "enabled", compare_ }, { "split", compareSplit_ } };
+	stream["audio"] = { { "volume", audio_.Volume() }, { "muted", userMuted_ } };
+	stream["mic"] = { { "available", false }, { "connected", false }, { "muted", true } };
+	stream["recording"] = { { "active", false }, { "seconds", 0 }, { "file", nullptr } };
+	stream["keyboard"] = { { "open", snapshot.keyboardOpen }, { "text", snapshot.keyboardText } };
+	stream["fullscreen"] = window_.Fullscreen();
+	stream["mouseCaptured"] = mouseCaptured_;
+	stream["via"] = snapshot.internet ? "internet" : "lan";
+	stream["media"] = { { "audio", snapshot.carriesAudio }, { "video", snapshot.carriesVideo } };
+	// What was asked of the console; the statistics carry what really arrives.
+	stream["requested"] = { { "bitrateKbps", snapshot.requestedBitrateKbps } };
+	return stream;
+}
+
+// --------------------------------------------------------------------- settings
+
+std::filesystem::path App::CapturesDir() const
+{
+	const std::string custom = Trim(settings_.GetString("capture.folder"));
+	if(!custom.empty())
+		return std::filesystem::path(Widen(custom));
+	return Paths::DefaultCapturesDir();
+}
+
+void App::MapCaptures()
+{
+	const auto folder = CapturesDir();
+	std::error_code ec;
+	if(!web_.Ready() || !std::filesystem::is_directory(folder, ec) || folder == mappedCaptures_)
+		return;
+	web_.MapFolder(kCapturesHost, folder.wstring());
+	mappedCaptures_ = folder;
+}
+
+void App::ApplyAllSettings()
+{
+	ApplyLogLevel();
+	ApplyRenderConfig();
+	ApplyInputTuning();
+	ApplyAudio();
+	LoadHotkeys();
+}
+
+void App::ApplyLogLevel()
+{
+	Log::SetSanitize(settings_.GetBool("system.logSanitize"));
+	const std::string level = settings_.GetString("system.logLevel");
+	if(level == "verbose")
+	{
+		Log::SetLevel(LogLevel::Debug);
+		psr_core_set_log_mask(PSR_LOG_ALL & ~static_cast<uint32_t>(PSR_LOG_DEBUG));
+	}
+	else if(level == "warning")
+	{
+		Log::SetLevel(LogLevel::Warning);
+		psr_core_set_log_mask(PSR_LOG_ERROR | PSR_LOG_WARNING);
+	}
+	else
+	{
+		Log::SetLevel(LogLevel::Info);
+		psr_core_set_log_mask(PSR_LOG_ERROR | PSR_LOG_WARNING | PSR_LOG_INFO);
+	}
+}
+
+void App::ApplyRenderConfig()
+{
+	RenderConfig config;
+	config.upscaler = settings_.GetString("image.upscaler");
+	config.vsrQuality = settings_.GetInt("image.vsrQuality");
+	config.dlssModel = settings_.GetString("image.dlssModel");
+	config.dlssStill = settings_.GetString("image.dlssStill");
+	config.debugView = options_.debugView;
+	config.motionStats = options_.motionStats;
+	config.shotWindow = options_.shotWindow;
+	config.shotPhase = options_.shotPhase;
+	// "off", "x2" ... "x6"
+	const std::string frameGen = settings_.GetString("image.frameGen");
+	config.frameGen = frameGen.size() == 2 && frameGen[0] == 'x' ? std::clamp(frameGen[1] - '0', 1, 6) : 1;
+	config.sharpen = settings_.GetInt("image.sharpen");
+	config.scaling = settings_.GetString("image.scaling");
+	config.brightness = settings_.GetInt("image.brightness");
+	config.contrast = settings_.GetInt("image.contrast");
+	config.saturation = settings_.GetInt("image.saturation");
+	config.gamma = settings_.GetInt("image.gamma");
+	config.hue = settings_.GetInt("image.hue");
+	config.temperature = settings_.GetInt("image.temperature");
+	config.deband = settings_.GetString("image.deband");
+	config.zoom = settings_.GetInt("image.zoom");
+	config.hdrOutput = settings_.GetString("image.hdrOutput");
+	config.outputDepth = settings_.GetString("image.outputDepth");
+	config.rtxHdr = settings_.GetBool("image.rtxHdr");
+	config.rtxHdrContrast = settings_.GetInt("image.rtxHdrContrast");
+	config.rtxHdrSaturation = settings_.GetInt("image.rtxHdrSaturation");
+	config.rtxHdrMiddleGray = settings_.GetInt("image.rtxHdrMiddleGray");
+	config.rtxHdrPeakNits = settings_.GetInt("image.rtxHdrPeak");
+	const DisplayState &display = display_.State();
+	config.displayHdr = display.hdr;
+	config.displayBits = display.bitsPerColor;
+	config.displayPeakNits = display.peakNits;
+	config.displaySdrWhiteNits = display.sdrWhiteNits;
+	config.displayHz = options_.displayHz > 0 ? options_.displayHz : display.refreshHz;
+	if(devPlayback_)
+		config.streamFps = options_.playFps > 0 ? options_.playFps : 60;
+	else if(stream_ && stream_->Active())
+		config.streamFps = stream_->Request().fps;
+	config.forceHdr = options_.forceHdr;
+	config.pacing = settings_.GetString("display.pacing");
+	config.vsync = settings_.GetBool("display.vsync");
+	config.compare = compare_;
+	config.compareSplit = compareSplit_;
+	renderer_.SetConfig(config);
+}
+
+void App::ApplyInputTuning()
+{
+	InputTuning tuning;
+	tuning.deadzoneLeft = settings_.GetInt("input.deadzoneLeft");
+	tuning.deadzoneRight = settings_.GetInt("input.deadzoneRight");
+	tuning.curve = settings_.GetString("input.curve");
+	tuning.invertLeftY = settings_.GetBool("input.invertLeftY");
+	tuning.invertRightY = settings_.GetBool("input.invertRightY");
+	tuning.swapSticks = settings_.GetBool("input.swapSticks");
+	tuning.triggerDeadzone = settings_.GetInt("input.triggerDeadzone");
+	tuning.rumblePercent = settings_.GetInt("input.rumble");
+	tuning.triggerEffects = settings_.GetBool("input.triggerEffects");
+	tuning.motion = settings_.GetBool("input.motion");
+	tuning.touchpad = settings_.GetBool("input.touchpad");
+	tuning.lightbar = settings_.GetBool("input.lightbar");
+	tuning.buttonsByPosition = settings_.GetBool("input.buttonsByPosition");
+	tuning.background = settings_.GetBool("input.background");
+	tuning.keyboard = settings_.GetBool("keyboard.enabled");
+	tuning.mouseMode = settings_.GetString("mouse.mode");
+	tuning.mouseSensitivity = settings_.GetInt("mouse.sensitivity");
+	tuning.hapticsMode = settings_.GetString("haptics.mode");
+	tuning.hapticsIntensity = settings_.GetInt("haptics.intensity");
+	InputHub::ApplyKeyBindings(settings_.Get("keyboard.bindings"), tuning);
+	InputHub::ApplyPadRemap(settings_.Get("input.remap"), tuning);
+	tuning.menuChord = InputHub::ChordMask(settings_.GetString("input.menuChord"));
+	tuning.dpadTouch = settings_.GetBool("input.dpadTouch");
+	tuning.dpadTouchChord = InputHub::ChordMask(settings_.GetString("input.dpadTouchChord"));
+	// One combination cannot do both (a settings file edited by hand could say so):
+	// the quick menu keeps it, the swipe toggle takes its usual one.
+	if(tuning.dpadTouchChord != 0 && tuning.dpadTouchChord == tuning.menuChord)
+		tuning.dpadTouchChord = InputHub::ChordMask("l1r1");
+	tuning.dpadTouchSpeed = settings_.GetInt("input.dpadTouchSpeed");
+	input_.SetTuning(tuning);
+}
+
+void App::ApplyAudio()
+{
+	audio_.SetDevice(settings_.GetString("audio.device"));
+	audio_.SetVolume(settings_.GetInt("audio.volume"));
+	audio_.SetBufferMs(settings_.GetInt("audio.bufferMs"));
+	audio_.SetMuted(userMuted_ || (!windowActive_ && settings_.GetBool("audio.muteInBackground")));
+}
+
+void App::ApplyFrame(const json &frame)
+{
+	// { background: "#RRGGBB", dark: bool }, sent by the interface for its theme.
+	const std::string background = JsonString(frame, "background", "#ECEEF2");
+	unsigned red = 0xEC, green = 0xEE, blue = 0xF2;
+	if(background.size() == 7 && background[0] == '#')
+	{
+		try
+		{
+			const unsigned long value = std::stoul(background.substr(1), nullptr, 16);
+			red = (value >> 16) & 0xFF;
+			green = (value >> 8) & 0xFF;
+			blue = value & 0xFF;
+		}
+		catch(const std::exception &)
+		{
+		}
+	}
+	renderer_.SetIdleColor(static_cast<float>(red) / 255.0f, static_cast<float>(green) / 255.0f, static_cast<float>(blue) / 255.0f);
+	if(window_.Handle())
+		window_.SetFrameAppearance(RGB(red, green, blue), JsonValue<bool>(frame, "dark", false));
+}
+
+void App::OnSettingChanged(const std::string &key)
+{
+	if(StartsWith(key, "image.") || key == "display.pacing" || key == "display.vsync")
+		ApplyRenderConfig();
+	else if(StartsWith(key, "audio."))
+		ApplyAudio();
+	else if(StartsWith(key, "input.") || StartsWith(key, "keyboard.") || StartsWith(key, "mouse.") || StartsWith(key, "haptics."))
+	{
+		// The quick menu and the swipe toggle cannot share one combination of buttons:
+		// the menu keeps it, the toggle goes back to its own, and the user is told.
+		if(key == "input.menuChord" || key == "input.dpadTouchChord")
+		{
+			const std::string menu = settings_.GetString("input.menuChord");
+			if(menu != "off" && menu == settings_.GetString("input.dpadTouchChord"))
+			{
+				settings_.Reset("input.dpadTouchChord");
+				Toast("info", Tr("Cette combinaison ouvre déjà le menu rapide : la bascule entre flèches et glissements revient sur L1 + R1.",
+									  "This combination already opens the quick menu: the switch between D-pad and swipes goes back to L1 + R1."));
+			}
+		}
+		ApplyInputTuning();
+		if(key == "mouse.mode")
+			SetMouseCaptured(false);
+		UpdateInputRouting();
+	}
+	else if(StartsWith(key, "hotkey."))
+		LoadHotkeys();
+	else if(key == "system.language")
+	{
+		SetLanguage(settings_.GetString("system.language"));
+		PushState({ "app", "profiles", "stream" });
+	}
+	else if(key == "system.logLevel" || key == "system.logSanitize")
+		ApplyLogLevel();
+	else if(key == "system.launchAtLogin")
+	{
+		if(!SetLaunchAtLogin(settings_.GetBool("system.launchAtLogin")))
+			LogWarn("app", "Cannot change the launch-at-login entry");
+	}
+	else if(key == "net.discovery")
+	{
+		if(settings_.GetBool("net.discovery"))
+			StartLanDiscovery();
+		else
+		{
+			StopLanDiscovery();
+			// A search that stops sends no last word: what it had seen is forgotten
+			// here, or those consoles would look present for ever.
+			if(consoles_.ApplyLanDiscovery({}))
+				ConsolesChanged();
+		}
+	}
+	else if(key == "capture.folder")
+		MapCaptures();
+	else if(key == "display.keepAwake" || key == "net.highPriority" || key == "net.wifiStreamingMode")
+	{
+		if(boost_.Active())
+			boost_.Begin(settings_.GetBool("display.keepAwake"), settings_.GetBool("net.highPriority"), settings_.GetBool("net.wifiStreamingMode"));
+	}
+}
+
+} // namespace psr

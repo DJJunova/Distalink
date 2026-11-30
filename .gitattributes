@@ -1,0 +1,18 @@
+# Text files are stored with LF and checked out with the platform's line endings.
+* text=auto
+
+# cmd needs CRLF to run batch files reliably.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Patches for chiaki-ng are applied byte for byte by scripts\fetch-deps.ps1:
+# never convert their line endings.
+*.patch -text
+
+# Binary files.
+*.ico binary
+*.png binary
+*.webp binary
+*.woff2 binary
+*.pdf binary
+*.zip binary

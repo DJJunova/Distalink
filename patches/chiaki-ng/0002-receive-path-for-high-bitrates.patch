@@ -1,0 +1,90 @@
+diff --git a/lib/src/frameprocessor.c b/lib/src/frameprocessor.c
+index 47f0061..c0e9d10 100644
+--- a/lib/src/frameprocessor.c
++++ b/lib/src/frameprocessor.c
+@@ -34,7 +34,13 @@ CHIAKI_EXPORT uint64_t chiaki_stream_stats_bitrate(ChiakiStreamStats *stats, uin
+ 	return (stats->bytes * 8 * framerate) / stats->frames;
+ }
+ 
+-#define UNIT_SLOTS_MAX 512
++// PSRemote: what the protocol itself can describe, instead of 512. The packet header
++// has 11 bits for the number of units of a picture (0x800 at most, about 1.4 kB each),
++// and one slot is always kept for error correction. With 512, any picture above
++// roughly 700 kB was refused as a whole: at a very high bitrate that is first of all
++// the key picture, the very one asked for again after a refusal. Memory is only taken
++// for pictures that need it (about 3 MB for the largest).
++#define UNIT_SLOTS_MAX (0x800 + 1)
+ 
+ struct chiaki_frame_unit_t
+ {
+diff --git a/lib/src/takion.c b/lib/src/takion.c
+index 9916009..a130c3f 100644
+--- a/lib/src/takion.c
++++ b/lib/src/takion.c
+@@ -39,6 +39,14 @@
+ // VERY similar to SCTP, see RFC 4960
+ 
+ #define TAKION_A_RWND 0x19000
++// PSRemote: the size asked for the socket's own receive buffer. It used to be the
++// window announced to the console (TAKION_A_RWND, a value of the protocol): about
++// 100 kB, room for 72 packets. The thread that reads the socket also assembles and
++// decodes the pictures: late by 10 ms, it lost packets of a 100 Mbit/s stream; late
++// by 50 ms, those of a 30 Mbit/s one (measured by tests/receive_check.c). 2 MiB keep
++// every packet of a 100 Mbit/s stream for more than 100 ms; the memory is only used
++// while packets are actually waiting.
++#define TAKION_SOCKET_RCVBUF (2 * 1024 * 1024)
+ #define TAKION_OUTBOUND_STREAMS 0x64
+ #define TAKION_INBOUND_STREAMS 0x64
+ 
+@@ -189,6 +197,31 @@ static ChiakiErrorCode takion_recv_message_cookie_ack(ChiakiTakion *takion);
+ static void takion_handle_packet_av(ChiakiTakion *takion, uint8_t base_type, uint8_t *buf, size_t buf_size);
+ static ChiakiErrorCode takion_read_extra_sock_messages(ChiakiTakion *takion);
+ 
++// PSRemote: gives the socket a receive buffer sized for the stream rather than for
++// the announced window (see TAKION_SOCKET_RCVBUF). Should the system refuse the
++// large size, the size used so far is asked for instead. Returns a negative value
++// only when both were refused.
++static int takion_set_socket_rcvbuf(ChiakiTakion *takion)
++{
++	int rcvbuf_val = TAKION_SOCKET_RCVBUF;
++	if(rcvbuf_val < (int)takion->a_rwnd)
++		rcvbuf_val = (int)takion->a_rwnd;
++	int r = setsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (const CHIAKI_SOCKET_BUF_TYPE)&rcvbuf_val, sizeof(rcvbuf_val));
++	if(r < 0 && rcvbuf_val != (int)takion->a_rwnd)
++	{
++		CHIAKI_LOGW(takion->log, "Takion could not get a %d byte receive buffer (" CHIAKI_SOCKET_ERROR_FMT "), asking for %u bytes", rcvbuf_val, CHIAKI_SOCKET_ERROR_VALUE, (unsigned int)takion->a_rwnd);
++		rcvbuf_val = (int)takion->a_rwnd;
++		r = setsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (const CHIAKI_SOCKET_BUF_TYPE)&rcvbuf_val, sizeof(rcvbuf_val));
++	}
++	if(r < 0)
++		return r;
++	int granted = 0;
++	socklen_t granted_size = sizeof(granted);
++	if(getsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (char *)&granted, &granted_size) == 0)
++		CHIAKI_LOGI(takion->log, "Takion socket receive buffer: %d bytes", granted);
++	return r;
++}
++
+ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, ChiakiTakionConnectInfo *info, chiaki_socket_t *sock)
+ {
+ 	ChiakiErrorCode ret = CHIAKI_ERR_SUCCESS;
+@@ -261,8 +294,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
+ 			CHIAKI_LOGE(takion->log, "Takion had problem reading extra messages from socket using PSN Connection with error: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
+ 			goto error_sock;
+ 		}
+-		const int rcvbuf_val = takion->a_rwnd;
+-		int r = setsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (const CHIAKI_SOCKET_BUF_TYPE)&rcvbuf_val, sizeof(rcvbuf_val));
++		int r = takion_set_socket_rcvbuf(takion);
+ 		if(r < 0)
+ 		{
+ 			CHIAKI_LOGE(takion->log, "Takion failed to setsockopt SO_RCVBUF: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);
+@@ -349,8 +381,7 @@ CHIAKI_EXPORT ChiakiErrorCode chiaki_takion_connect(ChiakiTakion *takion, Chiaki
+ 			ret = CHIAKI_ERR_NETWORK;
+ 			goto error_pipe;
+ 		}
+-		const int rcvbuf_val = takion->a_rwnd;
+-		int r = setsockopt(takion->sock, SOL_SOCKET, SO_RCVBUF, (const CHIAKI_SOCKET_BUF_TYPE)&rcvbuf_val, sizeof(rcvbuf_val));
++		int r = takion_set_socket_rcvbuf(takion);
+ 		if(r < 0)
+ 		{
+ 			CHIAKI_LOGE(takion->log, "Takion failed to setsockopt SO_RCVBUF: " CHIAKI_SOCKET_ERROR_FMT, CHIAKI_SOCKET_ERROR_VALUE);

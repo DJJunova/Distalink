@@ -1,0 +1,637 @@
+{
+  "version": 1,
+  "notes": "Single source of truth for every option handled by the native host. scope: 'profile' values live in a stream profile, everything else is global. live: applies immediately during a stream. status: 'ready' or 'soon' (shown but not active yet). needs: capability path in AppState.system that must be true, or a list of them. requires: other setting values that make this one relevant; on an option of a choice: the values of other settings with which that option can be chosen (two controller combinations cannot be the same). entry: a number that can also be typed, next to its slider. minNonZero: the smallest value other than 0, 0 being a choice of its own (zeroLabel). required (type profile): always names an existing profile. The profile-scoped values shown in the settings are those of the default profile (session.defaultProfile). advanced: true on an item, on a whole group or on an option of a choice: hidden unless the user turns on the advanced settings (the current value of a choice is always shown). aliases (section): former section ids that still lead to it.",
+  "sections": [
+    {
+      "id": "stream",
+      "icon": "broadcast",
+      "label": { "fr": "Flux", "en": "Stream" },
+      "description": { "fr": "Ce que la console envoie : résolution, images par seconde, codec et débit. Ces réglages sont ceux du profil choisi ci-dessous.", "en": "What the console sends: resolution, frames per second, codec and bitrate. These settings are those of the profile chosen below." },
+      "groups": [
+        {
+          "id": "profile",
+          "label": { "fr": "Profil", "en": "Profile" },
+          "items": [
+            { "key": "session.defaultProfile", "type": "profile", "default": "balanced", "required": true,
+              "label": { "fr": "Profil par défaut", "en": "Default profile" },
+              "help": { "fr": "Qualité utilisée au prochain lancement, sauf si la console a son propre profil.", "en": "Quality used for the next session, unless the console has a profile of its own." } }
+          ]
+        },
+        {
+          "id": "video",
+          "label": { "fr": "Vidéo", "en": "Video" },
+          "items": [
+            { "key": "video.resolution", "scope": "profile", "type": "enum", "default": 1080,
+              "label": { "fr": "Résolution", "en": "Resolution" },
+              "help": { "fr": "La taille de l'image que la console envoie. La PS5 envoie au maximum du 1080p ; ton PC l'agrandit ensuite jusqu'à la 4K (voir Image et 4K).", "en": "The size of the picture the console sends. The PS5 sends 1080p at most; your PC then enlarges it up to 4K (see Picture and 4K)." },
+              "options": [
+                { "value": 360, "label": { "fr": "360p", "en": "360p" } },
+                { "value": 540, "label": { "fr": "540p", "en": "540p" } },
+                { "value": 720, "label": { "fr": "720p", "en": "720p" } },
+                { "value": 1080, "label": { "fr": "1080p", "en": "1080p" } },
+                { "value": 1440, "label": { "fr": "1440p (essai)", "en": "1440p (test)" }, "experimental": true, "advanced": true },
+                { "value": 2160, "label": { "fr": "2160p (essai)", "en": "2160p (test)" }, "experimental": true, "advanced": true }
+              ] },
+            { "key": "video.fps", "scope": "profile", "type": "enum", "default": 60,
+              "label": { "fr": "Images par seconde", "en": "Frames per second" },
+              "help": { "fr": "60 pour un mouvement fluide ; 30 demande deux fois moins de débit, pour un réseau lent.", "en": "60 for smooth motion; 30 needs half the bitrate, for a slow network." },
+              "options": [
+                { "value": 30, "label": { "fr": "30 i/s", "en": "30 fps" } },
+                { "value": 60, "label": { "fr": "60 i/s", "en": "60 fps" } }
+              ] },
+            { "key": "video.codec", "scope": "profile", "type": "enum", "default": "hevc", "advanced": true,
+              "label": { "fr": "Codec vidéo", "en": "Video codec" },
+              "help": { "fr": "La façon dont l'image est compressée. HEVC donne une image plus propre à débit égal ; HEVC HDR demande un écran HDR activé dans Windows ; H.264 est le seul que la PS4 envoie.", "en": "How the picture is compressed. HEVC gives a cleaner picture at the same bitrate; HEVC HDR needs an HDR display enabled in Windows; H.264 is the only one the PS4 sends." },
+              "options": [
+                { "value": "h264", "label": { "fr": "H.264", "en": "H.264" } },
+                { "value": "hevc", "label": { "fr": "HEVC", "en": "HEVC" } },
+                { "value": "hevc_hdr", "label": { "fr": "HEVC HDR", "en": "HEVC HDR" } }
+              ] },
+            { "key": "video.bitrate", "scope": "profile", "type": "int", "default": 0, "min": 0, "max": 100000, "step": 500, "minNonZero": 2000, "unit": "kb/s", "entry": true, "zeroLabel": { "fr": "Automatique", "en": "Automatic" },
+              "label": { "fr": "Débit", "en": "Bitrate" },
+              "help": { "fr": "La quantité de données demandée à la console, de 2 à 100 Mb/s. Plus de débit donne une image plus propre, si le réseau suit : au-delà de 30 Mb/s, relie la console et le PC par câble. Automatique : 15 Mb/s en 1080p, 10 en 720p. La console peut envoyer moins ; le débit reçu s'affiche dans le HUD.", "en": "The amount of data asked of the console, from 2 to 100 Mb/s. More bitrate gives a cleaner picture if the network keeps up: above 30 Mb/s, connect the console and the PC by cable. Automatic: 15 Mb/s at 1080p, 10 at 720p. The console may send less; the bitrate received is shown in the HUD." } }
+          ]
+        },
+        {
+          "id": "hud",
+          "label": { "fr": "HUD : statistiques pendant le flux", "en": "HUD: statistics during the stream" },
+          "items": [
+            { "key": "hud.mode", "type": "enum", "default": "compact", "live": true,
+              "label": { "fr": "Afficher le HUD", "en": "Show the HUD" },
+              "help": { "fr": "Images par seconde, latence, débit et pertes, affichés par-dessus l'image. Se change aussi pendant le flux, depuis le menu rapide ou avec son raccourci.", "en": "Frames per second, latency, bitrate and loss, shown over the picture. Can also be changed during the stream, from the quick menu or with its shortcut." },
+              "options": [
+                { "value": "off", "label": { "fr": "Masqué", "en": "Hidden" } },
+                { "value": "compact", "label": { "fr": "Compact", "en": "Compact" } },
+                { "value": "detailed", "label": { "fr": "Détaillé", "en": "Detailed" } },
+                { "value": "graph", "label": { "fr": "Avec graphique", "en": "With chart" } }
+              ] },
+            { "key": "hud.position", "type": "enum", "default": "top-right", "live": true, "requires": { "hud.mode": ["compact", "detailed", "graph"] }, "advanced": true,
+              "label": { "fr": "Position du HUD", "en": "HUD position" },
+              "options": [
+                { "value": "top-left", "label": { "fr": "En haut à gauche", "en": "Top left" } },
+                { "value": "top-right", "label": { "fr": "En haut à droite", "en": "Top right" } },
+                { "value": "bottom-left", "label": { "fr": "En bas à gauche", "en": "Bottom left" } },
+                { "value": "bottom-right", "label": { "fr": "En bas à droite", "en": "Bottom right" } }
+              ] },
+            { "key": "hud.warnOnly", "type": "bool", "default": false, "live": true, "requires": { "hud.mode": ["compact", "detailed", "graph"] }, "advanced": true,
+              "label": { "fr": "Ne l'afficher qu'en cas de problème réseau", "en": "Only show it when the network struggles" },
+              "help": { "fr": "Le HUD reste discret et n'apparaît que lorsque la liaison faiblit.", "en": "The HUD stays out of the way and only appears when the link weakens." } },
+            { "key": "hud.lossWarnPct", "type": "int", "default": 3, "min": 0, "max": 20, "step": 1, "unit": "%", "zeroLabel": { "fr": "Jamais", "en": "Never" }, "live": true, "advanced": true,
+              "label": { "fr": "Alerte de pertes réseau à partir de", "en": "Network loss warning from" },
+              "help": { "fr": "Un avertissement apparaît sur l'image quand les pertes dépassent ce seuil, même si le HUD est masqué.", "en": "A warning appears over the picture when loss goes above this level, even when the HUD is hidden." } }
+          ]
+        },
+        {
+          "id": "robustness",
+          "label": { "fr": "Robustesse", "en": "Robustness" },
+          "advanced": true,
+          "items": [
+            { "key": "stream.packetLossMax", "scope": "profile", "type": "float", "default": 0.05, "min": 0, "max": 1, "step": 0.01, "format": "percent",
+              "label": { "fr": "Pertes signalées à la console (plafond)", "en": "Loss reported to the console (cap)" },
+              "help": { "fr": "La console baisse sa qualité quand on lui signale des pertes. Un plafond bas garde l'image nette sur un réseau qui perd un peu ; un plafond haut privilégie la fluidité.", "en": "The console lowers quality when loss is reported. A low cap keeps the picture sharp on a slightly lossy network; a high cap favours smoothness." } },
+            { "key": "stream.idrOnFecFailure", "scope": "profile", "type": "bool", "default": true,
+              "label": { "fr": "Image clé immédiate après une image irrécupérable", "en": "Immediate keyframe after an unrecoverable frame" },
+              "help": { "fr": "Répare l'image plus vite après une grosse perte, au prix d'un bref pic de débit.", "en": "Repairs the picture faster after a large loss, at the cost of a brief bitrate spike." } },
+            { "key": "stream.dualsense", "scope": "profile", "type": "bool", "default": true,
+              "label": { "fr": "Fonctions DualSense", "en": "DualSense features" },
+              "help": { "fr": "Retour haptique et gâchettes adaptatives. La console se comporte alors comme avec une DualSense branchée.", "en": "Haptic feedback and adaptive triggers. The console then behaves as if a DualSense were plugged in." } }
+          ]
+        },
+        {
+          "id": "decoder",
+          "label": { "fr": "Décodage", "en": "Decoding" },
+          "advanced": true,
+          "items": [
+            { "key": "decoder.mode", "type": "enum", "default": "auto",
+              "label": { "fr": "Décodeur", "en": "Decoder" },
+              "help": { "fr": "Matériel : l'image reste sur la carte graphique du décodage à l'affichage, sans copie. Logiciel : pour dépanner seulement ; au-delà d'environ 50 Mb/s, le processeur peut ne plus suivre. Pris en compte au prochain flux.", "en": "Hardware: the picture stays on the graphics card from decoding to display, with no copy. Software: for troubleshooting only; above about 50 Mb/s the processor may fall behind. Applied to the next stream." },
+              "options": [
+                { "value": "auto", "label": { "fr": "Automatique (matériel)", "en": "Automatic (hardware)" } },
+                { "value": "software", "label": { "fr": "Logiciel (processeur)", "en": "Software (CPU)" } }
+              ] }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "image",
+      "icon": "sparkles",
+      "label": { "fr": "Image et 4K", "en": "Picture and 4K" },
+      "description": { "fr": "Ce que ton PC fait de l'image reçue.", "en": "What your PC does with the received picture." },
+      "groups": [
+        {
+          "id": "upscale",
+          "label": { "fr": "Mise à l'échelle", "en": "Upscaling" },
+          "items": [
+            { "key": "image.upscaler", "type": "enum", "default": "auto", "live": true,
+              "label": { "fr": "Mise à l'échelle", "en": "Upscaling" },
+              "help": { "fr": "Avec la cadence Latence minimale, Automatique utilise le filtre Lanczos : une image nette pour un coût presque nul. Avec les cadences Équilibrée et Fluide, il privilégie la super résolution disponible, qui donne la meilleure image pour quelques millisecondes de carte graphique. RTX Video Super Resolution et DLSS se choisissent aussi par leur nom, quelle que soit la cadence.", "en": "With Lowest latency pacing, Automatic uses the Lanczos filter: a sharp picture at almost no cost. With Balanced or Smooth pacing, it prefers the available super resolution, which gives the best picture for a few milliseconds of graphics card. RTX Video Super Resolution and DLSS can also be chosen by name, whatever the pacing." },
+              "options": [
+                { "value": "auto", "label": { "fr": "Automatique", "en": "Automatic" } },
+                { "value": "vsr_sdk", "label": { "fr": "RTX Video Super Resolution", "en": "RTX Video Super Resolution" }, "needs": "gpu.vsrSdk", "advanced": true },
+                { "value": "vsr_driver", "label": { "fr": "Super résolution du pilote (réglage NVIDIA / Intel)", "en": "Driver super resolution (NVIDIA / Intel setting)" }, "needs": "gpu.vsrDriver", "advanced": true },
+                { "value": "dlss", "label": { "fr": "DLSS (expérimental)", "en": "DLSS (experimental)" }, "needs": "gpu.dlss", "experimental": true, "advanced": true },
+                { "value": "sharp", "label": { "fr": "Lanczos + netteté adaptative", "en": "Lanczos + adaptive sharpening" }, "advanced": true },
+                { "value": "lanczos", "label": { "fr": "Lanczos", "en": "Lanczos" }, "advanced": true },
+                { "value": "bicubic", "label": { "fr": "Bicubique", "en": "Bicubic" }, "advanced": true },
+                { "value": "bilinear", "label": { "fr": "Léger (bilinéaire)", "en": "Lightweight (bilinear)" } },
+                { "value": "nearest", "label": { "fr": "Pixels nets (entier)", "en": "Sharp pixels (integer)" }, "advanced": true }
+              ] },
+            { "key": "image.sharpen", "type": "int", "default": 0, "min": 0, "max": 100, "step": 5, "unit": "%", "live": true,
+              "label": { "fr": "Netteté", "en": "Sharpening" },
+              "help": { "fr": "Accentue les contours de l'image. À 0, elle n'est pas retouchée ; avec RTX Video Super Resolution, c'est rarement utile.", "en": "Sharpens the edges of the picture. At 0 it is untouched; with RTX Video Super Resolution it is rarely useful." } },
+            { "key": "image.vsrQuality", "type": "enum", "default": 4, "live": true, "requires": { "image.upscaler": ["auto", "vsr_sdk", "dlss"] }, "needs": "gpu.vsrSdk", "advanced": true,
+              "label": { "fr": "Qualité RTX VSR", "en": "RTX VSR quality" },
+              "options": [
+                { "value": 1, "label": { "fr": "1 · Légère", "en": "1 · Light" } },
+                { "value": 2, "label": { "fr": "2 · Moyenne", "en": "2 · Medium" } },
+                { "value": 3, "label": { "fr": "3 · Haute", "en": "3 · High" } },
+                { "value": 4, "label": { "fr": "4 · Ultra", "en": "4 · Ultra" } }
+              ] },
+            { "key": "image.dlssModel", "type": "enum", "default": "auto", "live": true, "requires": { "image.upscaler": ["dlss"] }, "needs": "gpu.dlss", "advanced": true,
+              "label": { "fr": "Modèle DLSS", "en": "DLSS model" },
+              "help": { "fr": "Le modèle L est celui qui supporte le mieux un mouvement estimé, donc imprécis ; M est plus léger. Le modèle K (DLSS 4) exige un mouvement exact : sur un flux vidéo, il a tendance à baver.", "en": "Model L copes best with an estimated, hence imprecise, motion; M is lighter. Model K (DLSS 4) needs an exact motion: on a video stream it tends to smear." },
+              "options": [
+                { "value": "auto", "label": { "fr": "Automatique (DLSS 4.5, modèle L)", "en": "Automatic (DLSS 4.5, model L)" } },
+                { "value": "l", "label": { "fr": "DLSS 4.5 · modèle L (le plus tolérant)", "en": "DLSS 4.5 · model L (most forgiving)" } },
+                { "value": "m", "label": { "fr": "DLSS 4.5 · modèle M (plus léger)", "en": "DLSS 4.5 · model M (lighter)" } },
+                { "value": "k", "label": { "fr": "DLSS 4 · modèle K (déconseillé ici)", "en": "DLSS 4 · model K (not advised here)" } }
+              ] },
+            { "key": "image.dlssStill", "type": "enum", "default": "auto", "live": true, "requires": { "image.upscaler": ["dlss"] }, "needs": "gpu.dlss", "advanced": true,
+              "label": { "fr": "Zones immobiles avec DLSS", "en": "Still areas with DLSS" },
+              "help": { "fr": "DLSS reconstruit les détails à partir du mouvement. Là où rien ne bouge (menus, texte, HUD) ou là où le mouvement est incertain, une autre méthode donne une image plus nette. « DLSS partout » retire cette protection : dès que l'image bouge lentement, le petit texte et les motifs fins réguliers (grilles, rayures) se brouillent et scintillent. À garder pour des essais.", "en": "DLSS rebuilds detail from motion. Where nothing moves (menus, text, HUD) or where the motion is unsure, another method gives a sharper picture. “DLSS everywhere” removes that safeguard: as soon as the picture moves slowly, small text and fine regular patterns (grids, stripes) smear and shimmer. Keep it for trials." },
+              "options": [
+                { "value": "auto", "label": { "fr": "Automatique (RTX VSR si possible)", "en": "Automatic (RTX VSR when possible)" } },
+                { "value": "lanczos", "label": { "fr": "Filtre Lanczos", "en": "Lanczos filter" } },
+                { "value": "off", "label": { "fr": "DLSS partout", "en": "DLSS everywhere" } }
+              ] }
+          ]
+        },
+        {
+          "id": "frames",
+          "label": { "fr": "Fluidité", "en": "Smoothness" },
+          "items": [
+            { "key": "image.frameGen", "type": "enum", "default": "off", "live": true,
+              "label": { "fr": "Génération d'images", "en": "Frame generation" },
+              "help": { "fr": "Calcule des images intermédiaires entre celles de la console, pour un mouvement plus fluide sur un écran rapide : x2 double le nombre d'images affichées, x6 le multiplie par six. Coût : un peu moins d'une image de retard (8 à 14 ms à 60 images par seconde) et du travail pour la carte graphique.", "en": "Computes in-between pictures from the console's, for smoother motion on a fast display: x2 doubles the number of pictures shown, x6 multiplies it by six. Cost: a little under one picture of delay (8 to 14 ms at 60 pictures per second) and work for the graphics card." },
+              "options": [
+                { "value": "off", "label": { "fr": "Désactivée", "en": "Off" } },
+                { "value": "x2", "label": { "fr": "x2", "en": "x2" } },
+                { "value": "x3", "label": { "fr": "x3", "en": "x3" } },
+                { "value": "x4", "label": { "fr": "x4", "en": "x4" } },
+                { "value": "x5", "label": { "fr": "x5", "en": "x5" } },
+                { "value": "x6", "label": { "fr": "x6", "en": "x6" } }
+              ] },
+            { "key": "display.vsync", "type": "bool", "default": true, "live": true, "advanced": true,
+              "label": { "fr": "Synchronisation verticale (V-Sync)", "en": "Vertical sync (V-Sync)" },
+              "help": { "fr": "Affiche chaque image entière, au rythme de l'écran. Désactivée, l'image peut se déchirer, sauf avec un écran G-Sync ou FreeSync en plein écran.", "en": "Shows every picture whole, in step with the display. When off the picture may tear, unless a G-Sync or FreeSync display is used in fullscreen." } },
+            { "key": "display.pacing", "type": "enum", "default": "latency", "live": true, "advanced": true,
+              "label": { "fr": "Cadence d'affichage", "en": "Frame pacing" },
+              "help": { "fr": "Latence minimale affiche l’image la plus récente dès que l’écran est prêt. Fluide retarde légèrement les images pour compenser les irrégularités du réseau.", "en": "Lowest latency shows the latest picture as soon as the display is ready. Smooth briefly holds pictures to even out irregular network arrivals." },
+              "options": [
+                { "value": "latency", "label": { "fr": "Latence minimale", "en": "Lowest latency" } },
+                { "value": "balanced", "label": { "fr": "Équilibrée", "en": "Balanced" } },
+                { "value": "smooth", "label": { "fr": "Fluide", "en": "Smooth" } }
+              ] }
+          ]
+        },
+        {
+          "id": "hdr",
+          "label": { "fr": "HDR", "en": "HDR" },
+          "items": [
+            { "key": "image.hdrOutput", "type": "enum", "default": "auto", "live": true, "needs": "display.hdr",
+              "label": { "fr": "Sortie HDR", "en": "HDR output" },
+              "help": { "fr": "Automatique : un flux HDR (profil « Qualité 4K HDR ») reste en HDR jusqu'à l'écran quand celui-ci est en mode HDR dans Windows (Système > Écran > Utiliser HDR) ; sinon il est converti en SDR. Un flux HDR est agrandi par le filtre Lanczos : les filtres RTX sont faits pour des images SDR.", "en": "Automatic: an HDR stream (\"4K HDR quality\" profile) stays HDR all the way to the display when that display is in HDR mode in Windows (System > Display > Use HDR); otherwise it is converted to SDR. An HDR stream is enlarged by the Lanczos filter: the RTX filters are made for SDR pictures." },
+              "options": [
+                { "value": "auto", "label": { "fr": "Automatique", "en": "Automatic" } },
+                { "value": "off", "label": { "fr": "Toujours SDR", "en": "Always SDR" } }
+              ] },
+            { "key": "image.outputDepth", "type": "enum", "default": "8", "live": true, "advanced": true,
+              "label": { "fr": "Précision des couleurs", "en": "Colour precision" },
+              "help": { "fr": "En 10 bits, l'image garde des dégradés quatre fois plus fins de la conversion à l'écran, sans coût supplémentaire. La console n'envoie du 10 bits qu'en HDR : pour un flux SDR, cela évite seulement d'arrondir après chaque étape. Un flux HDR est toujours traité en 10 bits.", "en": "In 10 bits the picture keeps gradients four times finer from the conversion to the display, at no extra cost. The console only sends 10 bits with HDR: for an SDR stream this merely avoids rounding after each stage. An HDR stream is always handled in 10 bits." },
+              "options": [
+                { "value": "8", "label": { "fr": "8 bits", "en": "8 bits" } },
+                { "value": "auto", "label": { "fr": "Automatique (10 bits si l'écran les affiche)", "en": "Automatic (10 bits when the display shows them)" } },
+                { "value": "10", "label": { "fr": "10 bits", "en": "10 bits" } }
+              ] },
+            { "key": "image.rtxHdr", "type": "bool", "default": false, "live": true, "requires": { "image.hdrOutput": ["auto"] }, "needs": ["gpu.rtxHdr", "display.hdr"], "advanced": true,
+              "label": { "fr": "RTX Video HDR pour les flux SDR", "en": "RTX Video HDR for SDR streams" },
+              "help": { "fr": "Convertit une image SDR en HDR par IA, après la mise à l'échelle. Demande un écran en mode HDR dans Windows et la sortie HDR sur Automatique.", "en": "Converts an SDR picture to HDR with AI, after upscaling. Needs a display in HDR mode in Windows and HDR output on Automatic." } },
+            { "key": "image.rtxHdrContrast", "type": "int", "default": 100, "min": 0, "max": 200, "step": 5, "live": true, "requires": { "image.rtxHdr": [true], "image.hdrOutput": ["auto"] }, "needs": ["gpu.rtxHdr", "display.hdr"], "advanced": true, "label": { "fr": "RTX Video HDR : contraste", "en": "RTX Video HDR: contrast" } },
+            { "key": "image.rtxHdrSaturation", "type": "int", "default": 100, "min": 0, "max": 200, "step": 5, "live": true, "requires": { "image.rtxHdr": [true], "image.hdrOutput": ["auto"] }, "needs": ["gpu.rtxHdr", "display.hdr"], "advanced": true, "label": { "fr": "RTX Video HDR : saturation", "en": "RTX Video HDR: saturation" } },
+            { "key": "image.rtxHdrMiddleGray", "type": "int", "default": 50, "min": 10, "max": 100, "step": 5, "live": true, "requires": { "image.rtxHdr": [true], "image.hdrOutput": ["auto"] }, "needs": ["gpu.rtxHdr", "display.hdr"], "advanced": true, "label": { "fr": "RTX Video HDR : luminosité moyenne", "en": "RTX Video HDR: mid brightness" } },
+            { "key": "image.rtxHdrPeak", "type": "int", "default": 0, "min": 0, "max": 2000, "step": 50, "unit": "nits", "zeroLabel": { "fr": "Celle de l'écran", "en": "The display's own" }, "live": true, "requires": { "image.rtxHdr": [true], "image.hdrOutput": ["auto"] }, "needs": ["gpu.rtxHdr", "display.hdr"], "advanced": true,
+              "label": { "fr": "RTX Video HDR : luminosité maximale", "en": "RTX Video HDR: peak brightness" },
+              "help": { "fr": "Les valeurs entre 50 et 350 nits sont ramenées à 400, le minimum que prend le filtre.", "en": "Values between 50 and 350 nits are raised to 400, the least the filter takes." } }
+          ]
+        },
+        {
+          "id": "display",
+          "label": { "fr": "Fenêtre et cadrage", "en": "Window and framing" },
+          "items": [
+            { "key": "display.startFullscreen", "type": "bool", "default": true,
+              "label": { "fr": "Plein écran dès que le flux démarre", "en": "Fullscreen as soon as the stream starts" },
+              "help": { "fr": "La fenêtre retrouve sa taille à la fin du flux. Le raccourci Plein écran ou un double-clic sur l'image changent de mode à tout moment.", "en": "The window gets its size back when the stream ends. The Fullscreen shortcut or a double-click on the picture switch at any time." } },
+            { "key": "image.scaling", "type": "enum", "default": "fit", "live": true, "advanced": true,
+              "label": { "fr": "Cadrage", "en": "Framing" },
+              "options": [
+                { "value": "fit", "label": { "fr": "Image entière (bandes si besoin)", "en": "Whole picture (bars if needed)" } },
+                { "value": "fill", "label": { "fr": "Remplir (rogne les bords)", "en": "Fill (crops the edges)" } },
+                { "value": "stretch", "label": { "fr": "Étirer", "en": "Stretch" } }
+              ] },
+            { "key": "image.zoom", "type": "int", "default": 100, "min": 50, "max": 300, "step": 5, "unit": "%", "live": true, "advanced": true,
+              "label": { "fr": "Zoom", "en": "Zoom" },
+              "help": { "fr": "Agrandit ou réduit l'image autour de son centre, en plus du cadrage. Au-delà de 100 %, les bords sortent de la fenêtre.", "en": "Enlarges or shrinks the picture around its centre, on top of the framing. Above 100% the edges leave the window." } },
+            { "key": "display.streamButtons", "type": "enum", "default": "hover", "live": true, "advanced": true,
+              "label": { "fr": "Boutons de fenêtre pendant le flux", "en": "Window buttons during the stream" },
+              "help": { "fr": "Réduire, agrandir et fermer, en haut à droite de l'image comme sur la fenêtre principale. La croix quitte le flux et ramène à la fenêtre principale. Au survol, une bande permet aussi de déplacer la fenêtre.", "en": "Minimise, maximise and close, at the top right of the picture as on the main window. The cross leaves the stream and brings the main window back. On hover, a strip also lets you move the window." },
+              "options": [
+                { "value": "hover", "label": { "fr": "Au survol du haut de l'image", "en": "When the pointer reaches the top" } },
+                { "value": "always", "label": { "fr": "Toujours visibles", "en": "Always visible" } }
+              ] },
+            { "key": "display.fullscreenDoubleClick", "type": "bool", "default": true, "live": true, "advanced": true, "label": { "fr": "Double-clic sur l'image pour entrer ou sortir du plein écran", "en": "Double-click the picture to enter or leave fullscreen" } },
+            { "key": "display.keepAwake", "type": "bool", "default": true, "advanced": true, "label": { "fr": "Empêcher la mise en veille de l'écran pendant le jeu", "en": "Keep the display awake while playing" } },
+            { "key": "display.hideCursorSec", "type": "int", "default": 2, "min": 0, "max": 10, "step": 1, "unit": "s", "zeroLabel": { "fr": "Jamais", "en": "Never" }, "live": true, "advanced": true, "label": { "fr": "Masquer le pointeur après", "en": "Hide the pointer after" } }
+          ]
+        },
+        {
+          "id": "adjust",
+          "label": { "fr": "Réglages d'image", "en": "Picture adjustments" },
+          "advanced": true,
+          "items": [
+            { "key": "image.brightness", "type": "int", "default": 0, "min": -50, "max": 50, "step": 1, "live": true, "label": { "fr": "Luminosité", "en": "Brightness" } },
+            { "key": "image.contrast", "type": "int", "default": 0, "min": -50, "max": 50, "step": 1, "live": true, "label": { "fr": "Contraste", "en": "Contrast" } },
+            { "key": "image.saturation", "type": "int", "default": 0, "min": -50, "max": 50, "step": 1, "live": true, "label": { "fr": "Saturation", "en": "Saturation" } },
+            { "key": "image.gamma", "type": "int", "default": 0, "min": -50, "max": 50, "step": 1, "live": true, "label": { "fr": "Gamma", "en": "Gamma" } },
+            { "key": "image.hue", "type": "int", "default": 0, "min": -180, "max": 180, "step": 1, "unit": "°", "live": true, "label": { "fr": "Teinte", "en": "Hue" } },
+            { "key": "image.temperature", "type": "int", "default": 0, "min": -50, "max": 50, "step": 1, "live": true,
+              "label": { "fr": "Température de couleur", "en": "Colour temperature" },
+              "help": { "fr": "Vers la gauche l'image est plus froide (bleutée), vers la droite plus chaude (orangée).", "en": "To the left the picture is cooler (bluish), to the right warmer (orange)." } },
+            { "key": "image.deband", "type": "enum", "default": "off", "live": true,
+              "label": { "fr": "Lissage des dégradés", "en": "Gradient smoothing" },
+              "help": { "fr": "Atténue les bandes que la compression vidéo laisse dans les ciels et les zones sombres. Réglé trop fort, il gomme aussi de très fins détails.", "en": "Softens the bands video compression leaves in skies and dark areas. Set too high it also wipes out very fine detail." },
+              "options": [
+                { "value": "off", "label": { "fr": "Désactivé", "en": "Off" } },
+                { "value": "light", "label": { "fr": "Léger", "en": "Light" } },
+                { "value": "medium", "label": { "fr": "Moyen", "en": "Medium" } },
+                { "value": "strong", "label": { "fr": "Fort", "en": "Strong" } }
+              ] }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "audio",
+      "icon": "volume",
+      "label": { "fr": "Son", "en": "Sound" },
+      "groups": [
+        {
+          "id": "output",
+          "label": { "fr": "Sortie", "en": "Output" },
+          "items": [
+            { "key": "audio.device", "type": "device", "deviceKind": "audioOutput", "default": "",
+              "label": { "fr": "Sortie audio", "en": "Audio output" },
+              "help": { "fr": "Là où le son de la console est joué. « Par défaut du système » suit le choix de Windows.", "en": "Where the console's sound is played. \"System default\" follows Windows' choice." } },
+            { "key": "audio.volume", "type": "int", "default": 100, "min": 0, "max": 150, "step": 1, "unit": "%", "live": true,
+              "label": { "fr": "Volume", "en": "Volume" },
+              "help": { "fr": "Le volume du jeu dans PSRemote. Au-delà de 100 %, le son est amplifié.", "en": "The game's volume in PSRemote. Above 100% the sound is amplified." } },
+            { "key": "audio.bufferMs", "type": "int", "default": 20, "min": 20, "max": 200, "step": 5, "unit": "ms", "live": true, "advanced": true,
+              "label": { "fr": "Tampon audio", "en": "Audio buffer" },
+              "help": { "fr": "Plus petit = moins de retard, mais des craquements si le réseau est irrégulier.", "en": "Smaller = less delay, but crackling if the network is irregular." } },
+            { "key": "audio.muteInBackground", "type": "bool", "default": false, "live": true, "advanced": true, "label": { "fr": "Couper le son quand la fenêtre n'est pas active", "en": "Mute when the window is not active" } }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "input",
+      "icon": "gamepad",
+      "label": { "fr": "Commandes", "en": "Controls" },
+      "description": { "fr": "Manette, clavier et souris.", "en": "Controller, keyboard and mouse." },
+      "groups": [
+        {
+          "id": "feedback",
+          "label": { "fr": "Manette", "en": "Controller" },
+          "items": [
+            { "key": "input.rumble", "type": "int", "default": 100, "min": 0, "max": 200, "step": 5, "unit": "%", "live": true,
+              "label": { "fr": "Vibrations", "en": "Rumble" },
+              "help": { "fr": "La force des vibrations de la manette. À 0, elles sont coupées.", "en": "How strongly the controller rumbles. At 0 it is off." } },
+            { "key": "input.triggerEffects", "type": "bool", "default": true, "live": true,
+              "label": { "fr": "Gâchettes adaptatives", "en": "Adaptive triggers" },
+              "help": { "fr": "La résistance des gâchettes d'une DualSense, comme sur la console.", "en": "The resistance of a DualSense's triggers, as on the console." } },
+            { "key": "haptics.mode", "type": "enum", "default": "rumble", "live": true, "advanced": true,
+              "label": { "fr": "Retour haptique des jeux PS5", "en": "Haptic feedback of PS5 games" },
+              "help": { "fr": "Les jeux PS5 envoient un retour haptique fin, que seule une DualSense reliée à la console restitue tel quel. Ici, il est converti en vibration de la manette.", "en": "PS5 games send fine haptic feedback, which only a DualSense connected to the console reproduces as it is. Here it is converted to controller rumble." },
+              "options": [
+                { "value": "rumble", "label": { "fr": "Converti en vibration", "en": "Converted to rumble" } },
+                { "value": "off", "label": { "fr": "Désactivé", "en": "Off" } }
+              ] },
+            { "key": "haptics.intensity", "type": "int", "default": 100, "min": 0, "max": 200, "step": 5, "unit": "%", "live": true, "requires": { "haptics.mode": ["rumble"] }, "advanced": true, "label": { "fr": "Intensité de ce retour", "en": "Intensity of this feedback" } },
+            { "key": "input.motion", "type": "bool", "default": true, "live": true, "advanced": true, "label": { "fr": "Capteurs de mouvement", "en": "Motion sensors" } },
+            { "key": "input.touchpad", "type": "bool", "default": true, "live": true, "advanced": true, "label": { "fr": "Pavé tactile", "en": "Touchpad" } },
+            { "key": "input.lightbar", "type": "bool", "default": true, "live": true, "advanced": true, "label": { "fr": "Barre lumineuse pilotée par la console", "en": "Light bar driven by the console" } },
+            { "key": "input.buttonsByPosition", "type": "bool", "default": false, "live": true, "advanced": true,
+              "label": { "fr": "Boutons par position", "en": "Buttons by position" },
+              "help": { "fr": "Pour une manette Nintendo : le bouton du bas agit comme Croix, quel que soit le symbole imprimé.", "en": "For a Nintendo pad: the bottom button acts as Cross, whatever is printed on it." } },
+            { "key": "input.background", "type": "bool", "default": false, "live": true, "advanced": true, "label": { "fr": "Garder la manette active quand la fenêtre n'est pas au premier plan", "en": "Keep the controller active when the window is in the background" } }
+          ]
+        },
+        {
+          "id": "kbm",
+          "label": { "fr": "Clavier et souris", "en": "Keyboard and mouse" },
+          "items": [
+            { "key": "keyboard.enabled", "type": "bool", "default": true, "live": true,
+              "label": { "fr": "Jouer au clavier", "en": "Play with the keyboard" },
+              "help": { "fr": "Sans manette, le clavier la remplace : Z, Q, S, D (W, A, S, D sur un clavier QWERTY) pour le stick gauche, Espace pour Croix. Chaque touche se change dans les réglages avancés.", "en": "Without a controller the keyboard replaces it: W, A, S, D (Z, Q, S, D on an AZERTY keyboard) for the left stick, Space for Cross. Every key can be changed in the advanced settings." } },
+            { "key": "mouse.mode", "type": "enum", "default": "off", "live": true,
+              "label": { "fr": "Rôle de la souris", "en": "Role of the mouse" },
+              "help": { "fr": "La souris peut viser à la place du stick droit, ou servir de pavé tactile. Le jeu la capture depuis le menu rapide ou avec le raccourci « Capturer ou libérer la souris ».", "en": "The mouse can aim in place of the right stick, or act as the touchpad. The game captures it from the quick menu or with the \"Capture or release the mouse\" shortcut." },
+              "options": [
+                { "value": "off", "label": { "fr": "Non utilisée", "en": "Not used" } },
+                { "value": "rightStick", "label": { "fr": "Stick droit (visée)", "en": "Right stick (aim)" } },
+                { "value": "touchpad", "label": { "fr": "Pavé tactile", "en": "Touchpad" } }
+              ] },
+            { "key": "mouse.sensitivity", "type": "int", "default": 100, "min": 10, "max": 400, "step": 5, "unit": "%", "live": true, "requires": { "mouse.mode": ["rightStick"] }, "label": { "fr": "Sensibilité de la visée", "en": "Aim sensitivity" } },
+            { "key": "keyboard.bindings", "type": "keymap", "live": true, "requires": { "keyboard.enabled": [true] }, "advanced": true,
+              "default": { "lsUp": "KeyW", "lsDown": "KeyS", "lsLeft": "KeyA", "lsRight": "KeyD", "rsUp": "KeyI", "rsDown": "KeyK", "rsLeft": "KeyJ", "rsRight": "KeyL", "dpadUp": "ArrowUp", "dpadDown": "ArrowDown", "dpadLeft": "ArrowLeft", "dpadRight": "ArrowRight", "cross": "Space", "circle": "KeyX", "square": "KeyC", "triangle": "KeyV", "l1": "KeyQ", "r1": "KeyE", "l2": "ShiftLeft", "r2": "KeyR", "l3": "KeyZ", "r3": "KeyB", "options": "Tab", "share": "KeyF", "touchpad": "KeyT", "ps": "" },
+              "codes": ["Backquote", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Digit0", "Minus", "Equal", "Backspace", "Tab", "KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyP", "BracketLeft", "BracketRight", "Enter", "ControlLeft", "KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon", "Quote", "ShiftLeft", "Backslash", "KeyZ", "KeyX", "KeyC", "KeyV", "KeyB", "KeyN", "KeyM", "Comma", "Period", "Slash", "ShiftRight", "Space", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "IntlBackslash", "ControlRight", "Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9", "NumpadMultiply", "NumpadSubtract", "NumpadAdd", "NumpadDecimal", "NumpadEnter", "NumpadDivide", "Home", "End", "PageUp", "PageDown", "Insert", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"],
+              "label": { "fr": "Touches du clavier", "en": "Keyboard keys" },
+              "help": { "fr": "Les touches sont repérées par leur position sur le clavier : la disposition reste la même en AZERTY et en QWERTY. Entrée et Retour arrière valident et annulent tant qu'elles ne sont pas affectées à autre chose.", "en": "Keys are identified by their position on the keyboard: the layout stays the same on AZERTY and QWERTY. Enter and Backspace confirm and cancel as long as they are not assigned to something else." } },
+            { "key": "input.consoleKeyboard", "type": "bool", "default": false, "experimental": true, "advanced": true,
+              "label": { "fr": "Saisir le texte de la console au clavier du PC", "en": "Type the console's text on the PC keyboard" },
+              "help": { "fr": "Quand un champ de texte s'ouvre sur la PS5, une fenêtre de saisie apparaît ici à la place du clavier de la console. Jamais essayé sur une vraie console : désactive-le si un champ de texte ne s'ouvre plus. Pris en compte au prochain flux.", "en": "When a text field opens on the PS5, an entry window appears here instead of the console's keyboard. Never tried on a real console: turn it off if a text field no longer opens. Applied to the next stream." } }
+          ]
+        },
+        {
+          "id": "sticks",
+          "label": { "fr": "Sticks et gâchettes", "en": "Sticks and triggers" },
+          "advanced": true,
+          "items": [
+            { "key": "input.deadzoneLeft", "type": "int", "default": 5, "min": 0, "max": 40, "step": 1, "unit": "%", "live": true, "label": { "fr": "Zone morte, stick gauche", "en": "Dead zone, left stick" } },
+            { "key": "input.deadzoneRight", "type": "int", "default": 5, "min": 0, "max": 40, "step": 1, "unit": "%", "live": true, "label": { "fr": "Zone morte, stick droit", "en": "Dead zone, right stick" } },
+            { "key": "input.curve", "type": "enum", "default": "linear", "live": true,
+              "label": { "fr": "Réponse des sticks", "en": "Stick response" },
+              "options": [
+                { "value": "linear", "label": { "fr": "Linéaire (fidèle)", "en": "Linear (faithful)" } },
+                { "value": "precise", "label": { "fr": "Précise au centre", "en": "Precise near the centre" } },
+                { "value": "fast", "label": { "fr": "Rapide", "en": "Fast" } }
+              ] },
+            { "key": "input.invertLeftY", "type": "bool", "default": false, "live": true, "label": { "fr": "Inverser l'axe vertical gauche", "en": "Invert left vertical axis" } },
+            { "key": "input.invertRightY", "type": "bool", "default": false, "live": true, "label": { "fr": "Inverser l'axe vertical droit", "en": "Invert right vertical axis" } },
+            { "key": "input.swapSticks", "type": "bool", "default": false, "live": true, "label": { "fr": "Intervertir les sticks", "en": "Swap the sticks" } },
+            { "key": "input.triggerDeadzone", "type": "int", "default": 0, "min": 0, "max": 40, "step": 1, "unit": "%", "live": true, "label": { "fr": "Zone morte des gâchettes", "en": "Trigger dead zone" } }
+          ]
+        },
+        {
+          "id": "remap",
+          "label": { "fr": "Boutons de la manette", "en": "Controller buttons" },
+          "advanced": true,
+          "items": [
+            { "key": "input.remap", "type": "padmap", "default": {}, "live": true,
+              "sources": ["cross", "circle", "square", "triangle", "dpadUp", "dpadDown", "dpadLeft", "dpadRight", "l1", "r1", "l2", "r2", "l3", "r3", "options", "share", "ps", "touchpad", "paddle1", "paddle2", "paddle3", "paddle4", "misc1"],
+              "targets": ["cross", "circle", "square", "triangle", "dpadUp", "dpadDown", "dpadLeft", "dpadRight", "l1", "r1", "l2", "r2", "l3", "r3", "options", "share", "ps", "touchpad", "none"],
+              "label": { "fr": "Réaffectation des boutons", "en": "Button remapping" },
+              "help": { "fr": "Choisis ce que chaque bouton de ta manette envoie à la console. Utile pour les palettes arrière, pour intervertir gâchettes et boutons de tranche, ou pour une manette sans pavé tactile.", "en": "Choose what each button of your controller sends to the console. Handy for back paddles, for swapping triggers and bumpers, or for a controller without a touchpad." } }
+          ]
+        },
+        {
+          "id": "padShortcuts",
+          "label": { "fr": "Raccourcis à la manette", "en": "Controller shortcuts" },
+          "advanced": true,
+          "items": [
+            { "key": "input.menuChord", "type": "enum", "default": "l1r1l3r3", "live": true,
+              "label": { "fr": "Ouvrir le menu rapide", "en": "Open the quick menu" },
+              "help": { "fr": "Combinaison à presser en même temps pendant le flux. Les boutons restent aussi envoyés au jeu.", "en": "Combination to press together during the stream. The buttons are still sent to the game too." },
+              "options": [
+                { "value": "l1r1l3r3", "label": { "fr": "L1 + R1 + L3 + R3", "en": "L1 + R1 + L3 + R3" } },
+                { "value": "l3r3", "label": { "fr": "L3 + R3", "en": "L3 + R3" } },
+                { "value": "shareOptions", "label": { "fr": "Create + Options", "en": "Create + Options" } },
+                { "value": "off", "label": { "fr": "Aucune", "en": "None" } }
+              ] },
+            { "key": "input.dpadTouch", "type": "bool", "default": false, "live": true,
+              "label": { "fr": "Glissements tactiles avec les flèches", "en": "Touch swipes with the D-pad" },
+              "help": { "fr": "Les flèches de la manette font glisser un doigt sur le pavé tactile de la console, dans la direction pressée. Pour les manettes sans pavé tactile.", "en": "The D-pad slides a finger across the console's touchpad in the direction pressed. For controllers without a touchpad." } },
+            { "key": "input.dpadTouchChord", "type": "enum", "default": "l1r1", "live": true, "requires": { "input.dpadTouch": [true] },
+              "label": { "fr": "Basculer entre flèches et glissements", "en": "Switch between D-pad and swipes" },
+              "help": { "fr": "Maintiens la combinaison un instant : les flèches passent du mode normal aux glissements, et inversement.", "en": "Hold the combination for a moment: the D-pad switches from its normal role to swipes, and back." },
+              "options": [
+                { "value": "l1r1", "label": { "fr": "L1 + R1", "en": "L1 + R1" } },
+                { "value": "l3r3", "label": { "fr": "L3 + R3", "en": "L3 + R3" }, "requires": { "input.menuChord": ["l1r1l3r3", "shareOptions", "off"] } },
+                { "value": "shareOptions", "label": { "fr": "Create + Options", "en": "Create + Options" }, "requires": { "input.menuChord": ["l1r1l3r3", "l3r3", "off"] } },
+                { "value": "always", "label": { "fr": "Toujours des glissements", "en": "Always swipes" } }
+              ] },
+            { "key": "input.dpadTouchSpeed", "type": "int", "default": 30, "min": 5, "max": 100, "step": 5, "live": true, "requires": { "input.dpadTouch": [true] }, "label": { "fr": "Vitesse des glissements", "en": "Swipe speed" } }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "network",
+      "icon": "activity",
+      "aliases": ["session"],
+      "label": { "fr": "Connexion", "en": "Connection" },
+      "description": { "fr": "Le lien entre ce PC et la console.", "en": "The link between this PC and the console." },
+      "groups": [
+        {
+          "id": "lifecycle",
+          "label": { "fr": "Début et fin de session", "en": "Start and end of a session" },
+          "items": [
+            { "key": "session.wakeOnConnect", "type": "bool", "default": true,
+              "label": { "fr": "Réveiller la console si elle est en veille", "en": "Wake the console if it is in rest mode" },
+              "help": { "fr": "PSRemote allume la console en mode repos avant de s'y connecter.", "en": "PSRemote wakes a console in rest mode before connecting to it." } },
+            { "key": "session.autoConnect", "type": "bool", "default": false,
+              "label": { "fr": "Se connecter à la console épinglée au lancement", "en": "Connect to the pinned console at launch" },
+              "help": { "fr": "À l'ouverture de PSRemote, le flux démarre tout seul vers la console épinglée (page Consoles).", "en": "When PSRemote opens, the stream starts by itself to the pinned console (Consoles page)." } },
+            { "key": "session.onDisconnect", "type": "enum", "default": "ask",
+              "label": { "fr": "Quand tu quittes le flux", "en": "When you leave the stream" },
+              "help": { "fr": "Ce que devient la console à la fin de la session.", "en": "What happens to the console when the session ends." },
+              "options": [
+                { "value": "ask", "label": { "fr": "Demander", "en": "Ask" } },
+                { "value": "leaveOn", "label": { "fr": "Laisser la console allumée", "en": "Leave the console on" } },
+                { "value": "sleep", "label": { "fr": "Mettre la console en veille", "en": "Put the console in rest mode" } }
+              ] },
+            { "key": "session.onSuspend", "type": "enum", "default": "reconnect", "advanced": true,
+              "label": { "fr": "Quand le PC se met en veille", "en": "When the PC goes to sleep" },
+              "help": { "fr": "Le flux s'arrête toujours avec la mise en veille du PC. Ce réglage dit ce qu'il advient de la console et de la session.", "en": "The stream always stops when the PC goes to sleep. This setting says what happens to the console and to the session." },
+              "options": [
+                { "value": "reconnect", "label": { "fr": "Reprendre le flux au réveil du PC", "en": "Resume the stream when the PC wakes" } },
+                { "value": "sleep", "label": { "fr": "Mettre aussi la console en veille", "en": "Put the console in rest mode too" } },
+                { "value": "nothing", "label": { "fr": "Fermer la session, console allumée", "en": "End the session, console left on" } }
+              ] }
+          ]
+        },
+        {
+          "id": "stability",
+          "label": { "fr": "Si la connexion faiblit", "en": "If the connection weakens" },
+          "items": [
+            { "key": "net.autoReconnect", "type": "bool", "default": true,
+              "label": { "fr": "Reconnexion automatique après une coupure", "en": "Reconnect automatically after a drop" },
+              "help": { "fr": "Après une coupure du réseau, PSRemote relance le flux tout seul.", "en": "After a network drop PSRemote restarts the stream by itself." } },
+            { "key": "net.reconnectAttempts", "type": "int", "default": 5, "min": 1, "max": 20, "step": 1, "requires": { "net.autoReconnect": [true] }, "advanced": true, "label": { "fr": "Nombre d'essais", "en": "Number of attempts" } },
+            { "key": "net.qualityFallback", "type": "enum", "default": "ask", "advanced": true,
+              "label": { "fr": "Si le réseau reste instable", "en": "If the network stays unstable" },
+              "help": { "fr": "La résolution ne peut pas changer en cours de flux : baisser la qualité relance la session (quelques secondes).", "en": "The resolution cannot change mid-stream: lowering quality restarts the session (a few seconds)." },
+              "options": [
+                { "value": "off", "label": { "fr": "Ne rien faire", "en": "Do nothing" } },
+                { "value": "ask", "label": { "fr": "Proposer de baisser la qualité", "en": "Offer to lower the quality" } },
+                { "value": "auto", "label": { "fr": "Baisser la qualité automatiquement", "en": "Lower the quality automatically" } }
+              ] },
+            { "key": "net.wifiStreamingMode", "type": "bool", "default": true, "advanced": true,
+              "label": { "fr": "Mode jeu pour le Wi-Fi", "en": "Game mode for Wi-Fi" },
+              "help": { "fr": "Suspend les recherches de réseaux en arrière-plan pendant le flux : elles provoquent des à-coups toutes les minutes. Sans effet en Ethernet.", "en": "Suspends background network scans during the stream: they cause a hitch every minute or so. No effect on Ethernet." } },
+            { "key": "net.highPriority", "type": "bool", "default": true, "advanced": true,
+              "label": { "fr": "Priorité élevée pendant le flux", "en": "High priority during the stream" },
+              "help": { "fr": "Donne la priorité au flux sur les autres programmes pour le processeur et les minuteries.", "en": "Gives the stream priority over other programs for CPU time and timers." } }
+          ]
+        },
+        {
+          "id": "console",
+          "label": { "fr": "Recherche et réveil des consoles", "en": "Finding and waking consoles" },
+          "advanced": true,
+          "items": [
+            { "key": "net.discovery", "type": "bool", "default": true, "label": { "fr": "Rechercher les consoles sur le réseau local", "en": "Look for consoles on the local network" } },
+            { "key": "net.wakeTimeoutSec", "type": "int", "default": 30, "min": 10, "max": 90, "step": 5, "unit": "s", "requires": { "session.wakeOnConnect": [true] }, "label": { "fr": "Attente maximale au réveil", "en": "Longest wait when waking" } }
+          ]
+        },
+        {
+          "id": "internet",
+          "label": { "fr": "Hors domicile", "en": "Away from home" },
+          "advanced": true,
+          "items": [
+            { "key": "session.internetProfile", "type": "profile", "default": "",
+              "label": { "fr": "Profil utilisé hors domicile", "en": "Profile used away from home" },
+              "help": { "fr": "Quand la connexion passe par PlayStation Network, ce profil remplace celui de la console. Un débit modéré convient mieux à une connexion extérieure.", "en": "When the connection goes through PlayStation Network, this profile replaces the console's one. A moderate bitrate suits an outside connection better." } },
+            { "key": "net.portGuessing", "type": "bool", "default": false,
+              "label": { "fr": "Aide pour les réseaux mobiles (partage de connexion)", "en": "Help for mobile networks (tethering)" },
+              "help": { "fr": "Ouvre beaucoup de ports pour traverser les réseaux qui les réécrivent. À n'activer que si la connexion échoue.", "en": "Opens many ports to get through networks that rewrite them. Only enable if connecting fails." } },
+            { "key": "net.portGuessCount", "type": "int", "default": 75, "min": 10, "max": 200, "step": 5, "requires": { "net.portGuessing": [true] },
+              "label": { "fr": "Ports essayés de chaque côté", "en": "Ports tried on each side" },
+              "help": { "fr": "Plus de ports augmente les chances de traverser le réseau, mais allonge la connexion.", "en": "More ports raises the odds of getting through the network, but makes connecting longer." } },
+            { "key": "net.portGuessSockets", "type": "int", "default": 250, "min": 50, "max": 500, "step": 10, "requires": { "net.portGuessing": [true] }, "label": { "fr": "Ports ouverts sur ce PC", "en": "Ports opened on this PC" } }
+          ]
+        },
+        {
+          "id": "media",
+          "label": { "fr": "Contenu du flux", "en": "Stream content" },
+          "advanced": true,
+          "items": [
+            { "key": "session.media", "type": "enum", "default": "all",
+              "label": { "fr": "Ce que la console envoie", "en": "What the console sends" },
+              "help": { "fr": "Sans image, le PC sert de manette et de haut-parleur pendant que tu regardes la télévision. Sans son, l'audio reste sur la télévision. Pris en compte au prochain flux.", "en": "Without picture the PC acts as a controller and a speaker while you watch the television. Without sound the audio stays on the television. Applied to the next stream." },
+              "options": [
+                { "value": "all", "label": { "fr": "Image et son", "en": "Picture and sound" } },
+                { "value": "noAudio", "label": { "fr": "Image seule", "en": "Picture only" } },
+                { "value": "noVideo", "label": { "fr": "Son seul", "en": "Sound only" } },
+                { "value": "none", "label": { "fr": "Ni image ni son (manette seule)", "en": "Neither (controller only)" } }
+              ] }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "capture",
+      "icon": "camera",
+      "label": { "fr": "Captures", "en": "Captures" },
+      "groups": [
+        {
+          "id": "files",
+          "label": { "fr": "Fichiers", "en": "Files" },
+          "items": [
+            { "key": "capture.folder", "type": "path", "default": "", "placeholder": { "fr": "Images\\PSRemote", "en": "Pictures\\PSRemote" },
+              "label": { "fr": "Dossier des captures", "en": "Captures folder" },
+              "help": { "fr": "Là où les captures d'écran sont enregistrées. Vide : le dossier Images\\PSRemote.", "en": "Where screenshots are saved. Empty: the Pictures\\PSRemote folder." } },
+            { "key": "capture.screenshotFormat", "type": "enum", "default": "png", "advanced": true,
+              "label": { "fr": "Format des captures d'écran", "en": "Screenshot format" },
+              "options": [
+                { "value": "png", "label": { "fr": "PNG (sans perte)", "en": "PNG (lossless)" } },
+                { "value": "jpg", "label": { "fr": "JPEG (léger)", "en": "JPEG (small)" } }
+              ] },
+            { "key": "capture.screenshotSource", "type": "enum", "default": "output", "advanced": true,
+              "label": { "fr": "Image capturée", "en": "Captured picture" },
+              "options": [
+                { "value": "output", "label": { "fr": "Après mise à l'échelle (ce que tu vois)", "en": "After upscaling (what you see)" } },
+                { "value": "source", "label": { "fr": "Image d'origine de la console", "en": "Original picture from the console" } }
+              ] }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shortcuts",
+      "icon": "keyboard",
+      "label": { "fr": "Raccourcis", "en": "Shortcuts" },
+      "groups": [
+        {
+          "id": "stream",
+          "label": { "fr": "Pendant le flux", "en": "During the stream" },
+          "items": [
+            { "key": "hotkey.quickMenu", "type": "hotkey", "default": "Ctrl+Shift+M",
+              "label": { "fr": "Menu rapide", "en": "Quick menu" },
+              "help": { "fr": "Ouvre le menu rapide par-dessus l'image : capture, volume, profil, HUD, déconnexion.", "en": "Opens the quick menu over the picture: screenshot, volume, profile, HUD, disconnect." } },
+            { "key": "hotkey.fullscreen", "type": "hotkey", "default": "F11", "label": { "fr": "Plein écran", "en": "Fullscreen" } },
+            { "key": "hotkey.screenshot", "type": "hotkey", "default": "F12", "label": { "fr": "Capture d'écran", "en": "Screenshot" } },
+            { "key": "hotkey.hud", "type": "hotkey", "default": "Ctrl+Shift+S", "advanced": true, "label": { "fr": "Afficher ou masquer le HUD", "en": "Show or hide the HUD" } },
+            { "key": "hotkey.mute", "type": "hotkey", "default": "Ctrl+Shift+A", "advanced": true, "label": { "fr": "Couper le son", "en": "Mute" } },
+            { "key": "hotkey.captureMouse", "type": "hotkey", "default": "Ctrl+Shift+G", "requires": { "mouse.mode": ["rightStick", "touchpad"] }, "advanced": true, "label": { "fr": "Capturer ou libérer la souris", "en": "Capture or release the mouse" } },
+            { "key": "hotkey.compare", "type": "hotkey", "default": "Ctrl+Shift+C", "advanced": true, "label": { "fr": "Comparer avec et sans mise à l'échelle", "en": "Compare with and without upscaling" } },
+            { "key": "hotkey.disconnect", "type": "hotkey", "default": "Ctrl+Shift+Q", "advanced": true, "label": { "fr": "Déconnecter", "en": "Disconnect" } },
+            { "key": "hotkey.psButton", "type": "hotkey", "default": "Home", "advanced": true, "label": { "fr": "Touche PS", "en": "PS button" } }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "system",
+      "icon": "settings",
+      "label": { "fr": "Application", "en": "Application" },
+      "groups": [
+        {
+          "id": "general",
+          "label": { "fr": "Général", "en": "General" },
+          "items": [
+            { "key": "system.language", "type": "enum", "default": "fr",
+              "label": { "fr": "Langue", "en": "Language" },
+              "options": [
+                { "value": "fr", "label": { "fr": "Français", "en": "Français" } },
+                { "value": "en", "label": { "fr": "English", "en": "English" } }
+              ] },
+            { "key": "system.launchAtLogin", "type": "bool", "default": false, "label": { "fr": "Lancer PSRemote au démarrage de Windows", "en": "Start PSRemote with Windows" } },
+            { "key": "system.streamerMode", "type": "bool", "default": false, "live": true, "advanced": true,
+              "label": { "fr": "Mode diffusion : masquer les informations sensibles", "en": "Streamer mode: hide sensitive information" },
+              "help": { "fr": "Les adresses IP, les identifiants des consoles et le nom du réseau Wi-Fi sont remplacés par des points dans l'interface. À activer avant de partager ton écran.", "en": "IP addresses, console identifiers and the Wi-Fi network name are replaced by dots in the interface. Turn it on before sharing your screen." } }
+          ]
+        },
+        {
+          "id": "advanced",
+          "label": { "fr": "Journal et matériel", "en": "Log and hardware" },
+          "advanced": true,
+          "items": [
+            { "key": "system.logLevel", "type": "enum", "default": "info",
+              "label": { "fr": "Niveau de détail du journal", "en": "Log detail" },
+              "options": [
+                { "value": "warning", "label": { "fr": "Avertissements", "en": "Warnings" } },
+                { "value": "info", "label": { "fr": "Normal", "en": "Normal" } },
+                { "value": "verbose", "label": { "fr": "Détaillé (pour un diagnostic)", "en": "Detailed (for a diagnosis)" } }
+              ] },
+            { "key": "system.logSanitize", "type": "bool", "default": true,
+              "label": { "fr": "Retirer les informations sensibles du journal", "en": "Remove sensitive information from the log" },
+              "help": { "fr": "Les adresses IP, les identifiants des consoles et ceux du compte sont remplacés avant d'être écrits : le journal peut alors être partagé sans crainte.", "en": "IP addresses, console identifiers and account identifiers are replaced before being written: the log can then be shared safely." } },
+            { "key": "system.gpu", "type": "device", "deviceKind": "gpu", "default": "",
+              "label": { "fr": "Carte graphique utilisée", "en": "Graphics card used" },
+              "help": { "fr": "Pour les PC qui en ont plusieurs. Le changement s'applique au prochain lancement de PSRemote.", "en": "For PCs that have several. The change applies the next time PSRemote starts." } }
+          ]
+        }
+      ]
+    }
+  ],
+  "builtinProfiles": [
+    { "id": "quality4k", "name": { "fr": "Qualité 4K", "en": "4K quality" }, "values": { "video.resolution": 1080, "video.fps": 60, "video.codec": "hevc", "video.bitrate": 30000, "stream.packetLossMax": 0.03, "stream.idrOnFecFailure": true, "stream.dualsense": true } },
+    { "id": "balanced", "name": { "fr": "Équilibré", "en": "Balanced" }, "values": { "video.resolution": 1080, "video.fps": 60, "video.codec": "hevc", "video.bitrate": 0, "stream.packetLossMax": 0.05, "stream.idrOnFecFailure": true, "stream.dualsense": true } },
+    { "id": "stability", "name": { "fr": "Stabilité", "en": "Stability" }, "values": { "video.resolution": 720, "video.fps": 60, "video.codec": "hevc", "video.bitrate": 8000, "stream.packetLossMax": 0.1, "stream.idrOnFecFailure": true, "stream.dualsense": true } },
+    { "id": "lowlatency", "name": { "fr": "Faible latence", "en": "Low latency" }, "values": { "video.resolution": 720, "video.fps": 60, "video.codec": "h264", "video.bitrate": 10000, "stream.packetLossMax": 0.05, "stream.idrOnFecFailure": true, "stream.dualsense": true } },
+    { "id": "away", "name": { "fr": "Hors domicile", "en": "Away from home" }, "values": { "video.resolution": 540, "video.fps": 30, "video.codec": "hevc", "video.bitrate": 4000, "stream.packetLossMax": 0.1, "stream.idrOnFecFailure": true, "stream.dualsense": true } },
+    { "id": "hdr", "name": { "fr": "Qualité 4K HDR", "en": "4K HDR quality" }, "values": { "video.resolution": 1080, "video.fps": 60, "video.codec": "hevc_hdr", "video.bitrate": 30000, "stream.packetLossMax": 0.03, "stream.idrOnFecFailure": true, "stream.dualsense": true } },
+    { "id": "test1440", "experimental": true, "name": { "fr": "1440p (essai)", "en": "1440p (test)" }, "values": { "video.resolution": 1440, "video.fps": 60, "video.codec": "hevc", "video.bitrate": 40000, "stream.packetLossMax": 0.03, "stream.idrOnFecFailure": true, "stream.dualsense": true } },
+    { "id": "test2160", "experimental": true, "name": { "fr": "2160p (essai)", "en": "2160p (test)" }, "values": { "video.resolution": 2160, "video.fps": 60, "video.codec": "hevc", "video.bitrate": 50000, "stream.packetLossMax": 0.03, "stream.idrOnFecFailure": true, "stream.dualsense": true } }
+  ]
+}

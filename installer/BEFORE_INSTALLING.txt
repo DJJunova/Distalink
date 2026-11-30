@@ -1,0 +1,19 @@
+PSRemote: read before installing
+
+PSRemote lets you play remotely on your PS5 (or PS4) from this PC.
+
+Independent software
+PSRemote is neither affiliated with nor endorsed by Sony Interactive Entertainment. "PlayStation", "PS5", "PS4" and "DualSense" are trademarks of Sony Interactive Entertainment.
+
+Free software
+PSRemote is distributed under the GNU Affero General Public License version 3: the full text is installed with the application (LICENSE.txt). It uses the protocol library of the chiaki-ng project. The licences of the other components are in the "licenses" folder.
+If this build contains NVIDIA components (files nvngx_vsr.dll for RTX Video Super Resolution, nvngx_truehdr.dll for RTX Video HDR, nvngx_dlss.dll for DLSS), it is meant for personal use and must not be redistributed.
+
+Your PlayStation Network account
+You sign in on Sony's own page. PSRemote never sees your password. It keeps the account id and the session tokens on this PC, encrypted for your Windows account.
+
+Windows Firewall
+On the next step, a checkbox offers to add a firewall rule: it lets the answers the console sends from your local network reach PSRemote, and nothing else. Without it, the automatic console search may stay empty. The rule is removed when you uninstall.
+
+What you need
+64-bit Windows 10 or 11, the Microsoft Edge WebView2 component (already part of Windows 11) and a console with Remote Play enabled.

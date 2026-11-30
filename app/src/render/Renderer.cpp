@@ -1,0 +1,2725 @@
+#include "render/Renderer.h"
+
+#include "app/MainThread.h"
+#include "render/D3DDevice.h"
+#include "shaders/video.h"
+#include "util/Log.h"
+#include "util/Strings.h"
+#include "util/WindowCapture.h"
+
+extern "C" {
+#include <libavutil/frame.h>
+#include <libavutil/hwcontext.h>
+#include <libavutil/pixdesc.h>
+}
+
+#include <avrt.h>
+#include <mmsystem.h>
+#include <objbase.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <span>
+#include <string_view>
+
+namespace psr {
+
+namespace {
+
+// Driver extensions of the Direct3D 11 video processor (same values as Chromium uses).
+const GUID kNvidiaPpeInterface = { 0xd43ce1b3, 0x1f4b, 0x48ac, { 0xba, 0xee, 0xc3, 0xc2, 0x53, 0x75, 0xe6, 0xf7 } };
+const GUID kIntelVpeInterface = { 0xedd1d4b9, 0x8659, 0x4cbc, { 0xa4, 0xd6, 0x98, 0x31, 0xa2, 0x16, 0x3a, 0xc3 } };
+
+constexpr int kVsrJudgeSamples = 90;
+constexpr double kVsrInactiveGpuMs = 0.8;
+/// GPU time of the upscaling stage above which DLSS drops to its lighter model.
+constexpr double kDlssSlowGpuMs = 9.0;
+/// Pictures over which the arrival cadence is averaged (about half a second).
+constexpr size_t kCadenceWindow = 33;
+constexpr int kMaxOutputWidth = 7680;
+constexpr int kMaxOutputHeight = 4320;
+
+/// The picture's two precisions, both 32 bits per pixel: 8 bits per colour, or
+/// 10 (four times finer steps, what an HDR10 picture needs and what spares an
+/// SDR one a rounding after each stage).
+constexpr DXGI_FORMAT kNarrowFormat = DXGI_FORMAT_B8G8R8A8_UNORM;
+constexpr DXGI_FORMAT kWideFormat = DXGI_FORMAT_R10G10B10A2_UNORM;
+/// Level of SDR white inside an HDR10 picture when Windows does not say (the
+/// reference level of BT.2408), also the HDR level shown as white when an HDR
+/// picture is converted to SDR.
+constexpr float kSdrWhiteNits = 203.0f;
+
+/// "Automatic" with the lowest-latency pacing: the filter that gives a sharp
+/// picture for next to nothing. Measured from 1080p to 4K on an RTX 5080, per
+/// picture: 0.11 ms of graphics card for Lanczos, against 0.04 ms for the
+/// bilinear filter (visibly softer: it was the choice here before) and 3.4 ms
+/// for RTX Video Super Resolution, which "Automatic" keeps for the other
+/// pacings. Whoever wants the AI upscalers with this pacing chooses them by name.
+std::string_view RequestedUpscaler(const RenderConfig &config)
+{
+	if(config.upscaler == "auto" && config.pacing == "latency")
+		return "lanczos";
+	return config.upscaler;
+}
+
+int64_t NowUs()
+{
+	static LARGE_INTEGER frequency = [] {
+		LARGE_INTEGER value;
+		QueryPerformanceFrequency(&value);
+		return value;
+	}();
+	LARGE_INTEGER counter;
+	QueryPerformanceCounter(&counter);
+	return static_cast<int64_t>((counter.QuadPart / frequency.QuadPart) * 1000000 + (counter.QuadPart % frequency.QuadPart) * 1000000 / frequency.QuadPart);
+}
+
+int Even(int value)
+{
+	return value & ~1;
+}
+
+/// A screenshot asked for as a ".raw" file: the values as they go to the
+/// display, 10 bits and HDR included (a development aid, to check them).
+bool IsRawShot(const std::filesystem::path &file)
+{
+	return _wcsicmp(file.extension().c_str(), L".raw") == 0;
+}
+
+/// Saturation, hue and colour temperature as one RGB matrix (rows R, G, B).
+/// Saturation and hue move the colours around the grey axis and keep their
+/// luminance (the weights of the picture's primaries: BT.709, or BT.2020 for
+/// an HDR10 picture); the temperature then weighs red against blue without
+/// changing the brightness of white. With everything at rest this is the
+/// identity.
+void ColorMatrix(const RenderConfig &config, bool bt2020, float rowR[4], float rowG[4], float rowB[4])
+{
+	const double saturation = 1.0 + std::clamp(config.saturation, -50, 50) / 50.0;
+	const double angle = std::clamp(config.hue, -180, 180) * (3.14159265358979323846 / 180.0);
+	const double c = std::cos(angle) * saturation;
+	const double s = std::sin(angle) * saturation;
+	const double lr = bt2020 ? 0.2627 : 0.2126, lb = bt2020 ? 0.0593 : 0.0722;
+	const double lg = 1.0 - lr - lb;
+	// The turning part: its rows sum to zero (greys stay grey) and it leaves
+	// the luminance alone. The middle row follows from those two conditions
+	// (0.143, 0.140, -0.283 with the BT.709 weights).
+	const double turnG[3] = { (lr * lr + lb * (1.0 - lr)) / lg, lr - lb, -(lr * (1.0 - lb) + lb * lb) / lg };
+	// Grey part, plus what remains of the colour once turned by the angle.
+	double m[3][3] = {
+		{ lr + c * (1.0 - lr) - s * lr, lg - c * lg - s * lg, lb - c * lb + s * (1.0 - lb) },
+		{ lr - c * lr + s * turnG[0], lg + c * (1.0 - lg) + s * turnG[1], lb - c * lb + s * turnG[2] },
+		{ lr - c * lr - s * (1.0 - lr), lg - c * lg + s * lg, lb + c * (1.0 - lb) + s * lb },
+	};
+	const double warmth = std::clamp(config.temperature, -50, 50) / 50.0;
+	double gain[3] = { 1.0 + 0.22 * warmth, 1.0 + 0.02 * warmth, 1.0 - 0.22 * warmth };
+	const double white = lr * gain[0] + lg * gain[1] + lb * gain[2];
+	float *rows[3] = { rowR, rowG, rowB };
+	for(int row = 0; row < 3; row++)
+	{
+		for(int column = 0; column < 3; column++)
+			rows[row][column] = static_cast<float>(m[row][column] * gain[row] / white);
+		rows[row][3] = 0.0f;
+	}
+}
+
+} // namespace
+
+Renderer::Renderer() = default;
+
+Renderer::~Renderer()
+{
+	Stop();
+}
+
+bool Renderer::Start(HWND window, D3DDevice *device, std::wstring rtxDataDir)
+{
+	if(running_)
+		return true;
+	window_ = window;
+	device_ = device;
+	rtxDataDir_ = std::move(rtxDataDir);
+	rtxPending_ = device_->Info().Nvidia() && RtxVideo::Compiled() && !rtxDataDir_.empty();
+	rtxRequested_ = false;
+	deviceLost_ = false;
+	// Started again after a device loss, it begins like a new one: nothing decided
+	// for the stream that was on screen still holds (the accurate timer among them,
+	// which each stream asks for when its first picture comes).
+	preparedForStream_ = false;
+	timerPeriodSet_ = false;
+	wideRefused_ = hdrRefused_ = false;
+	rtxHdrFailed_ = false;
+	occluded_ = false;
+	fpsWindowStartUs_ = 0;
+	fpsWindowFrames_ = 0;
+	fps_ = 0;
+	renderMs_ = 0;
+	fgHavePrevious_ = false;
+	fgFailed_ = false;
+	fgCeiling_ = 6;
+	fgLateCycles_ = 0;
+	lastMotionUs_ = 0;
+	shownWindowPictures_ = 0;
+	displayFps_ = 0;
+	vsrFailed_ = vsrSdkFailed_ = vsrJudgedInactive_ = false;
+	dlssFailed_ = dlssInUse_ = false;
+	lastDlssFrameUs_ = 0;
+	vsrSamples_ = 0;
+	vsrGpuMsSum_ = 0;
+	matrixKey_ = -1;
+	frameEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+	wakeEvent_ = CreateEventW(nullptr, FALSE, TRUE, nullptr);
+
+	videoDevice_ = wil::com_ptr<ID3D11Device>(device_->Device()).try_query<ID3D11VideoDevice>();
+	videoContext_ = wil::com_ptr<ID3D11DeviceContext>(device_->Context()).try_query<ID3D11VideoContext>();
+	vsrDriverAvailable_ = videoDevice_ && videoContext_ && (device_->Info().Nvidia() || device_->Info().Intel());
+
+	RECT client{};
+	GetClientRect(window_, &client);
+	pendingWidth_ = client.right - client.left;
+	pendingHeight_ = client.bottom - client.top;
+
+	running_ = true;
+	thread_ = std::thread([this] { ThreadMain(); });
+	return true;
+}
+
+void Renderer::Stop()
+{
+	// Messages are dispatched while waiting below, and one of them can ask for this
+	// again (the window closed during a rebuild): the first call finishes the work.
+	if(!thread_.joinable() || stopping_.exchange(true))
+		return;
+	running_ = false;
+	SetEvent(wakeEvent_);
+
+	// DXGI may send messages to the window while the thread shuts down: keep
+	// dispatching them instead of blocking in join().
+	HANDLE handle = thread_.native_handle();
+	for(;;)
+	{
+		DWORD result = MsgWaitForMultipleObjects(1, &handle, FALSE, 5000, QS_ALLINPUT);
+		if(result == WAIT_OBJECT_0 + 1)
+		{
+			MSG message;
+			while(PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+			{
+				TranslateMessage(&message);
+				DispatchMessageW(&message);
+			}
+			continue;
+		}
+		break;
+	}
+	thread_.join();
+	FailScreenshots();
+	ClearQueue();
+	CloseHandle(frameEvent_);
+	CloseHandle(wakeEvent_);
+	frameEvent_ = nullptr;
+	wakeEvent_ = nullptr;
+	stopping_ = false;
+}
+
+void Renderer::Resize(int width, int height)
+{
+	if(width <= 0 || height <= 0)
+		return;
+	{
+		std::lock_guard lock(stateMutex_);
+		pendingWidth_ = width;
+		pendingHeight_ = height;
+		resizePending_ = true;
+		redrawPending_ = true;
+	}
+	if(wakeEvent_)
+		SetEvent(wakeEvent_);
+}
+
+void Renderer::SetIdleColor(float red, float green, float blue)
+{
+	{
+		std::lock_guard lock(stateMutex_);
+		idleColor_[0] = red;
+		idleColor_[1] = green;
+		idleColor_[2] = blue;
+		redrawPending_ = true;
+	}
+	if(wakeEvent_)
+		SetEvent(wakeEvent_);
+}
+
+void Renderer::SetConfig(const RenderConfig &config)
+{
+	{
+		std::lock_guard lock(stateMutex_);
+		config_ = config;
+		redrawPending_ = true;
+	}
+	const auto pacing = config.pacing == "smooth" ? Pacing::Smooth
+			: config.pacing == "balanced" ? Pacing::Balanced : Pacing::Latency;
+	{
+		std::lock_guard lock(queueMutex_);
+		if(pacing_ != pacing)
+		{
+			pacing_ = pacing;
+			lastDueUs_ = 0;
+			if(pacing_ == Pacing::Latency && !queue_.empty())
+			{
+				TrimQueueLocked(1);
+				queue_.front().dueUs = queue_.front().arrivalUs;
+			}
+		}
+	}
+	if(streaming_)
+		RequestStreamGraphics();
+	if(wakeEvent_)
+		SetEvent(wakeEvent_);
+}
+
+void Renderer::SetStreaming(bool streaming)
+{
+	streaming_ = streaming;
+	if(streaming)
+		RequestStreamGraphics();
+	else
+		ClearQueue();
+	{
+		std::lock_guard lock(stateMutex_);
+		redrawPending_ = true;
+	}
+	if(wakeEvent_)
+		SetEvent(wakeEvent_);
+}
+
+void Renderer::ClearQueue()
+{
+	std::lock_guard lock(queueMutex_);
+	for(auto &entry : queue_)
+		av_frame_free(&entry.frame);
+	queue_.clear();
+	arrivals_.clear();
+	lastArrivalUs_ = 0;
+	lastDueUs_ = 0;
+	jitterUs_ = 0;
+}
+
+void Renderer::SubmitFrame(AVFrame *frame)
+{
+	if(!frame)
+		return;
+	if(!running_ || !streaming_)
+	{
+		av_frame_free(&frame);
+		return;
+	}
+
+	const int64_t now = NowUs();
+	{
+		std::lock_guard lock(queueMutex_);
+		// The stream may have ended while this picture was on its way: the queue was
+		// emptied then, and what comes after must not stay in it (it would be the
+		// first picture of the next stream).
+		if(!streaming_)
+		{
+			av_frame_free(&frame);
+			return;
+		}
+		// The cadence is measured over the last half second, not gap by gap: a
+		// software decoder (or a network hiccup) hands pictures over two or three
+		// at a time, and gap by gap the estimate would swing between "no time at
+		// all" and "twice too long", which is enough to make the schedule below
+		// fall behind and pictures be dropped. A real pause is not a cadence.
+		if(lastArrivalUs_ != 0 && now - lastArrivalUs_ > 100000)
+			arrivals_.clear();
+		arrivals_.push_back(now);
+		while(arrivals_.size() > kCadenceWindow)
+			arrivals_.pop_front();
+		if(arrivals_.size() >= 4)
+		{
+			intervalUs_ = std::clamp(static_cast<double>(arrivals_.back() - arrivals_.front()) / static_cast<double>(arrivals_.size() - 1),
+					4000.0, 100000.0);
+		}
+		if(lastArrivalUs_ != 0)
+		{
+			const double delta = static_cast<double>(now - lastArrivalUs_);
+			if(delta < 100000.0)
+				jitterUs_ = jitterUs_ * 0.95 + std::fabs(delta - intervalUs_) * 0.05;
+		}
+		lastArrivalUs_ = now;
+
+		// How long a picture waits before being shown, to absorb irregular arrival,
+		// and how many may wait at once. That limit is what bounds the delay when
+		// pictures pile up: beyond it the oldest is given up. It leaves room for a
+		// short burst (three pictures at once after a network hiccup, or from a
+		// software decoder), which is then played out evenly while the schedule
+		// below catches up, a tenth of the way at each picture.
+		double delay = 0.0;
+		size_t maxQueue = 1;
+		if(pacing_ == Pacing::Balanced)
+		{
+			delay = std::min(jitterUs_ * 2.0, intervalUs_ * 0.5);
+			maxQueue = 3;
+		}
+		else if(pacing_ == Pacing::Smooth)
+		{
+			delay = std::min(jitterUs_ * 4.0 + intervalUs_ * 0.25, intervalUs_ * 1.5);
+			maxQueue = 4;
+		}
+
+		int64_t due = now;
+		if(delay > 0.0)
+		{
+			const double ideal = static_cast<double>(now) + delay;
+			if(lastDueUs_ == 0)
+				due = static_cast<int64_t>(ideal);
+			else
+			{
+				// Steady cadence, gently pulled back towards the target delay.
+				double scheduled = static_cast<double>(lastDueUs_) + intervalUs_;
+				const double error = ideal - scheduled;
+				if(std::fabs(error) > intervalUs_ * 3.0)
+					scheduled = ideal;
+				else
+					scheduled += error * 0.1;
+				due = static_cast<int64_t>(scheduled);
+				if(due < now)
+					due = now;
+			}
+		}
+		lastDueUs_ = due;
+
+		queue_.push_back(QueuedFrame{ frame, now, due });
+		TrimQueueLocked(maxQueue);
+	}
+	SetEvent(frameEvent_);
+}
+
+void Renderer::TrimQueueLocked(size_t limit)
+{
+	while(queue_.size() > limit)
+	{
+		av_frame_free(&queue_.front().frame);
+		queue_.pop_front();
+		dropped_++;
+	}
+}
+
+DWORD Renderer::FrameWaitMsLocked() const
+{
+	if(queue_.empty())
+		return 100;
+	const int64_t left = queue_.front().dueUs - NowUs();
+	return left > 700 ? static_cast<DWORD>(std::max<int64_t>(1, left / 1000)) : 0;
+}
+
+AVFrame *Renderer::TakeDueFrame()
+{
+	bool vsync;
+	{
+		std::lock_guard lock(stateMutex_);
+		vsync = config_.vsync;
+	}
+	std::unique_lock lock(queueMutex_);
+	if(FrameWaitMsLocked() != 0)
+		return nullptr;
+	// Leave the picture in the queue until DXGI has room. The decoder can
+	// replace it during the wait, or a disconnect can discard it altogether.
+	if(vsync && frameLatencyWaitable_ && !deviceLost_ && !occluded_)
+	{
+		lock.unlock();
+		WaitForSingleObject(frameLatencyWaitable_, 25);
+		lock.lock();
+	}
+	if(queue_.empty() || !streaming_ || !running_)
+		return nullptr;
+	AVFrame *frame = queue_.front().frame;
+	queue_.pop_front();
+	return frame;
+}
+
+RenderStats Renderer::Stats() const
+{
+	std::lock_guard lock(stateMutex_);
+	RenderStats copy = stats_;
+	copy.framesDropped = dropped_.load();
+	return copy;
+}
+
+void Renderer::FailScreenshots()
+{
+	std::vector<ScreenshotRequest> requests;
+	{
+		std::lock_guard lock(stateMutex_);
+		requests.swap(screenshots_);
+	}
+	for(auto &request : requests)
+	{
+		MainThread::Post([done = std::move(request.done), file = std::move(request.file)] {
+			if(done)
+				done(false, file);
+		});
+	}
+}
+
+void Renderer::ReportDeviceLost(HRESULT hr)
+{
+	if(deviceLost_.exchange(true))
+		return;
+	LogError("render", "The graphics device was lost: {} (reason {})", HresultText(hr), HresultText(device_->Device()->GetDeviceRemovedReason()));
+	MainThread::Post([callback = deviceLostCallback_] {
+		if(callback)
+			callback();
+	});
+}
+
+void Renderer::RequestScreenshot(std::filesystem::path file, bool source, std::function<void(bool, std::filesystem::path)> done)
+{
+	{
+		std::lock_guard lock(stateMutex_);
+		screenshots_.push_back(ScreenshotRequest{ std::move(file), source, std::move(done) });
+		redrawPending_ = true;
+	}
+	if(wakeEvent_)
+		SetEvent(wakeEvent_);
+}
+
+// --------------------------------------------------------------- render thread
+
+void Renderer::RequestRtxCapabilities()
+{
+	if(rtxPending_ && !rtxRequested_.exchange(true) && wakeEvent_)
+		SetEvent(wakeEvent_);
+}
+
+// Return true when this stream needs the optional SDK and its probe is pending.
+bool Renderer::RequestStreamGraphics()
+{
+	if(!rtxPending_)
+		return false;
+	std::lock_guard lock(stateMutex_);
+	const auto method = RequestedUpscaler(config_);
+	if(method != "auto" && method != "vsr_sdk" && method != "dlss"
+			&& !(config_.rtxHdr && config_.hdrOutput != "off" && (config_.displayHdr || config_.forceHdr)))
+		return false;
+	RequestRtxCapabilities();
+	return true;
+}
+
+void Renderer::ThreadMain()
+{
+	SetThreadDescription(GetCurrentThread(), L"PSRemote render");
+	DWORD taskIndex = 0;
+	HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Games", &taskIndex);
+
+	// Generated pictures are shown a few milliseconds apart: a timer that is
+	// accurate to a fraction of one (Windows 10 1803 and later; without it the
+	// wait ends with a short spin instead).
+	paceTimer_ = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+
+	bool ready;
+	{
+		std::lock_guard d3d(device_->Lock());
+		ready = CreateSwapChain() && CreatePipeline();
+		if(ready && rtxPending_)
+		{
+			// NVIDIA's upscalers write their result into a texture opened for unordered access.
+			UINT support = 0;
+			const bool writable = SUCCEEDED(device_->Device()->CheckFormatSupport(DXGI_FORMAT_B8G8R8A8_UNORM, &support))
+					&& (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW) != 0;
+			// The same for 10-bit pictures (HDR, or an SDR picture kept in 10 bits).
+			support = 0;
+			wideWritable_ = SUCCEEDED(device_->Device()->CheckFormatSupport(kWideFormat, &support))
+					&& (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW) != 0;
+			if(!writable)
+			{
+				rtxPending_ = false;
+				LogInfo("render", "This graphics card cannot be used with NVIDIA's upscalers (no writable BGRA textures)");
+			}
+		}
+	}
+	if(!ready)
+	{
+		rtxPending_ = false;
+		LogError("render", "The renderer could not start; no video will be shown");
+	}
+	if(capabilitiesChanged_)
+	{
+		MainThread::Post([callback = capabilitiesChanged_] {
+			if(callback)
+				callback();
+		});
+	}
+
+	while(running_ && ready)
+	{
+		// The device can go while nothing is shown (window minimised, no stream) and
+		// with errors other than the two a presentation names: asked on every turn.
+		if(!deviceLost_)
+		{
+			const HRESULT removed = device_->Device()->GetDeviceRemovedReason();
+			if(removed != S_OK)
+				ReportDeviceLost(removed);
+		}
+
+		const bool streamingNow = streaming_;
+		if(streamingNow && !preparedForStream_)
+		{
+			// A stream is starting. Frame pacing relies on waits being accurate to
+			// the millisecond, whatever the rest of the application asked for.
+			preparedForStream_ = true;
+			timerPeriodSet_ = timeBeginPeriod(1) == TIMERR_NOERROR;
+			// Its figures start from nothing (not from the end of the stream before).
+			fpsWindowStartUs_ = 0;
+			fpsWindowFrames_ = 0;
+			fps_ = 0;
+			renderMs_ = 0;
+			shownWindowPictures_ = 0;
+			displayFps_ = 0;
+			fgCeiling_ = 6;
+			fgLateCycles_ = 0;
+			// Get the AI upscaler ready before the first picture.
+			bool prepareVsr;
+			{
+				std::lock_guard lock(stateMutex_);
+				const auto wanted = RequestedUpscaler(config_);
+				prepareVsr = wanted == "auto" || wanted == "vsr_sdk";
+			}
+			if(vsrSdkAvailable_ && prepareVsr)
+			{
+				std::lock_guard d3d(device_->Lock());
+				rtx_.PrepareVsr();
+			}
+		}
+
+		DWORD waitMs = 1000;
+		if(streamingNow)
+		{
+			std::lock_guard lock(queueMutex_);
+			waitMs = FrameWaitMsLocked();
+		}
+		if(waitMs != 0)
+		{
+			HANDLE handles[2] = { frameEvent_, wakeEvent_ };
+			WaitForMultipleObjects(2, handles, FALSE, waitMs);
+			if(!running_)
+				break;
+		}
+
+		ApplyPendingResize();
+		// Loading NGX also loads the feature libraries. The home screen only needs
+		// the adapter and display. Do this once for a graphics page or an AI stream.
+		if(!deviceLost_ && rtxPending_ && rtxRequested_)
+		{
+			{
+				std::lock_guard d3d(device_->Lock());
+				if(rtx_.Init(device_->Device(), device_->Context(), rtxDataDir_))
+				{
+					vsrSdkAvailable_ = rtx_.VsrAvailable();
+					dlssAvailable_ = rtx_.DlssAvailable();
+					rtxHdrAvailable_ = rtx_.HdrAvailable() && wideWritable_;
+				}
+			}
+			rtxPending_ = false;
+			if(capabilitiesChanged_)
+				MainThread::Post(capabilitiesChanged_);
+		}
+
+		AVFrame *frame = streaming_ ? TakeDueFrame() : nullptr;
+		if(frame && deviceLost_)
+		{
+			// Nothing can be drawn any more: the owner is about to restart us.
+			av_frame_free(&frame);
+			FailScreenshots();
+			continue;
+		}
+		if(frame)
+		{
+			if(occluded_)
+			{
+				// Minimised or hidden: nothing to draw, just keep the queue moving.
+				std::lock_guard d3d(device_->Lock());
+				if(swapChain_->Present(0, DXGI_PRESENT_TEST) != DXGI_STATUS_OCCLUDED)
+					occluded_ = false;
+			}
+			if(!occluded_)
+				DrawFrame(frame);
+			else
+				FailScreenshots(); // nothing is drawn for a window that is not shown
+			av_frame_free(&frame);
+			continue;
+		}
+
+		bool redraw;
+		{
+			std::lock_guard lock(stateMutex_);
+			redraw = redrawPending_;
+			redrawPending_ = false;
+		}
+		if(deviceLost_)
+		{
+			FailScreenshots();
+			continue;
+		}
+		if(!streaming_)
+		{
+			// No picture will come: a screenshot still waiting gets its answer.
+			FailScreenshots();
+			if(preparedForStream_ || haveScaled_ || !vpInputViews_.empty() || dlssInUse_)
+			{
+				preparedForStream_ = false;
+				if(timerPeriodSet_)
+				{
+					timeEndPeriod(1);
+					timerPeriodSet_ = false;
+				}
+				// A disconnected console must not retain its decoder surfaces,
+				// full-resolution working textures or inference networks.
+				std::lock_guard d3d(device_->Lock());
+				device_->Context()->OMSetRenderTargets(0, nullptr, nullptr);
+				ReleaseVideoProcessor();
+				StopDlss();
+				frameGen_.Release();
+				motion_.Release();
+				ReleaseSizeDependent();
+				rtx_.ReleaseVsr();
+				lastMotionUs_ = 0;
+				rtx_.ReleaseHdr();
+				rtxHdrFailed_ = false;
+				// The next stream may ask the display path again.
+				wideRefused_ = false;
+				hdrRefused_ = false;
+				dlssFailed_ = false;
+				dlssAutoModel_ = 'L';
+				dlssStillLight_ = false;
+				dlssSlowFrames_ = 0;
+				vsrFailed_ = false;
+				vsrSdkFailed_ = false;
+				vsrJudgedInactive_ = false;
+				vsrSamples_ = 0;
+				vsrGpuMsSum_ = 0;
+				redraw = true;
+			}
+			if(redraw)
+				DrawIdle();
+		}
+	}
+
+	{
+		std::lock_guard d3d(device_->Lock());
+		ReleaseVideoProcessor();
+		StopDlss();
+		frameGen_.Release();
+		motion_.Release();
+		ReleaseSizeDependent();
+		rtx_.Shutdown();
+		vsrSdkAvailable_ = false;
+		dlssAvailable_ = false;
+		rtxHdrAvailable_ = false;
+		ReleasePipeline();
+		device_->Context()->ClearState();
+		windowTarget_.reset();
+		device_->Context()->Flush();
+		swapChain_.reset();
+	}
+	if(frameLatencyWaitable_)
+	{
+		CloseHandle(frameLatencyWaitable_);
+		frameLatencyWaitable_ = nullptr;
+	}
+	if(paceTimer_)
+	{
+		CloseHandle(paceTimer_);
+		paceTimer_ = nullptr;
+	}
+	if(timerPeriodSet_)
+	{
+		timeEndPeriod(1);
+		timerPeriodSet_ = false;
+	}
+	if(mmcss)
+		AvRevertMmThreadCharacteristics(mmcss);
+}
+
+bool Renderer::CreateSwapChain()
+{
+	int width, height;
+	{
+		std::lock_guard lock(stateMutex_);
+		width = std::max(pendingWidth_, 8);
+		height = std::max(pendingHeight_, 8);
+		resizePending_ = false;
+	}
+
+	swapChainFlags_ = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+	if(device_->TearingSupported())
+		swapChainFlags_ |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+
+	DXGI_SWAP_CHAIN_DESC1 desc{};
+	desc.Width = static_cast<UINT>(width);
+	desc.Height = static_cast<UINT>(height);
+	desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	desc.SampleDesc.Count = 1;
+	desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+	desc.BufferCount = 3;
+	desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+	desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+	desc.Scaling = DXGI_SCALING_STRETCH;
+	desc.Flags = swapChainFlags_;
+
+	HRESULT hr = device_->Factory()->CreateSwapChainForHwnd(device_->Device(), window_, &desc, nullptr, nullptr, &swapChain_);
+	if(FAILED(hr))
+	{
+		LogError("render", "CreateSwapChainForHwnd failed: {}", HresultText(hr));
+		return false;
+	}
+	device_->Factory()->MakeWindowAssociation(window_, DXGI_MWA_NO_ALT_ENTER | DXGI_MWA_NO_WINDOW_CHANGES);
+	if(auto swapChain2 = swapChain_.try_query<IDXGISwapChain2>())
+	{
+		// Never more than one frame waiting for the display: lowest latency.
+		swapChain2->SetMaximumFrameLatency(1);
+		frameLatencyWaitable_ = swapChain2->GetFrameLatencyWaitableObject();
+	}
+	backWidth_ = width;
+	backHeight_ = height;
+	outputWide_ = false;
+	outputHdr_ = false;
+	return true;
+}
+
+/// The swap chain starts as an ordinary one: 8 bits per colour, SDR. A stream
+/// may need more: 10 bits per colour (wide), and for an HDR picture the HDR10
+/// colour space (hdr), which Windows only accepts for a display in HDR mode.
+/// Called with the Direct3D lock held, on the render thread.
+bool Renderer::EnsureOutput(bool wide, bool hdr)
+{
+	if(wide == outputWide_ && hdr == outputHdr_)
+		return true;
+	if(hdr && !wide)
+		return false; // HDR10 needs the 10 bits
+
+	if(wide != outputWide_)
+	{
+		device_->Context()->OMSetRenderTargets(0, nullptr, nullptr);
+		windowTarget_.reset();
+		device_->Context()->Flush();
+		HRESULT hr = swapChain_->ResizeBuffers(0, static_cast<UINT>(backWidth_), static_cast<UINT>(backHeight_),
+				wide ? kWideFormat : kNarrowFormat, swapChainFlags_);
+		if(FAILED(hr))
+		{
+			LogWarn("render", "The display path refused {} bits per colour: {}", wide ? 10 : 8, HresultText(hr));
+			// Whatever happened to the buffers, come back to the format that worked.
+			swapChain_->ResizeBuffers(0, static_cast<UINT>(backWidth_), static_cast<UINT>(backHeight_),
+					outputWide_ ? kWideFormat : kNarrowFormat, swapChainFlags_);
+			ApplyColorSpace();
+			return false;
+		}
+		outputWide_ = wide;
+		// A new set of buffers: the colour space is given again below.
+		outputHdr_ = false;
+		ApplyColorSpace();
+	}
+
+	if(hdr != outputHdr_)
+	{
+		const bool previous = outputHdr_;
+		outputHdr_ = hdr;
+		bool accepted = false;
+		if(auto swapChain3 = swapChain_.try_query<IDXGISwapChain3>())
+		{
+			const DXGI_COLOR_SPACE_TYPE space = hdr ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+			UINT support = 0;
+			accepted = SUCCEEDED(swapChain3->CheckColorSpaceSupport(space, &support))
+					&& (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) != 0 && SUCCEEDED(swapChain3->SetColorSpace1(space));
+		}
+		else
+			accepted = !hdr; // an old system: SDR is all there is
+		if(!accepted)
+		{
+			outputHdr_ = previous;
+			ApplyColorSpace();
+			LogWarn("render", "The display path refused the {} colour space", hdr ? "HDR10" : "SDR");
+			return false;
+		}
+	}
+	LogInfo("render", "Output: {}, {} bits per colour", outputHdr_ ? "HDR10 (PQ, BT.2020)" : "SDR", outputWide_ ? 10 : 8);
+	return true;
+}
+
+/// Tells the swap chain again which colours its buffers hold (after they were re-created).
+void Renderer::ApplyColorSpace()
+{
+	if(auto swapChain3 = swapChain_.try_query<IDXGISwapChain3>())
+	{
+		swapChain3->SetColorSpace1(outputHdr_ ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+	}
+}
+
+bool Renderer::CreatePipeline()
+{
+	ID3D11Device *device = device_->Device();
+
+	if(FAILED(device->CreateVertexShader(video::VSMain, sizeof(video::VSMain), nullptr, &vertexShader_)))
+		return false;
+
+	struct PixelShader
+	{
+		std::span<const BYTE> bytecode;
+		wil::com_ptr<ID3D11PixelShader> *shader;
+	};
+	const PixelShader shaders[] = {
+		// (std::addressof: wil::com_ptr overloads the & operator)
+		{ video::PSConvert, std::addressof(psConvert_) }, { video::PSBilinear, std::addressof(psBilinear_) },
+		{ video::PSNearest, std::addressof(psNearest_) }, { video::PSBicubic, std::addressof(psBicubic_) },
+		{ video::PSLanczos, std::addressof(psLanczos_) }, { video::PSFinal, std::addressof(psFinal_) },
+		{ video::PSHybrid, std::addressof(psHybrid_) },
+	};
+	for(const auto &entry : shaders)
+	{
+		if(FAILED(device->CreatePixelShader(entry.bytecode.data(), entry.bytecode.size(), nullptr, entry.shader->put())))
+			return false;
+	}
+
+	D3D11_SAMPLER_DESC sampler{};
+	sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+	sampler.AddressU = sampler.AddressV = sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+	sampler.MaxLOD = D3D11_FLOAT32_MAX;
+	if(FAILED(device->CreateSamplerState(&sampler, &samplerLinear_)))
+		return false;
+	sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+	if(FAILED(device->CreateSamplerState(&sampler, &samplerPoint_)))
+		return false;
+
+	D3D11_RASTERIZER_DESC rasterizer{};
+	rasterizer.FillMode = D3D11_FILL_SOLID;
+	rasterizer.CullMode = D3D11_CULL_NONE;
+	rasterizer.DepthClipEnable = TRUE;
+	if(FAILED(device->CreateRasterizerState(&rasterizer, &rasterizer_)))
+		return false;
+
+	D3D11_BLEND_DESC blend{};
+	blend.RenderTarget[0].BlendEnable = TRUE;
+	blend.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+	blend.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+	blend.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+	blend.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+	blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+	blend.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+	blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+	if(FAILED(device->CreateBlendState(&blend, &blend_)))
+		return false;
+
+	D3D11_BUFFER_DESC buffer{};
+	buffer.ByteWidth = sizeof(ShaderParams);
+	buffer.Usage = D3D11_USAGE_DYNAMIC;
+	buffer.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+	buffer.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+	return SUCCEEDED(device->CreateBuffer(&buffer, nullptr, &paramsBuffer_));
+}
+
+void Renderer::ReleaseSizeDependent()
+{
+	rgb_ = {};
+	temp_ = {};
+	scaled_ = {};
+	hdr_ = {};
+	shot_ = {};
+	shotSource_ = {};
+	shotReady_ = false;
+	shotSourceReady_ = false;
+	dlssOutput_ = {};
+	dlssDepth_.reset();
+	dlssDepthWidth_ = dlssDepthHeight_ = 0;
+	fgPrevious_ = {};
+	fgPicture_ = {};
+	fgHavePrevious_ = false;
+	sourceTexture_.reset();
+	sourceLuma_.reset();
+	sourceChroma_.reset();
+	sourceWidth_ = sourceHeight_ = 0;
+	std::vector<uint8_t>().swap(uploadScratch_);
+	haveScaled_ = false;
+}
+
+void Renderer::ReleasePipeline()
+{
+	vertexShader_.reset();
+	psConvert_.reset();
+	psBilinear_.reset();
+	psNearest_.reset();
+	psBicubic_.reset();
+	psLanczos_.reset();
+	psFinal_.reset();
+	psHybrid_.reset();
+	samplerLinear_.reset();
+	samplerPoint_.reset();
+	rasterizer_.reset();
+	blend_.reset();
+	depth_.reset();
+	paramsBuffer_.reset();
+	for(auto &query : gpuQueries_)
+		query = {};
+	gpuQueryIndex_ = 0;
+	gpuTimerOpen_ = false;
+	upscaleGpuMs_ = 0;
+	fgMotionTimer_ = {};
+	fgPictureTimer_ = {};
+}
+
+void Renderer::ApplyPendingResize()
+{
+	if(deviceLost_)
+		return;
+	int width, height;
+	{
+		std::lock_guard lock(stateMutex_);
+		if(!resizePending_)
+			return;
+		resizePending_ = false;
+		width = std::max(pendingWidth_, 8);
+		height = std::max(pendingHeight_, 8);
+	}
+	if(width == backWidth_ && height == backHeight_)
+		return;
+
+	std::lock_guard d3d(device_->Lock());
+	device_->Context()->OMSetRenderTargets(0, nullptr, nullptr);
+	windowTarget_.reset();
+	HRESULT hr = swapChain_->ResizeBuffers(0, static_cast<UINT>(width), static_cast<UINT>(height), DXGI_FORMAT_UNKNOWN, swapChainFlags_);
+	if(FAILED(hr))
+	{
+		LogError("render", "ResizeBuffers failed: {}", HresultText(hr));
+		return;
+	}
+	backWidth_ = width;
+	backHeight_ = height;
+	occluded_ = false;
+	ApplyColorSpace();
+}
+
+// D3D11 keeps the identity of buffer 0 across presentations. Reuse its
+// view until ResizeBuffers or a device rebuild replaces the buffers.
+ID3D11RenderTargetView *Renderer::WindowTarget()
+{
+	if(!windowTarget_)
+	{
+		wil::com_ptr<ID3D11Texture2D> buffer;
+		if(FAILED(swapChain_->GetBuffer(0, IID_PPV_ARGS(&buffer)))
+				|| FAILED(device_->Device()->CreateRenderTargetView(buffer.get(), nullptr, windowTarget_.put())))
+			return nullptr;
+	}
+	return windowTarget_.get();
+}
+
+void Renderer::DrawIdle()
+{
+	if(deviceLost_)
+		return;
+	float color[4];
+	{
+		std::lock_guard lock(stateMutex_);
+		std::memcpy(color, idleColor_, sizeof(color));
+	}
+	{
+		std::lock_guard d3d(device_->Lock());
+		// The idle colour is the page's own, an SDR colour: without a picture the
+		// window is an ordinary one again.
+		EnsureOutput(false, false);
+		auto *target = WindowTarget();
+		if(!target)
+			return;
+		device_->Context()->ClearRenderTargetView(target, color);
+	}
+	Present();
+}
+
+void Renderer::Present()
+{
+	bool vsync;
+	{
+		std::lock_guard lock(stateMutex_);
+		vsync = config_.vsync;
+	}
+	const bool tearing = !vsync && (swapChainFlags_ & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
+	HRESULT hr = swapChain_->Present(vsync ? 1 : 0, tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+	if(hr == DXGI_STATUS_OCCLUDED)
+		occluded_ = true;
+	else if(hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
+		ReportDeviceLost(hr);
+	else if(FAILED(hr))
+	{
+		// A driver error or a device that stopped answering is a lost device too,
+		// when Direct3D says so.
+		if(device_->Device()->GetDeviceRemovedReason() != S_OK)
+			ReportDeviceLost(hr);
+		else
+		{
+			static bool reported = false;
+			if(!reported)
+			{
+				reported = true;
+				LogError("render", "Present failed: {}", HresultText(hr));
+			}
+		}
+	}
+}
+
+bool Renderer::NextPictureDue()
+{
+	std::lock_guard lock(queueMutex_);
+	return !queue_.empty() && queue_.front().dueUs <= NowUs() + 500;
+}
+
+void Renderer::WaitUntil(int64_t whenUs)
+{
+	for(;;)
+	{
+		const int64_t left = whenUs - NowUs();
+		if(left <= 0)
+			return;
+		if(left > 1200 && paceTimer_)
+		{
+			// The timer for most of it (it is accurate to about half a millisecond)...
+			LARGE_INTEGER due;
+			due.QuadPart = -(left - 600) * 10; // relative, in units of 100 ns
+			if(SetWaitableTimer(paceTimer_, &due, 0, nullptr, nullptr, FALSE))
+			{
+				WaitForSingleObject(paceTimer_, 100);
+				continue;
+			}
+		}
+		if(left > 3000)
+			Sleep(1);
+		else
+			YieldProcessor(); // ...and the rest by looking at the clock
+	}
+}
+
+bool Renderer::EnsureTarget(Target &target, int width, int height, bool unorderedAccess, DXGI_FORMAT format)
+{
+	if(target.texture && target.width == width && target.height == height && target.unorderedAccess == unorderedAccess
+			&& target.format == format)
+		return true;
+	target = {};
+	D3D11_TEXTURE2D_DESC desc{};
+	desc.Width = static_cast<UINT>(width);
+	desc.Height = static_cast<UINT>(height);
+	desc.MipLevels = 1;
+	desc.ArraySize = 1;
+	desc.Format = format;
+	desc.SampleDesc.Count = 1;
+	desc.Usage = D3D11_USAGE_DEFAULT;
+	desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	if(unorderedAccess)
+		desc.BindFlags |= D3D11_BIND_UNORDERED_ACCESS;
+	ID3D11Device *device = device_->Device();
+	if(FAILED(device->CreateTexture2D(&desc, nullptr, &target.texture))
+			|| FAILED(device->CreateRenderTargetView(target.texture.get(), nullptr, &target.view))
+			|| FAILED(device->CreateShaderResourceView(target.texture.get(), nullptr, &target.resource)))
+	{
+		LogError("render", "Cannot create a {}x{} render target", width, height);
+		target = {};
+		return false;
+	}
+	target.width = width;
+	target.height = height;
+	target.unorderedAccess = unorderedAccess;
+	target.format = format;
+	return true;
+}
+
+bool Renderer::EnsureSource(int width, int height, bool tenBit, bool software)
+{
+	if(sourceTexture_ && sourceWidth_ == width && sourceHeight_ == height && sourceTenBit_ == tenBit && sourceSoftware_ == software)
+		return true;
+	sourceTexture_.reset();
+	sourceLuma_.reset();
+	sourceChroma_.reset();
+
+	D3D11_TEXTURE2D_DESC desc{};
+	desc.Width = static_cast<UINT>(width);
+	desc.Height = static_cast<UINT>(height);
+	desc.MipLevels = 1;
+	desc.ArraySize = 1;
+	desc.Format = tenBit ? DXGI_FORMAT_P010 : DXGI_FORMAT_NV12;
+	desc.SampleDesc.Count = 1;
+	desc.Usage = software ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT;
+	desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	desc.CPUAccessFlags = software ? D3D11_CPU_ACCESS_WRITE : 0;
+	ID3D11Device *device = device_->Device();
+	if(FAILED(device->CreateTexture2D(&desc, nullptr, &sourceTexture_)))
+	{
+		LogError("render", "Cannot create the {}x{} source texture", width, height);
+		return false;
+	}
+	D3D11_SHADER_RESOURCE_VIEW_DESC view{};
+	view.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+	view.Texture2D.MipLevels = 1;
+	view.Format = tenBit ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R8_UNORM;
+	if(FAILED(device->CreateShaderResourceView(sourceTexture_.get(), &view, &sourceLuma_)))
+		return false;
+	view.Format = tenBit ? DXGI_FORMAT_R16G16_UNORM : DXGI_FORMAT_R8G8_UNORM;
+	if(FAILED(device->CreateShaderResourceView(sourceTexture_.get(), &view, &sourceChroma_)))
+		return false;
+	sourceWidth_ = width;
+	sourceHeight_ = height;
+	sourceTenBit_ = tenBit;
+	sourceSoftware_ = software;
+	return true;
+}
+
+bool Renderer::UploadSoftwareFrame(AVFrame *frame, bool tenBit)
+{
+	const int width = sourceWidth_;
+	const int height = sourceHeight_;
+	const AVPixelFormat format = static_cast<AVPixelFormat>(frame->format);
+	const bool planar8 = format == AV_PIX_FMT_YUV420P || format == AV_PIX_FMT_YUVJ420P;
+	const bool planar10 = format == AV_PIX_FMT_YUV420P10LE;
+	const bool semi8 = format == AV_PIX_FMT_NV12;
+	const bool semi10 = format == AV_PIX_FMT_P010LE;
+	if(!planar8 && !planar10 && !semi8 && !semi10)
+	{
+		static bool reported = false;
+		if(!reported)
+		{
+			reported = true;
+			LogError("render", "Unsupported software pixel format: {}", av_get_pix_fmt_name(format) ? av_get_pix_fmt_name(format) : "?");
+		}
+		return false;
+	}
+
+	D3D11_MAPPED_SUBRESOURCE mapped{};
+	ID3D11DeviceContext *context = device_->Context();
+	if(FAILED(context->Map(sourceTexture_.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+		return false;
+
+	const size_t bytesPerSample = tenBit ? 2 : 1;
+	uint8_t *lumaOut = static_cast<uint8_t *>(mapped.pData);
+	uint8_t *chromaOut = lumaOut + static_cast<size_t>(mapped.RowPitch) * height;
+
+	// Luma
+	for(int y = 0; y < height; y++)
+	{
+		const uint8_t *in = frame->data[0] + static_cast<ptrdiff_t>(y) * frame->linesize[0];
+		uint8_t *out = lumaOut + static_cast<size_t>(y) * mapped.RowPitch;
+		if(planar10)
+		{
+			// 10 significant bits in the low part of each word; P010 wants them in the high part.
+			const uint16_t *in16 = reinterpret_cast<const uint16_t *>(in);
+			uint16_t *out16 = reinterpret_cast<uint16_t *>(out);
+			for(int x = 0; x < width; x++)
+				out16[x] = static_cast<uint16_t>(in16[x] << 6);
+		}
+		else
+			std::memcpy(out, in, static_cast<size_t>(width) * bytesPerSample);
+	}
+	// Chroma, interleaved
+	const int chromaWidth = width / 2;
+	const int chromaHeight = height / 2;
+	for(int y = 0; y < chromaHeight; y++)
+	{
+		uint8_t *out = chromaOut + static_cast<size_t>(y) * mapped.RowPitch;
+		if(semi8 || semi10)
+		{
+			const uint8_t *in = frame->data[1] + static_cast<ptrdiff_t>(y) * frame->linesize[1];
+			std::memcpy(out, in, static_cast<size_t>(chromaWidth) * 2 * bytesPerSample);
+		}
+		else if(planar8)
+		{
+			const uint8_t *u = frame->data[1] + static_cast<ptrdiff_t>(y) * frame->linesize[1];
+			const uint8_t *v = frame->data[2] + static_cast<ptrdiff_t>(y) * frame->linesize[2];
+			for(int x = 0; x < chromaWidth; x++)
+			{
+				out[x * 2] = u[x];
+				out[x * 2 + 1] = v[x];
+			}
+		}
+		else
+		{
+			const uint16_t *u = reinterpret_cast<const uint16_t *>(frame->data[1] + static_cast<ptrdiff_t>(y) * frame->linesize[1]);
+			const uint16_t *v = reinterpret_cast<const uint16_t *>(frame->data[2] + static_cast<ptrdiff_t>(y) * frame->linesize[2]);
+			uint16_t *out16 = reinterpret_cast<uint16_t *>(out);
+			for(int x = 0; x < chromaWidth; x++)
+			{
+				out16[x * 2] = static_cast<uint16_t>(u[x] << 6);
+				out16[x * 2 + 1] = static_cast<uint16_t>(v[x] << 6);
+			}
+		}
+	}
+	context->Unmap(sourceTexture_.get(), 0);
+	return true;
+}
+
+void Renderer::UpdateColorMatrix(const AVFrame *frame, bool tenBit)
+{
+	const bool fullRange = frame->color_range == AVCOL_RANGE_JPEG || frame->format == AV_PIX_FMT_YUVJ420P;
+	int standard = 709;
+	switch(frame->colorspace)
+	{
+		case AVCOL_SPC_BT2020_NCL:
+		case AVCOL_SPC_BT2020_CL:
+			standard = 2020;
+			break;
+		case AVCOL_SPC_BT470BG:
+		case AVCOL_SPC_SMPTE170M:
+			standard = 601;
+			break;
+		case AVCOL_SPC_UNSPECIFIED:
+			standard = frame->height >= 720 ? 709 : 601;
+			break;
+		default:
+			standard = 709;
+			break;
+	}
+	sourceHdr_ = frame->color_trc == AVCOL_TRC_SMPTE2084;
+	if(sourceHdr_)
+		standard = 2020;
+	sourceStandard_ = standard;
+	sourceFullRange_ = fullRange;
+
+	const int key = standard * 8 + (fullRange ? 1 : 0) + (tenBit ? 2 : 0);
+	if(key == matrixKey_)
+		return;
+	matrixKey_ = key;
+
+	double kr = 0.2126, kb = 0.0722;
+	if(standard == 601)
+	{
+		kr = 0.299;
+		kb = 0.114;
+	}
+	else if(standard == 2020)
+	{
+		kr = 0.2627;
+		kb = 0.0593;
+	}
+	const double kg = 1.0 - kr - kb;
+
+	// Sampled values are code / maxCode; P010 stores its 10-bit codes shifted left by 6.
+	const double maxCode = tenBit ? 65535.0 : 255.0;
+	const double shift = tenBit ? 64.0 : 1.0;
+	const double chromaZero = (tenBit ? 512.0 : 128.0) * shift / maxCode;
+	double lumaZero, lumaScale, chromaScale;
+	if(fullRange)
+	{
+		lumaZero = 0.0;
+		lumaScale = maxCode / ((tenBit ? 1023.0 : 255.0) * shift);
+		chromaScale = lumaScale;
+	}
+	else
+	{
+		lumaZero = (tenBit ? 64.0 : 16.0) * shift / maxCode;
+		lumaScale = maxCode / ((tenBit ? 876.0 : 219.0) * shift);
+		chromaScale = maxCode / ((tenBit ? 896.0 : 224.0) * shift);
+	}
+
+	yuvOffset_[0] = static_cast<float>(lumaZero);
+	yuvOffset_[1] = static_cast<float>(chromaZero);
+	yuvOffset_[2] = static_cast<float>(chromaZero);
+	yuvOffset_[3] = 0;
+	const double rows[3][3] = {
+		{ lumaScale, 0.0, 2.0 * (1.0 - kr) * chromaScale },
+		{ lumaScale, -2.0 * kb * (1.0 - kb) / kg * chromaScale, -2.0 * kr * (1.0 - kr) / kg * chromaScale },
+		{ lumaScale, 2.0 * (1.0 - kb) * chromaScale, 0.0 },
+	};
+	for(int r = 0; r < 3; r++)
+	{
+		for(int c = 0; c < 3; c++)
+			yuvRows_[r][c] = static_cast<float>(rows[r][c]);
+		yuvRows_[r][3] = 0;
+	}
+	LogInfo("render", "Colour: BT.{} {} range, {}-bit{}", standard, fullRange ? "full" : "limited", tenBit ? 10 : 8,
+			sourceHdr_ ? ", HDR10 (PQ)" : "");
+}
+
+void Renderer::RunPass(ID3D11PixelShader *shader, ID3D11ShaderResourceView *tex0, ID3D11ShaderResourceView *tex1,
+		ID3D11RenderTargetView *target, int targetWidth, int targetHeight, const ShaderParams &params, const D3D11_VIEWPORT *viewport,
+		bool blend)
+{
+	ID3D11DeviceContext *context = device_->Context();
+
+	D3D11_MAPPED_SUBRESOURCE mapped{};
+	if(SUCCEEDED(context->Map(paramsBuffer_.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
+	{
+		std::memcpy(mapped.pData, &params, sizeof(params));
+		context->Unmap(paramsBuffer_.get(), 0);
+	}
+
+	ID3D11ShaderResourceView *none[2] = { nullptr, nullptr };
+	context->PSSetShaderResources(0, 2, none);
+	context->OMSetRenderTargets(1, &target, nullptr);
+	D3D11_VIEWPORT full{ 0.0f, 0.0f, static_cast<float>(targetWidth), static_cast<float>(targetHeight), 0.0f, 1.0f };
+	context->RSSetViewports(1, viewport ? viewport : &full);
+	context->RSSetState(rasterizer_.get());
+	context->OMSetBlendState(blend ? blend_.get() : nullptr, nullptr, 0xffffffff);
+	context->OMSetDepthStencilState(nullptr, 0);
+	context->IASetInputLayout(nullptr);
+	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	context->VSSetShader(vertexShader_.get(), nullptr, 0);
+	context->PSSetShader(shader, nullptr, 0);
+	ID3D11Buffer *buffers[1] = { paramsBuffer_.get() };
+	context->PSSetConstantBuffers(0, 1, buffers);
+	ID3D11SamplerState *samplers[2] = { samplerLinear_.get(), samplerPoint_.get() };
+	context->PSSetSamplers(0, 2, samplers);
+	ID3D11ShaderResourceView *resources[2] = { tex0, tex1 };
+	context->PSSetShaderResources(0, 2, resources);
+	context->Draw(3, 0);
+	context->PSSetShaderResources(0, 2, none);
+	ID3D11RenderTargetView *noTarget = nullptr;
+	context->OMSetRenderTargets(1, &noTarget, nullptr);
+}
+
+std::string Renderer::EffectiveUpscaler(const RenderConfig &config, int sourceWidth, int sourceHeight, int outWidth, int outHeight) const
+{
+	const bool enlarging = outWidth > sourceWidth || outHeight > sourceHeight;
+	const bool withinVsrLimits = outWidth <= 3840 && outHeight <= 2160;
+	// (vsrUsable_, dlssUsable_: whether they can take this frame's kind of picture)
+	const bool sdk = vsrSdkAvailable_ && vsrUsable_ && !vsrSdkFailed_ && enlarging && withinVsrLimits;
+	const bool driver = vsrDriverAvailable_ && !vsrFailed_ && enlarging && withinVsrLimits;
+	const char *classic = enlarging ? "lanczos" : "bilinear";
+
+	std::string_view wanted = RequestedUpscaler(config);
+	if(wanted == "dlss")
+	{
+		// Same size (anti-aliasing only) or larger; never chosen by "auto": it is
+		// made for games that describe their own motion, not for video.
+		const bool dlss = dlssAvailable_ && dlssUsable_ && !dlssFailed_ && outWidth >= sourceWidth && outHeight >= sourceHeight
+				&& sourceWidth >= 320 && sourceHeight >= 180;
+		if(dlss)
+			return "dlss";
+		wanted = "auto";
+	}
+
+	if(wanted == "auto")
+	{
+		// Direct control first: its result does not depend on a driver setting.
+		if(sdk)
+			return "vsr_sdk";
+		if(driver && !vsrJudgedInactive_)
+			return "vsr_driver";
+		return classic;
+	}
+	if(wanted == "vsr_sdk")
+		return sdk ? "vsr_sdk" : (driver && !vsrJudgedInactive_ ? "vsr_driver" : classic);
+	if(wanted == "vsr_driver")
+		return driver ? "vsr_driver" : classic;
+	if((wanted == "lanczos" || wanted == "sharp" || wanted == "bicubic") && !enlarging)
+		return "bilinear";
+	if(wanted == "lanczos" || wanted == "sharp" || wanted == "bicubic" || wanted == "bilinear" || wanted == "nearest")
+		return std::string(wanted);
+	return classic;
+}
+
+// ---- video processor (RTX VSR / Intel VPE through the driver)
+
+void Renderer::ReleaseVideoProcessor()
+{
+	vpInputViews_.clear();
+	vpOutputView_.reset();
+	videoProcessor_.reset();
+	vpEnumerator_.reset();
+	vpOutputTexture_ = nullptr;
+	vpInWidth_ = vpInHeight_ = vpOutWidth_ = vpOutHeight_ = 0;
+}
+
+bool Renderer::EnsureVideoProcessor(int inWidth, int inHeight, bool tenBit, int outWidth, int outHeight)
+{
+	if(videoProcessor_ && vpInWidth_ == inWidth && vpInHeight_ == inHeight && vpOutWidth_ == outWidth && vpOutHeight_ == outHeight
+			&& vpTenBit_ == tenBit && vpStandard_ == sourceStandard_ && vpFullRange_ == sourceFullRange_
+			&& vpOutputTexture_ == scaled_.texture.get())
+		return true;
+	ReleaseVideoProcessor();
+	if(!videoDevice_ || !videoContext_)
+		return false;
+
+	D3D11_VIDEO_PROCESSOR_CONTENT_DESC content{};
+	content.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
+	content.InputFrameRate = { 60, 1 };
+	content.InputWidth = static_cast<UINT>(inWidth);
+	content.InputHeight = static_cast<UINT>(inHeight);
+	content.OutputFrameRate = { 60, 1 };
+	content.OutputWidth = static_cast<UINT>(outWidth);
+	content.OutputHeight = static_cast<UINT>(outHeight);
+	content.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
+	HRESULT hr = videoDevice_->CreateVideoProcessorEnumerator(&content, &vpEnumerator_);
+	if(SUCCEEDED(hr))
+		hr = videoDevice_->CreateVideoProcessor(vpEnumerator_.get(), 0, &videoProcessor_);
+	if(FAILED(hr))
+	{
+		LogWarn("render", "Video processor unavailable: {}", HresultText(hr));
+		ReleaseVideoProcessor();
+		return false;
+	}
+
+	D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC outputDesc{};
+	outputDesc.ViewDimension = D3D11_VPOV_DIMENSION_TEXTURE2D;
+	hr = videoDevice_->CreateVideoProcessorOutputView(scaled_.texture.get(), vpEnumerator_.get(), &outputDesc, &vpOutputView_);
+	if(FAILED(hr))
+	{
+		LogWarn("render", "Video processor output view failed: {}", HresultText(hr));
+		ReleaseVideoProcessor();
+		return false;
+	}
+
+	ID3D11VideoContext *video = videoContext_.get();
+	ID3D11VideoProcessor *processor = videoProcessor_.get();
+	video->VideoProcessorSetStreamFrameFormat(processor, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
+	video->VideoProcessorSetStreamOutputRate(processor, 0, D3D11_VIDEO_PROCESSOR_OUTPUT_RATE_NORMAL, TRUE, nullptr);
+	// No automatic "enhancements" (noise reduction, edge enhancement...) from the driver:
+	// only the scaling we ask for.
+	video->VideoProcessorSetStreamAutoProcessingMode(processor, 0, FALSE);
+	RECT source{ 0, 0, inWidth, inHeight };
+	RECT dest{ 0, 0, outWidth, outHeight };
+	video->VideoProcessorSetStreamSourceRect(processor, 0, TRUE, &source);
+	video->VideoProcessorSetStreamDestRect(processor, 0, TRUE, &dest);
+	video->VideoProcessorSetOutputTargetRect(processor, TRUE, &dest);
+
+	// The picture's colours, as the shaders read them (UpdateColorMatrix): a small
+	// stream is coded the BT.601 way, and some sources use the full range.
+	if(auto video1 = videoContext_.try_query<ID3D11VideoContext1>())
+	{
+		DXGI_COLOR_SPACE_TYPE input;
+		if(sourceStandard_ == 601)
+			input = sourceFullRange_ ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P601 : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P601;
+		else if(sourceStandard_ == 2020)
+			input = sourceFullRange_ ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P2020 : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P2020;
+		else
+			input = sourceFullRange_ ? DXGI_COLOR_SPACE_YCBCR_FULL_G22_LEFT_P709 : DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709;
+		video1->VideoProcessorSetStreamColorSpace1(processor, 0, input);
+		video1->VideoProcessorSetOutputColorSpace1(processor, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+	}
+	else
+	{
+		D3D11_VIDEO_PROCESSOR_COLOR_SPACE space{};
+		space.YCbCr_Matrix = sourceStandard_ == 601 ? 0 : 1; // BT.601 or BT.709
+		space.Nominal_Range = sourceFullRange_ ? D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_0_255 : D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
+		video->VideoProcessorSetStreamColorSpace(processor, 0, &space);
+		D3D11_VIDEO_PROCESSOR_COLOR_SPACE output{};
+		output.RGB_Range = 0; // full range RGB
+		video->VideoProcessorSetOutputColorSpace(processor, &output);
+	}
+
+	if(device_->Info().Nvidia())
+	{
+		struct
+		{
+			UINT version;
+			UINT method;
+			UINT enable;
+		} extension = { 0x1, 0x2, 1 };
+		hr = video->VideoProcessorSetStreamExtension(processor, 0, &kNvidiaPpeInterface, sizeof(extension), &extension);
+		if(FAILED(hr))
+			LogWarn("render", "The NVIDIA driver refused RTX Video Super Resolution: {}", HresultText(hr));
+	}
+	else if(device_->Info().Intel())
+	{
+		struct IntelExtension
+		{
+			UINT function;
+			void *param;
+		};
+		UINT value = 0x0003; // interface version 3
+		IntelExtension extension{ 0x01, &value };
+		hr = video->VideoProcessorSetOutputExtension(processor, &kIntelVpeInterface, sizeof(extension), &extension);
+		if(SUCCEEDED(hr))
+		{
+			value = 0x01; // pre-processing mode
+			extension.function = 0x20;
+			hr = video->VideoProcessorSetOutputExtension(processor, &kIntelVpeInterface, sizeof(extension), &extension);
+		}
+		if(SUCCEEDED(hr))
+		{
+			value = 0x2; // super resolution
+			extension.function = 0x37;
+			hr = video->VideoProcessorSetStreamExtension(processor, 0, &kIntelVpeInterface, sizeof(extension), &extension);
+		}
+		if(FAILED(hr))
+			LogWarn("render", "The Intel driver refused video super resolution: {}", HresultText(hr));
+	}
+
+	vpInWidth_ = inWidth;
+	vpInHeight_ = inHeight;
+	vpOutWidth_ = outWidth;
+	vpOutHeight_ = outHeight;
+	vpTenBit_ = tenBit;
+	vpStandard_ = sourceStandard_;
+	vpFullRange_ = sourceFullRange_;
+	vpOutputTexture_ = scaled_.texture.get();
+	LogInfo("render", "Video processor ready: {}x{} -> {}x{}", inWidth, inHeight, outWidth, outHeight);
+	return true;
+}
+
+bool Renderer::BlitVideoProcessor(ID3D11Texture2D *texture, UINT slice)
+{
+	ID3D11VideoProcessorInputView *inputView = nullptr;
+	for(auto &entry : vpInputViews_)
+	{
+		if(entry.texture == texture && entry.slice == slice)
+		{
+			inputView = entry.view.get();
+			break;
+		}
+	}
+	if(!inputView)
+	{
+		// A new decoder allocates new textures: forget the old views.
+		if(!vpInputViews_.empty() && vpInputViews_.front().texture != texture)
+			vpInputViews_.clear();
+		D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC inputDesc{};
+		inputDesc.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
+		inputDesc.Texture2D.ArraySlice = slice;
+		VpInputView created;
+		created.texture = texture;
+		created.slice = slice;
+		HRESULT hr = videoDevice_->CreateVideoProcessorInputView(texture, vpEnumerator_.get(), &inputDesc, &created.view);
+		if(FAILED(hr))
+		{
+			LogWarn("render", "Video processor input view failed: {}", HresultText(hr));
+			return false;
+		}
+		inputView = created.view.get();
+		vpInputViews_.push_back(std::move(created));
+	}
+
+	D3D11_VIDEO_PROCESSOR_STREAM stream{};
+	stream.Enable = TRUE;
+	stream.pInputSurface = inputView;
+	HRESULT hr = videoContext_->VideoProcessorBlt(videoProcessor_.get(), vpOutputView_.get(), 0, 1, &stream);
+	if(FAILED(hr))
+	{
+		LogWarn("render", "VideoProcessorBlt failed: {}", HresultText(hr));
+		return false;
+	}
+	return true;
+}
+
+// ---- GPU timing of the upscaling stage
+
+void Renderer::BeginGpuTimer()
+{
+	GpuQuery &query = gpuQueries_[gpuQueryIndex_];
+	if(query.pending)
+		return;
+	ID3D11Device *device = device_->Device();
+	if(!query.disjoint)
+	{
+		D3D11_QUERY_DESC desc{ D3D11_QUERY_TIMESTAMP_DISJOINT, 0 };
+		device->CreateQuery(&desc, &query.disjoint);
+		desc.Query = D3D11_QUERY_TIMESTAMP;
+		device->CreateQuery(&desc, &query.begin);
+		device->CreateQuery(&desc, &query.end);
+	}
+	if(!query.disjoint || !query.begin || !query.end)
+		return;
+	device_->Context()->Begin(query.disjoint.get());
+	device_->Context()->End(query.begin.get());
+	gpuTimerOpen_ = true;
+}
+
+void Renderer::EndGpuTimer()
+{
+	if(!gpuTimerOpen_)
+		return;
+	GpuQuery &query = gpuQueries_[gpuQueryIndex_];
+	device_->Context()->End(query.end.get());
+	device_->Context()->End(query.disjoint.get());
+	query.pending = true;
+	gpuTimerOpen_ = false;
+	gpuQueryIndex_ = (gpuQueryIndex_ + 1) % static_cast<int>(std::size(gpuQueries_));
+}
+
+void Renderer::PollGpuTimer()
+{
+	ID3D11DeviceContext *context = device_->Context();
+	for(auto &query : gpuQueries_)
+	{
+		if(!query.pending)
+			continue;
+		D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint{};
+		if(context->GetData(query.disjoint.get(), &disjoint, sizeof(disjoint), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+			continue;
+		UINT64 begin = 0, end = 0;
+		if(context->GetData(query.begin.get(), &begin, sizeof(begin), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK
+				|| context->GetData(query.end.get(), &end, sizeof(end), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+			continue;
+		query.pending = false;
+		if(disjoint.Disjoint || !disjoint.Frequency || end < begin)
+			continue;
+		const double ms = static_cast<double>(end - begin) * 1000.0 / static_cast<double>(disjoint.Frequency);
+		upscaleGpuMs_ = upscaleGpuMs_ <= 0.0 ? ms : upscaleGpuMs_ * 0.9 + ms * 0.1;
+
+		if(effectiveUpscaler_ == "vsr_driver" && vsrSamples_ < kVsrJudgeSamples)
+		{
+			vsrGpuMsSum_ += ms;
+			if(++vsrSamples_ == kVsrJudgeSamples)
+			{
+				const double average = vsrGpuMsSum_ / kVsrJudgeSamples;
+				if(average < kVsrInactiveGpuMs)
+				{
+					// A real AI upscale to this size costs milliseconds. This is the
+					// plain scaler: Super Resolution is switched off in the NVIDIA app.
+					vsrJudgedInactive_ = true;
+					vsrInactiveNotice_ = true;
+					LogWarn("render", "The driver's video upscale takes {:.2f} ms per frame: RTX Video Super Resolution is not active", average);
+				}
+				else
+					LogInfo("render", "RTX Video Super Resolution is active ({:.2f} ms per frame)", average);
+			}
+		}
+	}
+}
+
+void Renderer::BeginGpu(GpuTimer &timer)
+{
+	GpuQuery &query = timer.queries[timer.index];
+	if(query.pending || timer.open)
+		return;
+	ID3D11Device *device = device_->Device();
+	if(!query.disjoint)
+	{
+		D3D11_QUERY_DESC desc{ D3D11_QUERY_TIMESTAMP_DISJOINT, 0 };
+		device->CreateQuery(&desc, &query.disjoint);
+		desc.Query = D3D11_QUERY_TIMESTAMP;
+		device->CreateQuery(&desc, &query.begin);
+		device->CreateQuery(&desc, &query.end);
+	}
+	if(!query.disjoint || !query.begin || !query.end)
+		return;
+	device_->Context()->Begin(query.disjoint.get());
+	device_->Context()->End(query.begin.get());
+	timer.open = true;
+}
+
+void Renderer::EndGpu(GpuTimer &timer)
+{
+	if(!timer.open)
+		return;
+	GpuQuery &query = timer.queries[timer.index];
+	device_->Context()->End(query.end.get());
+	device_->Context()->End(query.disjoint.get());
+	query.pending = true;
+	timer.open = false;
+	timer.index = (timer.index + 1) % static_cast<int>(std::size(timer.queries));
+}
+
+void Renderer::PollGpu(GpuTimer &timer)
+{
+	ID3D11DeviceContext *context = device_->Context();
+	for(auto &query : timer.queries)
+	{
+		if(!query.pending)
+			continue;
+		D3D11_QUERY_DATA_TIMESTAMP_DISJOINT disjoint{};
+		if(context->GetData(query.disjoint.get(), &disjoint, sizeof(disjoint), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+			continue;
+		UINT64 begin = 0, end = 0;
+		if(context->GetData(query.begin.get(), &begin, sizeof(begin), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK
+				|| context->GetData(query.end.get(), &end, sizeof(end), D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+			continue;
+		query.pending = false;
+		if(disjoint.Disjoint || !disjoint.Frequency || end < begin)
+			continue;
+		const double ms = static_cast<double>(end - begin) * 1000.0 / static_cast<double>(disjoint.Frequency);
+		timer.ms = timer.ms <= 0.0 ? ms : timer.ms * 0.9 + ms * 0.1;
+	}
+}
+
+void Renderer::HandleScreenshot(std::vector<ScreenshotRequest> &list)
+{
+	std::vector<ScreenshotRequest> requests;
+	requests.swap(list);
+	for(auto &request : requests)
+	{
+		// "Output" is the picture as displayed, sharpening and adjustments included.
+		// Both come from a copy made for the file by the frame just drawn.
+		Target &target = request.source ? shotSource_ : shot_;
+		const bool ready = request.source ? shotSourceReady_ : shotReady_;
+		const bool raw = IsRawShot(request.file);
+		bool ok = false;
+		std::vector<uint8_t> pixels;
+		int width = target.width, height = target.height;
+		if(target.texture && haveScaled_ && ready)
+		{
+			D3D11_TEXTURE2D_DESC desc{};
+			target.texture->GetDesc(&desc);
+			desc.Usage = D3D11_USAGE_STAGING;
+			desc.BindFlags = 0;
+			desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+			desc.MiscFlags = 0;
+			wil::com_ptr<ID3D11Texture2D> staging;
+			if(SUCCEEDED(device_->Device()->CreateTexture2D(&desc, nullptr, &staging)))
+			{
+				device_->Context()->CopyResource(staging.get(), target.texture.get());
+				D3D11_MAPPED_SUBRESOURCE mapped{};
+				if(SUCCEEDED(device_->Context()->Map(staging.get(), 0, D3D11_MAP_READ, 0, &mapped)))
+				{
+					pixels.resize(static_cast<size_t>(width) * height * 4);
+					for(int y = 0; y < height; y++)
+						std::memcpy(pixels.data() + static_cast<size_t>(y) * width * 4,
+								static_cast<const uint8_t *>(mapped.pData) + static_cast<size_t>(y) * mapped.RowPitch,
+								static_cast<size_t>(width) * 4);
+					device_->Context()->Unmap(staging.get(), 0);
+					ok = true;
+				}
+			}
+		}
+		const bool wideData = target.format == kWideFormat;
+		auto done = std::move(request.done);
+		auto file = std::move(request.file);
+		if(!ok)
+		{
+			MainThread::Post([done, file] {
+				if(done)
+					done(false, file);
+			});
+			continue;
+		}
+		// Encoding a 4K PNG takes a while: never on the render thread.
+		std::thread([pixels = std::move(pixels), width, height, file, done, raw, wideData]() mutable {
+			if(raw)
+			{
+				// "PSR1", width, height, bits per colour, then the pixels as the
+				// graphics card holds them: BGRA bytes (8 bits), or one 32-bit
+				// word per pixel with red in the low 10 bits (10 bits).
+				const uint32_t header[4] = { 0x31525350u, static_cast<uint32_t>(width), static_cast<uint32_t>(height), wideData ? 10u : 8u };
+				bool saved = false;
+				FILE *out = nullptr;
+				if(_wfopen_s(&out, file.c_str(), L"wb") == 0 && out)
+				{
+					saved = std::fwrite(header, sizeof(header), 1, out) == 1 && std::fwrite(pixels.data(), 1, pixels.size(), out) == pixels.size();
+					std::fclose(out);
+				}
+				MainThread::Post([done, file, saved] {
+					if(done)
+						done(saved, file);
+				});
+				return;
+			}
+			if(wideData)
+			{
+				// 10 bits per colour, red first: to the 8-bit BGRA an image file takes.
+				for(size_t i = 0; i + 4 <= pixels.size(); i += 4)
+				{
+					uint32_t value;
+					std::memcpy(&value, pixels.data() + i, 4);
+					const uint32_t red = value & 0x3FFu, green = (value >> 10) & 0x3FFu, blue = (value >> 20) & 0x3FFu;
+					pixels[i] = static_cast<uint8_t>((blue * 255u + 511u) / 1023u);
+					pixels[i + 1] = static_cast<uint8_t>((green * 255u + 511u) / 1023u);
+					pixels[i + 2] = static_cast<uint8_t>((red * 255u + 511u) / 1023u);
+					pixels[i + 3] = 255;
+				}
+			}
+			const bool comReady = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));
+			const bool saved = SaveBgraImage(file, pixels.data(), static_cast<uint32_t>(width), static_cast<uint32_t>(height),
+					static_cast<uint32_t>(width) * 4);
+			if(comReady)
+				CoUninitialize();
+			MainThread::Post([done, file, saved] {
+				if(done)
+					done(saved, file);
+			});
+		}).detach();
+	}
+}
+
+void Renderer::DrawFrame(AVFrame *frame)
+{
+	RenderConfig config;
+	{
+		std::lock_guard lock(stateMutex_);
+		config = config_;
+	}
+
+	std::unique_lock d3d(device_->Lock());
+	// (the time spent drawing: not the wait for the display above, nor the one for
+	// the decoder to let go of the device)
+	const int64_t drawStart = NowUs();
+	ID3D11DeviceContext *context = device_->Context();
+
+	const bool hardware = frame->format == AV_PIX_FMT_D3D11;
+	AVPixelFormat softwareFormat = static_cast<AVPixelFormat>(frame->format);
+	if(hardware && frame->hw_frames_ctx)
+		softwareFormat = reinterpret_cast<AVHWFramesContext *>(frame->hw_frames_ctx->data)->sw_format;
+	const AVPixFmtDescriptor *descriptor = av_pix_fmt_desc_get(softwareFormat);
+	const bool tenBit = descriptor && descriptor->comp[0].depth > 8;
+	const int width = Even(frame->width);
+	const int height = Even(frame->height);
+	if(width < 16 || height < 16)
+		return;
+
+	// ---- where the picture goes in the window
+	// The zoom comes on top of the framing. Below 100 % the picture is simply
+	// produced smaller. Above, it is still produced at the framed size (the
+	// upscalers keep working exactly as without zoom, within their limits) and
+	// the final pass enlarges it around its centre.
+	const double zoom = std::clamp(config.zoom, 50, 300) / 100.0;
+	const double shrink = std::min(zoom, 1.0);
+	const double magnify = std::max(zoom, 1.0);
+	const double scaleX = static_cast<double>(backWidth_) / width;
+	const double scaleY = static_cast<double>(backHeight_) / height;
+	int outWidth, outHeight;
+	if(config.scaling == "stretch")
+	{
+		outWidth = static_cast<int>(std::lround(backWidth_ * shrink));
+		outHeight = static_cast<int>(std::lround(backHeight_ * shrink));
+	}
+	else
+	{
+		const double scale = (config.scaling == "fill" ? std::max(scaleX, scaleY) : std::min(scaleX, scaleY)) * shrink;
+		outWidth = static_cast<int>(std::lround(width * scale));
+		outHeight = static_cast<int>(std::lround(height * scale));
+	}
+	outWidth = std::clamp(Even(outWidth), 16, kMaxOutputWidth);
+	outHeight = std::clamp(Even(outHeight), 16, kMaxOutputHeight);
+	// A one pixel rounding gap would show as a line at the window edge.
+	if(std::abs(outWidth - backWidth_) <= 2)
+		outWidth = Even(backWidth_);
+	if(std::abs(outHeight - backHeight_) <= 2)
+		outHeight = Even(backHeight_);
+	const bool enlarged = magnify > 1.001;
+	const int shownWidth = enlarged ? static_cast<int>(std::lround(outWidth * magnify)) : outWidth;
+	const int shownHeight = enlarged ? static_cast<int>(std::lround(outHeight * magnify)) : outHeight;
+	RECT dest{};
+	dest.left = (backWidth_ - shownWidth) / 2;
+	dest.top = (backHeight_ - shownHeight) / 2;
+	dest.right = dest.left + shownWidth;
+	dest.bottom = dest.top + shownHeight;
+
+	UpdateColorMatrix(frame, tenBit);
+
+	// ---- what goes to the display
+	// An HDR10 stream keeps its values (PQ, BT.2020) from the conversion to the
+	// display when that display is in HDR mode; otherwise it is converted to
+	// SDR at the first stage, as before. An SDR stream stays SDR, unless RTX
+	// Video HDR turns it into HDR after the upscaling. Whatever the case the
+	// picture can be carried in 10 bits per colour instead of 8.
+	const bool hdrDisplay = (config.displayHdr || config.forceHdr) && config.hdrOutput != "off" && !hdrRefused_;
+	bool hdrPass = sourceHdr_ && hdrDisplay;
+	bool hdrMade = !sourceHdr_ && hdrDisplay && config.rtxHdr && rtxHdrAvailable_ && !rtxHdrFailed_;
+	const bool wantWide = !wideRefused_
+			&& (config.outputDepth == "10" || (config.outputDepth == "auto" && (config.displayBits >= 10 || config.displayHdr)));
+	bool wide = hdrPass || wantWide; // precision of the stages before the final pass
+	if(!EnsureOutput(wide || hdrMade, hdrPass || hdrMade))
+	{
+		if(hdrPass || hdrMade)
+		{
+			// The display path does not take HDR after all: SDR, like on any other display.
+			hdrRefused_ = true;
+			hdrFailedNotice_ = true;
+			hdrPass = hdrMade = false;
+			wide = wantWide;
+		}
+		if(!EnsureOutput(wide, false))
+		{
+			wideRefused_ = true;
+			wide = false;
+			EnsureOutput(false, false);
+		}
+	}
+	const bool hdrOut = hdrPass || hdrMade;
+	const bool wideOut = wide || hdrOut;
+	workFormat_ = wide ? kWideFormat : kNarrowFormat;
+	// NVIDIA's upscalers write their result themselves, which a graphics card
+	// may not allow for 10-bit pictures. RTX Video Super Resolution is made for
+	// SDR pictures of either precision; an HDR10 one goes to the classic filter.
+	const bool aiWritable = !wide || wideWritable_;
+	vsrUsable_ = aiWritable && !hdrPass;
+	dlssUsable_ = aiWritable && !hdrPass;
+
+	std::string method = EffectiveUpscaler(config, width, height, outWidth, outHeight);
+	// The driver path takes 8-bit SDR pictures straight from the GPU decoder.
+	if(method == "vsr_driver" && (!hardware || tenBit || sourceHdr_ || wide))
+		method = "lanczos";
+	// At native size these filters sample the same texels that conversion just wrote.
+	const bool useNativeRgb = outWidth == width && outHeight == height && !hdrMade && (method == "bilinear" || method == "nearest");
+	if(!useNativeRgb && !EnsureTarget(scaled_, outWidth, outHeight, (vsrSdkAvailable_ || dlssAvailable_) && aiWritable, workFormat_))
+		return;
+
+	// The screenshots asked for are taken from the list once, here: what this picture
+	// prepares and what it saves are then the same requests. One that this picture
+	// cannot serve (it gives up before the end) goes back for the next.
+	std::vector<ScreenshotRequest> shots;
+	{
+		std::lock_guard lock(stateMutex_);
+		shots.swap(screenshots_);
+	}
+	struct ShotsBack
+	{
+		Renderer &renderer;
+		std::vector<ScreenshotRequest> &left;
+		~ShotsBack()
+		{
+			if(left.empty())
+				return;
+			std::lock_guard lock(renderer.stateMutex_);
+			renderer.screenshots_.insert(renderer.screenshots_.begin(), std::make_move_iterator(left.begin()), std::make_move_iterator(left.end()));
+			renderer.redrawPending_ = true;
+		}
+	} shotsBack{ *this, shots };
+
+	// ---- frame generation: how many pictures for each picture of the stream
+	// Never more than the display shows, nor than this graphics card proved able
+	// to produce in time during this stream. Not while comparing methods side by
+	// side or looking at a development view: those are about one picture.
+	double intervalUs;
+	{
+		std::lock_guard lock(queueMutex_);
+		intervalUs = intervalUs_;
+	}
+	int fgFactor = std::clamp(config.frameGen, 1, 6);
+	if(config.displayHz > 0)
+	{
+		// (by the rate the stream was asked for: the rate measured wanders a little,
+		// and the number of pictures must not change with it)
+		const double perPicture = config.streamFps > 0 ? static_cast<double>(config.displayHz) / config.streamFps
+															   : config.displayHz * intervalUs / 1.0e6;
+		fgFactor = std::min(fgFactor, static_cast<int>(std::floor(perPicture + 0.05)));
+	}
+	fgFactor = std::clamp(std::min(fgFactor, fgCeiling_), 1, 6);
+	const bool fgView = config.debugView.rfind("fg", 0) == 0;
+	if(config.compare || fgFailed_ || (!config.debugView.empty() && !fgView))
+		fgFactor = 1;
+	motionThisFrame_ = false;
+
+	bool wantSourceRgb = method != "vsr_driver" || config.compare || fgFactor > 1;
+	for(const auto &request : shots)
+		wantSourceRgb = wantSourceRgb || request.source;
+
+	effectiveUpscaler_ = method;
+	PollGpuTimer();
+	if(method == "dlss")
+	{
+		// Three seconds above the budget: this graphics card needs something
+		// lighter. First the fixed areas go back to the classic filter, then DLSS
+		// to its lighter model. Decided once per stream, and only for what was
+		// left on "automatic".
+		dlssSlowFrames_ = upscaleGpuMs_ > kDlssSlowGpuMs ? dlssSlowFrames_ + 1 : 0;
+		if(dlssSlowFrames_ > 180)
+		{
+			dlssSlowFrames_ = 0;
+			if(!dlssStillLight_ && config.dlssStill == "auto" && vsrSdkAvailable_)
+			{
+				dlssStillLight_ = true;
+				LogInfo("render", "DLSS with RTX VSR takes {:.1f} ms per frame on this graphics card: fixed areas use Lanczos", upscaleGpuMs_);
+			}
+			else if(dlssAutoModel_ == 'L' && config.dlssModel == "auto")
+			{
+				dlssAutoModel_ = 'M';
+				LogInfo("render", "DLSS model L takes {:.1f} ms per frame on this graphics card: using model M", upscaleGpuMs_);
+			}
+		}
+	}
+
+	ShaderParams params{};
+	std::memcpy(params.yuvOffset, yuvOffset_, sizeof(params.yuvOffset));
+	std::memcpy(params.yuvRow0, yuvRows_[0], sizeof(params.yuvRow0));
+	std::memcpy(params.yuvRow1, yuvRows_[1], sizeof(params.yuvRow1));
+	std::memcpy(params.yuvRow2, yuvRows_[2], sizeof(params.yuvRow2));
+
+	// ---- the stream's own picture as RGB
+	if(wantSourceRgb)
+	{
+		if(!EnsureSource(width, height, tenBit, !hardware) || !EnsureTarget(rgb_, width, height, false, workFormat_))
+			return;
+		bool sourceOk = true;
+		if(hardware)
+		{
+			auto *texture = reinterpret_cast<ID3D11Texture2D *>(frame->data[0]);
+			const UINT slice = static_cast<UINT>(reinterpret_cast<intptr_t>(frame->data[1]));
+			D3D11_BOX box{ 0, 0, 0, static_cast<UINT>(width), static_cast<UINT>(height), 1 };
+			context->CopySubresourceRegion(sourceTexture_.get(), 0, 0, 0, 0, texture, slice, &box);
+		}
+		else
+			sourceOk = UploadSoftwareFrame(frame, tenBit);
+		if(!sourceOk)
+			return;
+
+		ShaderParams convert = params;
+		convert.srcSize[0] = static_cast<float>(width);
+		convert.srcSize[1] = static_cast<float>(height);
+		convert.srcSize[2] = 1.0f / width;
+		convert.srcSize[3] = 1.0f / height;
+		convert.dstSize[0] = static_cast<float>(width);
+		convert.dstSize[1] = static_cast<float>(height);
+		convert.dstSize[2] = 1.0f / width;
+		convert.dstSize[3] = 1.0f / height;
+		// 4:2:0 chroma is sited on the left luma column: shift by half a luma texel.
+		convert.misc[2] = frame->chroma_location == AVCHROMA_LOC_CENTER ? 0.0f : 0.5f / width;
+		// An HDR10 stream: kept as it is for an HDR display, converted to SDR otherwise.
+		convert.misc[3] = !sourceHdr_ ? 0.0f : hdrPass ? 2.0f : 1.0f;
+		convert.dir[3] = static_cast<float>(width / 2);
+		convert.extra[0] = static_cast<float>(height / 2);
+		convert.extra[1] = kSdrWhiteNits;
+		RunPass(psConvert_.get(), sourceLuma_.get(), sourceChroma_.get(), rgb_.view.get(), width, height, convert);
+	}
+
+	// ---- upscaling
+	if(method != "dlss" && dlssInUse_)
+		StopDlss(); // another method was chosen: give the video memory back
+	BeginGpuTimer();
+	bool upscaled = useNativeRgb;
+	// With DLSS, another method draws the picture first and DLSS is laid over it
+	// where it can be trusted (see MotionEstimator::Result::trust).
+	const bool wantHybrid = method == "dlss" && config.dlssStill != "off" && config.debugView.empty();
+	bool hybrid = false;
+	if(method == "dlss")
+	{
+		upscaled = RunDlss(config, width, height, outWidth, outHeight, wantHybrid);
+		if(!upscaled)
+		{
+			// Not again on every frame: the next best method takes over, starting
+			// with this very picture.
+			dlssFailed_ = true;
+			dlssFailedNotice_ = true;
+			StopDlss();
+			method = EffectiveUpscaler(config, width, height, outWidth, outHeight);
+			if(method == "vsr_driver")
+				method = "lanczos";
+			effectiveUpscaler_ = method;
+			LogWarn("render", "DLSS could not run; using {} instead", method);
+		}
+		else
+			hybrid = wantHybrid && dlssTrust_ != nullptr;
+	}
+
+	// What the stages below draw: the whole picture, or the one DLSS is laid over.
+	std::string spatial = method;
+	if(hybrid)
+	{
+		upscaled = false;
+		const bool enlarging = outWidth > width || outHeight > height;
+		const bool vsr = config.dlssStill == "auto" && !dlssStillLight_ && vsrSdkAvailable_ && vsrUsable_ && !vsrSdkFailed_ && enlarging
+				&& outWidth <= 3840 && outHeight <= 2160;
+		spatial = vsr ? "vsr_sdk" : enlarging ? "lanczos" : "bilinear";
+	}
+	if(spatial == "vsr_driver")
+	{
+		auto *texture = reinterpret_cast<ID3D11Texture2D *>(frame->data[0]);
+		const UINT slice = static_cast<UINT>(reinterpret_cast<intptr_t>(frame->data[1]));
+		upscaled = EnsureVideoProcessor(width, height, tenBit, outWidth, outHeight) && BlitVideoProcessor(texture, slice);
+		if(!upscaled)
+		{
+			// Do not try again on every frame; the classic filter takes over.
+			vsrFailed_ = true;
+			spatial = "lanczos";
+			effectiveUpscaler_ = spatial;
+			if(!wantSourceRgb)
+			{
+				EndGpuTimer();
+				return; // the next frame goes through the shader path
+			}
+		}
+	}
+	else if(spatial == "vsr_sdk")
+	{
+		const RECT inputRect{ 0, 0, width, height };
+		const RECT outputRect{ 0, 0, outWidth, outHeight };
+		upscaled = rtx_.Upscale(rgb_.texture.get(), inputRect, scaled_.texture.get(), outputRect, config.vsrQuality);
+		if(!upscaled)
+		{
+			// The classic filter takes over, for this picture and the following ones.
+			vsrSdkFailed_ = true;
+			spatial = "lanczos";
+		}
+	}
+	if(!upscaled)
+	{
+		ShaderParams scale = params;
+		scale.srcSize[0] = static_cast<float>(width);
+		scale.srcSize[1] = static_cast<float>(height);
+		scale.srcSize[2] = 1.0f / width;
+		scale.srcSize[3] = 1.0f / height;
+		scale.dstSize[0] = static_cast<float>(outWidth);
+		scale.dstSize[1] = static_cast<float>(outHeight);
+		scale.dstSize[2] = 1.0f / outWidth;
+		scale.dstSize[3] = 1.0f / outHeight;
+		scale.dir[2] = 0.8f; // anti-ringing
+
+		if(spatial == "nearest")
+			RunPass(psNearest_.get(), rgb_.resource.get(), nullptr, scaled_.view.get(), outWidth, outHeight, scale);
+		else if(spatial == "bicubic")
+			RunPass(psBicubic_.get(), rgb_.resource.get(), nullptr, scaled_.view.get(), outWidth, outHeight, scale);
+		else if((spatial == "lanczos" || spatial == "sharp") && EnsureTarget(temp_, outWidth, height, false, workFormat_))
+		{
+			// Horizontal, then vertical.
+			scale.dir[0] = 1.0f;
+			scale.dir[1] = 0.0f;
+			RunPass(psLanczos_.get(), rgb_.resource.get(), nullptr, temp_.view.get(), outWidth, height, scale);
+			ShaderParams vertical = scale;
+			vertical.srcSize[0] = static_cast<float>(outWidth);
+			vertical.srcSize[2] = 1.0f / outWidth;
+			vertical.dir[0] = 0.0f;
+			vertical.dir[1] = 1.0f;
+			RunPass(psLanczos_.get(), temp_.resource.get(), nullptr, scaled_.view.get(), outWidth, outHeight, vertical);
+		}
+		else
+			RunPass(psBilinear_.get(), rgb_.resource.get(), nullptr, scaled_.view.get(), outWidth, outHeight, scale);
+	}
+	if(hybrid)
+	{
+		ShaderParams over{};
+		over.srcSize[0] = static_cast<float>(dlssTargetWidth_);
+		over.srcSize[1] = static_cast<float>(dlssTargetHeight_);
+		over.srcSize[2] = 1.0f / dlssTargetWidth_;
+		over.srcSize[3] = 1.0f / dlssTargetHeight_;
+		over.dstSize[0] = static_cast<float>(outWidth);
+		over.dstSize[1] = static_cast<float>(outHeight);
+		over.dstSize[2] = 1.0f / outWidth;
+		over.dstSize[3] = 1.0f / outHeight;
+		over.misc[2] = dlssTargetWidth_ == outWidth && dlssTargetHeight_ == outHeight ? 1.0f : 0.0f;
+		RunPass(psHybrid_.get(), dlssOutput_.resource.get(), dlssTrust_, scaled_.view.get(), outWidth, outHeight, over, nullptr, true);
+		upscalerStill_ = spatial;
+	}
+	else
+	{
+		method = spatial;
+		effectiveUpscaler_ = method;
+		upscalerStill_.clear();
+	}
+
+	// ---- RTX Video HDR: the upscaled SDR picture becomes an HDR10 one
+	if(hdrMade)
+	{
+		int peak = config.rtxHdrPeakNits > 0 ? config.rtxHdrPeakNits : config.displayPeakNits;
+		if(peak <= 0)
+			peak = 1000;
+		const bool made = EnsureTarget(hdr_, outWidth, outHeight, true, kWideFormat)
+				&& rtx_.ToHdr(scaled_.texture.get(), hdr_.texture.get(), outWidth, outHeight, config.rtxHdrContrast, config.rtxHdrSaturation,
+						config.rtxHdrMiddleGray, peak);
+		if(!made)
+		{
+			// Not again during this stream. This picture is given up: the next one
+			// is drawn as an ordinary SDR picture again.
+			rtxHdrFailed_ = true;
+			hdrFailedNotice_ = true;
+			rtx_.ReleaseHdr();
+			EndGpuTimer();
+			LogWarn("render", "RTX Video HDR could not run; the picture stays in SDR");
+			return;
+		}
+	}
+	else if(hdr_.texture)
+	{
+		// Switched off: give the network and its picture back.
+		rtx_.ReleaseHdr();
+		hdr_ = {};
+	}
+	EndGpuTimer();
+	haveScaled_ = true;
+	lastDestRect_ = dest;
+	// What the final pass shows.
+	const Target &shown = useNativeRgb ? rgb_ : (hdrMade ? hdr_ : scaled_);
+	// Level of SDR white inside an HDR10 picture: what Windows uses for the rest
+	// of the screen, so that an SDR picture next to it looks the same.
+	const float sdrWhiteNits = config.displaySdrWhiteNits > 0 ? static_cast<float>(config.displaySdrWhiteNits) : kSdrWhiteNits;
+
+	// ---- what the final pass does for every picture shown
+	const bool bars = dest.left > 0 || dest.top > 0 || dest.right < backWidth_ || dest.bottom < backHeight_;
+	ShaderParams last = params;
+	last.srcSize[0] = static_cast<float>(outWidth);
+	last.srcSize[1] = static_cast<float>(outHeight);
+	last.srcSize[2] = 1.0f / outWidth;
+	last.srcSize[3] = 1.0f / outHeight;
+	last.dstSize[0] = static_cast<float>(shownWidth);
+	last.dstSize[1] = static_cast<float>(shownHeight);
+	last.dstSize[2] = 1.0f / shownWidth;
+	last.dstSize[3] = 1.0f / shownHeight;
+	last.adjust[0] = static_cast<float>(config.brightness) / 50.0f * 0.25f;
+	last.adjust[1] = 1.0f + static_cast<float>(config.contrast) / 50.0f * 0.5f;
+	last.adjust[2] = 0.0f;
+	last.adjust[3] = std::pow(2.0f, -static_cast<float>(config.gamma) / 50.0f);
+	// (an HDR10 picture: the adjustments apply to its PQ values, which follow
+	// the eye much like the gamma-coded values of an SDR picture do)
+	ColorMatrix(config, hdrOut, last.yuvRow0, last.yuvRow1, last.yuvRow2);
+	// Gradient smoothing: the threshold is a little under one step of an 8-bit
+	// picture for "light", the reach is given in pixels of the stream. The
+	// grain is about one step of what the display receives.
+	std::memset(last.yuvOffset, 0, sizeof(last.yuvOffset));
+	if(config.deband != "off" && !config.deband.empty())
+	{
+		const bool strong = config.deband == "strong";
+		const float reach = static_cast<float>(outHeight) / static_cast<float>(height);
+		last.yuvOffset[0] = config.deband == "light" ? 0.0035f : strong ? 0.0090f : 0.0055f;
+		last.yuvOffset[1] = (strong ? 20.0f : 14.0f) * std::max(reach, 1.0f);
+		last.yuvOffset[2] = (strong ? 1.5f : 1.0f) / (wideOut ? 1023.0f : 255.0f);
+	}
+	// The comparison side is the stream's own picture: SDR, while RTX Video HDR
+	// makes the other side HDR.
+	last.dir[0] = hdrMade ? 1.0f : 0.0f;
+	last.dir[1] = hdrOut ? sdrWhiteNits : 0.0f;
+	last.dir[2] = 0.0f;
+	last.dir[3] = kSdrWhiteNits;
+	float sharpen = static_cast<float>(std::clamp(config.sharpen, 0, 100)) / 100.0f;
+	if(method == "sharp")
+		sharpen = std::max(sharpen, 0.5f);
+	last.misc[0] = sharpen;
+	last.misc[1] = config.compare ? std::clamp(config.compareSplit, 0.02f, 0.98f) : -1.0f;
+	last.extra[2] = enlarged ? 1.0f : 0.0f;
+	D3D11_VIEWPORT viewport{ static_cast<float>(dest.left), static_cast<float>(dest.top), static_cast<float>(shownWidth),
+		static_cast<float>(shownHeight), 0.0f, 1.0f };
+
+	// The final pass of one picture into the window's next buffer.
+	const auto drawToWindow = [&](const Target &picture) -> bool {
+		auto *backTarget = WindowTarget();
+		if(!backTarget)
+			return false;
+		if(bars)
+		{
+			const float black[4] = { 0, 0, 0, 1 };
+			context->ClearRenderTargetView(backTarget, black);
+		}
+		last.extra[3] = static_cast<float>(shownPictures_ % 61);
+		RunPass(psFinal_.get(), picture.resource.get(), config.compare ? rgb_.resource.get() : nullptr, backTarget, backWidth_,
+				backHeight_, last, &viewport);
+		return true;
+	};
+
+	// ---- screenshots
+	// An image file holds an ordinary 8-bit SDR picture, whatever the display
+	// receives: an HDR10 picture is converted for it. (A ".raw" file, a
+	// development aid, takes the values exactly as they go to the display.)
+	const auto takeShots = [&](const Target &picture) {
+		bool wantOutputShot = false, wantSourceShot = false, wantRaw = false;
+		for(const auto &request : shots)
+		{
+			wantOutputShot = wantOutputShot || !request.source;
+			wantSourceShot = wantSourceShot || request.source;
+			wantRaw = wantRaw || (!request.source && IsRawShot(request.file));
+		}
+		shotReady_ = false;
+		shotSourceReady_ = false;
+		const DXGI_FORMAT shotFormat = wantRaw && wideOut ? kWideFormat : kNarrowFormat;
+		const float toSdr = hdrOut && !wantRaw ? 1.0f : 0.0f;
+		if(wantOutputShot && config.shotWindow)
+		{
+			// Development aid: the very pass that went to the window, into a picture of its size.
+			if(EnsureTarget(shot_, Even(backWidth_), Even(backHeight_), false, shotFormat))
+			{
+				const float black[4] = { 0, 0, 0, 1 };
+				context->ClearRenderTargetView(shot_.view.get(), black);
+				ShaderParams shot = last;
+				shot.adjust[2] = toSdr;
+				RunPass(psFinal_.get(), picture.resource.get(), config.compare ? rgb_.resource.get() : nullptr, shot_.view.get(), shot_.width,
+						shot_.height, shot, &viewport);
+				shotReady_ = true;
+			}
+		}
+		else if(wantOutputShot && EnsureTarget(shot_, outWidth, outHeight, false, shotFormat))
+		{
+			// The same final pass, at the picture's own size, whole (no zoom) and
+			// without the comparison split.
+			ShaderParams shot = last;
+			shot.dstSize[0] = static_cast<float>(outWidth);
+			shot.dstSize[1] = static_cast<float>(outHeight);
+			shot.dstSize[2] = 1.0f / outWidth;
+			shot.dstSize[3] = 1.0f / outHeight;
+			shot.adjust[2] = toSdr;
+			shot.extra[2] = 0.0f;
+			shot.misc[1] = -1.0f;
+			RunPass(psFinal_.get(), picture.resource.get(), nullptr, shot_.view.get(), outWidth, outHeight, shot);
+			shotReady_ = true;
+		}
+		if(wantSourceShot && rgb_.texture && EnsureTarget(shotSource_, width, height, false, kNarrowFormat))
+		{
+			// The stream's own picture, untouched but for what an image file needs.
+			ShaderParams plain{};
+			plain.srcSize[0] = plain.dstSize[0] = static_cast<float>(width);
+			plain.srcSize[1] = plain.dstSize[1] = static_cast<float>(height);
+			plain.srcSize[2] = plain.dstSize[2] = 1.0f / width;
+			plain.srcSize[3] = plain.dstSize[3] = 1.0f / height;
+			plain.yuvRow0[0] = plain.yuvRow1[1] = plain.yuvRow2[2] = 1.0f;
+			plain.adjust[1] = 1.0f;
+			plain.adjust[2] = hdrPass ? 1.0f : 0.0f;
+			plain.adjust[3] = 1.0f;
+			plain.misc[1] = -1.0f;
+			plain.dir[3] = kSdrWhiteNits;
+			RunPass(psFinal_.get(), rgb_.resource.get(), nullptr, shotSource_.view.get(), width, height, plain);
+			shotSourceReady_ = true;
+		}
+		HandleScreenshot(shots);
+	};
+
+	// ---- frame generation: the pictures between the previous one and this one
+	// They are shown first, at even intervals, and this picture last: that is
+	// the delay generation costs, (factor - 1) / factor of a picture of the stream.
+	bool generating = false;
+	MotionEstimator::Field field;
+	if(fgFactor > 1 && !frameGen_.Ready() && !frameGen_.Init(device_->Device(), context))
+	{
+		fgFailed_ = true;
+		fgFactor = 1;
+		LogWarn("render", "Frame generation could not start on this graphics card");
+	}
+	PollGpu(fgMotionTimer_);
+	PollGpu(fgPictureTimer_);
+	fgOwnMotion_ = false;
+	if(fgFactor > 1)
+	{
+		if(!motionThisFrame_)
+		{
+			fgOwnMotion_ = true;
+			BeginGpu(fgMotionTimer_);
+			// (after a pause, what arrives no longer follows from the last picture)
+			const int64_t nowUs = NowUs();
+			if(lastMotionUs_ != 0 && nowUs - lastMotionUs_ > 250000)
+			{
+				motion_.Reset();
+				frameGen_.Reset();
+				fgHavePrevious_ = false;
+			}
+			lastMotionUs_ = nowUs;
+			MotionEstimator::Result estimate;
+			if((motion_.Ready() || motion_.Init(device_->Device(), context)) && rgb_.resource
+					&& motion_.Estimate(rgb_.resource.get(), width, height, estimate))
+				motionThisFrame_ = true;
+			EndGpu(fgMotionTimer_);
+		}
+		field = motion_.LastField();
+		generating = motionThisFrame_ && fgHavePrevious_ && fgPrevious_.texture && fgPrevious_.width == outWidth && fgPrevious_.height == outHeight
+				&& fgPrevious_.format == shown.format && EnsureTarget(fgPicture_, outWidth, outHeight, false, shown.format)
+				&& frameGen_.Begin(field, fgPrevious_.resource.get(), shown.resource.get(), outWidth, outHeight);
+	}
+
+	const int64_t cycleStart = NowUs();
+	const double slotUs = intervalUs / fgFactor;
+	int64_t waitedUs = 0; // time spent outside the drawing itself (waiting for a slot, presenting)
+	int picturesShown = 0;
+	bool shotsTaken = false;
+	bool rushed = false; // the interval was cut short: the next picture of the stream was already there
+	if(generating)
+	{
+		frameGen_.SetDebugView(config.debugView == "fg:vectors" ? 1 : config.debugView == "fg:sides" ? 2 : 0);
+		for(int j = 1; j < fgFactor; j++)
+		{
+			// (one of them is timed: they all cost the same)
+			if(j == 1)
+				BeginGpu(fgPictureTimer_);
+			const bool made = frameGen_.Generate(static_cast<float>(j) / static_cast<float>(fgFactor), fgPicture_.view.get());
+			if(j == 1)
+				EndGpu(fgPictureTimer_);
+			if(!made || !drawToWindow(fgPicture_))
+				break;
+			if(config.shotPhase == j && !shots.empty())
+			{
+				takeShots(fgPicture_);
+				shotsTaken = true;
+			}
+			const int64_t unlocked = NowUs();
+			d3d.unlock();
+			// The first one at once, the others one slot after the other.
+			WaitUntil(cycleStart + static_cast<int64_t>((j - 1) * slotUs));
+			Present();
+			picturesShown++;
+			shownPictures_++;
+			if(deviceLost_ || !running_)
+				return;
+			if(config.vsync && frameLatencyWaitable_)
+				WaitForSingleObject(frameLatencyWaitable_, 25);
+			d3d.lock();
+			waitedUs += NowUs() - unlocked;
+			// Never behind the stream: when its next picture is already waiting (this
+			// one came late, the network delivered two at once), the in-between
+			// pictures left are given up and this picture is shown at once.
+			if(j + 1 < fgFactor && NextPictureDue())
+			{
+				rushed = true;
+				break;
+			}
+		}
+	}
+
+	if(!drawToWindow(shown))
+		return;
+	if(!shotsTaken && !shots.empty())
+		takeShots(shown);
+	// What the next interval starts from: this picture as shown, and its motion.
+	if(fgFactor > 1)
+	{
+		if(frameGen_.Ready())
+			frameGen_.End(field);
+		if(EnsureTarget(fgPrevious_, outWidth, outHeight, false, shown.format))
+		{
+			context->CopyResource(fgPrevious_.texture.get(), shown.texture.get());
+			fgHavePrevious_ = true;
+		}
+		else
+			fgHavePrevious_ = false;
+	}
+	else if(fgHavePrevious_ || fgPrevious_.texture)
+	{
+		// Switched off: give the memory back.
+		frameGen_.Reset();
+		fgPrevious_ = {};
+		fgPicture_ = {};
+		fgHavePrevious_ = false;
+	}
+	const int64_t drawEnd = NowUs();
+	d3d.unlock();
+
+	if(generating)
+	{
+		// A graphics card that cannot produce the pictures in time shows them late
+		// and bunched: after a second and a half of that, one picture fewer.
+		const int64_t lastSlot = rushed ? NowUs() : cycleStart + static_cast<int64_t>((fgFactor - 1) * slotUs);
+		const bool late = !rushed && NowUs() - lastSlot > static_cast<int64_t>(slotUs * 0.75);
+		fgLateCycles_ = late ? fgLateCycles_ + 1 : std::max(0, fgLateCycles_ - 2);
+		if(fgLateCycles_ > 90)
+		{
+			fgLateCycles_ = 0;
+			fgCeiling_ = fgFactor - 1;
+			fgSlowNotice_ = true;
+			LogWarn("render", "Frame generation x{} does not fit in the time between two pictures on this graphics card: x{} from now on",
+					fgFactor, fgCeiling_);
+		}
+		WaitUntil(lastSlot);
+	}
+	Present();
+	picturesShown++;
+	shownPictures_++;
+
+	// ---- statistics
+	const int64_t now = NowUs();
+	// (without the presentations, which wait for the display when V-Sync is on,
+	// nor the waits between generated pictures)
+	const double cpuMs = static_cast<double>(drawEnd - drawStart - waitedUs) / 1000.0;
+	renderMs_ = renderMs_ <= 0.0 ? cpuMs : renderMs_ * 0.9 + cpuMs * 0.1;
+	presented_++;
+	fpsWindowFrames_++;
+	shownWindowPictures_ += picturesShown;
+	if(fpsWindowStartUs_ == 0)
+		fpsWindowStartUs_ = now;
+	else if(now - fpsWindowStartUs_ >= 1000000)
+	{
+		fps_ = fpsWindowFrames_ * 1000000.0 / static_cast<double>(now - fpsWindowStartUs_);
+		displayFps_ = shownWindowPictures_ * 1000000.0 / static_cast<double>(now - fpsWindowStartUs_);
+		fpsWindowFrames_ = 0;
+		shownWindowPictures_ = 0;
+		fpsWindowStartUs_ = now;
+	}
+	fgFactorInUse_ = generating ? fgFactor : 1;
+	fgDelayMs_ = generating ? (fgFactor - 1) * slotUs / 1000.0 : 0.0;
+	upscalerActive_ = !(method == "vsr_driver" && vsrJudgedInactive_);
+
+	double jitterUs;
+	{
+		std::lock_guard lock(queueMutex_);
+		jitterUs = jitterUs_;
+	}
+	std::lock_guard lock(stateMutex_);
+	stats_.fps = fps_;
+	stats_.displayFps = displayFps_ > 0 ? displayFps_ : fps_;
+	stats_.frameGen = fgFactorInUse_;
+	stats_.frameGenDelayMs = fgDelayMs_;
+	stats_.frameGenGpuMs = generating ? (fgOwnMotion_ ? fgMotionTimer_.ms : 0.0) + (fgFactor - 1) * fgPictureTimer_.ms : 0.0;
+	stats_.renderMs = renderMs_;
+	stats_.upscaleMs = upscaleGpuMs_;
+	stats_.pacingDelayMs = jitterUs / 1000.0;
+	stats_.framesPresented = presented_;
+	stats_.sourceWidth = frame->width;
+	stats_.sourceHeight = frame->height;
+	stats_.outputWidth = outWidth;
+	stats_.outputHeight = outHeight;
+	stats_.sourceHdr = sourceHdr_;
+	stats_.outputHdr = hdrOut;
+	stats_.outputBits = wideOut ? 10 : 8;
+	stats_.rtxHdr = hdrMade;
+	stats_.upscaler = method;
+	stats_.upscalerModel = method == "dlss" ? upscalerModel_ : std::string();
+	stats_.upscalerStill = method == "dlss" ? upscalerStill_ : std::string();
+	stats_.upscalerActive = upscalerActive_;
+}
+
+// ---- DLSS
+
+void Renderer::StopDlss()
+{
+	rtx_.ReleaseDlss();
+	motion_.Reset();
+	dlssInUse_ = false;
+	lastDlssFrameUs_ = 0;
+	dlssTrust_ = nullptr;
+	upscalerModel_.clear();
+	upscalerStill_.clear();
+}
+
+bool Renderer::EnsureDlssDepth(int width, int height)
+{
+	if(dlssDepth_ && dlssDepthWidth_ == width && dlssDepthHeight_ == height)
+		return true;
+	dlssDepth_.reset();
+	D3D11_TEXTURE2D_DESC desc{};
+	desc.Width = static_cast<UINT>(width);
+	desc.Height = static_cast<UINT>(height);
+	desc.MipLevels = 1;
+	desc.ArraySize = 1;
+	desc.Format = DXGI_FORMAT_R32_FLOAT;
+	desc.SampleDesc.Count = 1;
+	desc.Usage = D3D11_USAGE_DEFAULT;
+	desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+	wil::com_ptr<ID3D11RenderTargetView> view;
+	if(FAILED(device_->Device()->CreateTexture2D(&desc, nullptr, &dlssDepth_))
+			|| FAILED(device_->Device()->CreateRenderTargetView(dlssDepth_.get(), nullptr, &view)))
+	{
+		dlssDepth_.reset();
+		return false;
+	}
+	// A video has no depth: everything sits on one plane.
+	const float plane[4] = { 0.5f, 0.5f, 0.5f, 0.5f };
+	device_->Context()->ClearRenderTargetView(view.get(), plane);
+	dlssDepthWidth_ = width;
+	dlssDepthHeight_ = height;
+	return true;
+}
+
+bool Renderer::RunDlss(const RenderConfig &config, int width, int height, int outWidth, int outHeight, bool separate)
+{
+	dlssTrust_ = nullptr;
+	if(!motion_.Ready() && !motion_.Init(device_->Device(), device_->Context()))
+		return false;
+
+	// After a pause, what arrives no longer follows from the last picture shown.
+	const int64_t now = NowUs();
+	float frameMs = 0.0f;
+	if(lastDlssFrameUs_ != 0)
+	{
+		frameMs = static_cast<float>(now - lastDlssFrameUs_) / 1000.0f;
+		if(frameMs > 250.0f)
+		{
+			motion_.Reset();
+			frameMs = 0.0f;
+		}
+	}
+	lastDlssFrameUs_ = now;
+
+	MotionEstimator::Result motion;
+	if(!motion_.Estimate(rgb_.resource.get(), width, height, motion))
+		return false;
+	motionThisFrame_ = true;
+	lastMotionUs_ = now;
+	if(motion.reset && config.motionStats)
+		LogInfo("motion", "new scene: the accumulated picture is dropped");
+
+	if(config.motionStats && --motionStatsCountdown_ <= 0)
+	{
+		motionStatsCountdown_ = 7; // (odd: test clips often alternate between two sub-pixel positions)
+		MotionEstimator::Summary summary;
+		if(motion_.Summarize(summary))
+		{
+			LogInfo("motion", "median ({:+.2f}, {:+.2f}) px shared by {:.1f} %, mean ({:+.3f}, {:+.3f}), spread {:.3f}, still {:.1f} %, left {:.4f}",
+					summary.medianX, summary.medianY, summary.agree * 100.0, summary.meanX, summary.meanY, summary.spread,
+					summary.still * 100.0, summary.residual);
+			if(summary.expected)
+				LogInfo("motion", "error: mean {:.3f} px, {:.1f} % within 0.1 px, {:.1f} % within 0.25 px, bias ({:+.3f}, {:+.3f})",
+						summary.errorMean, summary.within10 * 100.0, summary.within25 * 100.0, summary.biasX, summary.biasY);
+		}
+	}
+	if(config.debugView.rfind("fixed:", 0) == 0)
+	{
+		// "fixed:<x>,<y>": hand DLSS this motion for every pixel instead of the estimate.
+		float x = 0.0f, y = 0.0f;
+		sscanf_s(config.debugView.c_str() + 6, "%f,%f", &x, &y);
+		motion_.Overwrite(x, y);
+	}
+	if(config.debugView == "trust")
+	{
+		motion_.VisualizeTrust(scaled_.view.get(), outWidth, outHeight);
+		dlssInUse_ = true;
+		return true;
+	}
+	if(config.debugView.rfind("motion", 0) == 0)
+	{
+		// "motion" or "motion:<speed shown at full brightness>,<expected x>,<expected y>"
+		float full = 16.0f, expectedX = 0.0f, expectedY = 0.0f;
+		if(config.debugView.size() > 7)
+			sscanf_s(config.debugView.c_str() + 7, "%f,%f,%f", &full, &expectedX, &expectedY);
+		motion_.Visualize(scaled_.view.get(), outWidth, outHeight, full, expectedX, expectedY);
+		dlssInUse_ = true;
+		return true;
+	}
+
+	// DLSS is trained for a few enlargements (x1, x1.5, x2, x3). It always runs
+	// at one of them, so that resizing the window never rebuilds the network;
+	// a classic filter then covers what is left to the exact output size.
+	const double ratio = std::max(static_cast<double>(outWidth) / width, static_cast<double>(outHeight) / height);
+	int numerator = 1, denominator = 1;
+	if(ratio > 2.25 && width * 3 <= 3840 && height * 3 <= 2160)
+		numerator = 3;
+	else if(ratio > 1.5 + 1e-3)
+		numerator = 2;
+	else if(ratio > 1.0 + 1e-3)
+	{
+		numerator = 3;
+		denominator = 2;
+	}
+	const int targetWidth = Even(width * numerator / denominator);
+	const int targetHeight = Even(height * numerator / denominator);
+	const bool direct = !separate && targetWidth == outWidth && targetHeight == outHeight;
+	if(!EnsureDlssDepth(width, height) || (!direct && !EnsureTarget(dlssOutput_, targetWidth, targetHeight, true, workFormat_)))
+		return false;
+
+	// (Re-sampling the picture at a sub-pixel position that changes every frame,
+	// the "jitter" DLSS gets from a game, was tried: it helps a still picture a
+	// little and costs more than it brings as soon as something moves.)
+
+	// "auto": the model that forgives an imprecise motion best (L), unless this
+	// graphics card proved too slow for it during this stream.
+	char model = dlssAutoModel_;
+	if(config.dlssModel == "k")
+		model = 'K';
+	else if(config.dlssModel == "l")
+		model = 'L';
+	else if(config.dlssModel == "m")
+		model = 'M';
+
+	DlssFrame frame;
+	frame.color = rgb_.texture.get();
+	frame.motion = motion.texture;
+	frame.depth = dlssDepth_.get();
+	frame.output = direct ? scaled_.texture.get() : dlssOutput_.texture.get();
+	frame.inWidth = width;
+	frame.inHeight = height;
+	frame.outWidth = targetWidth;
+	frame.outHeight = targetHeight;
+	frame.model = model;
+	frame.reset = motion.reset;
+	frame.frameMs = frameMs;
+	if(!rtx_.Dlss(frame))
+		return false;
+	dlssInUse_ = true;
+	upscalerModel_ = std::string(1, rtx_.DlssModel());
+	dlssTrust_ = motion.trust;
+	dlssTargetWidth_ = targetWidth;
+	dlssTargetHeight_ = targetHeight;
+
+	if(!direct && !separate)
+	{
+		ShaderParams scale{};
+		scale.srcSize[0] = static_cast<float>(targetWidth);
+		scale.srcSize[1] = static_cast<float>(targetHeight);
+		scale.srcSize[2] = 1.0f / targetWidth;
+		scale.srcSize[3] = 1.0f / targetHeight;
+		scale.dstSize[0] = static_cast<float>(outWidth);
+		scale.dstSize[1] = static_cast<float>(outHeight);
+		scale.dstSize[2] = 1.0f / outWidth;
+		scale.dstSize[3] = 1.0f / outHeight;
+		scale.dir[2] = 0.8f; // anti-ringing
+		if(outWidth > targetWidth && EnsureTarget(temp_, outWidth, targetHeight, false, workFormat_))
+		{
+			// Still larger than what DLSS produced: Lanczos, horizontal then vertical.
+			scale.dir[0] = 1.0f;
+			scale.dir[1] = 0.0f;
+			RunPass(psLanczos_.get(), dlssOutput_.resource.get(), nullptr, temp_.view.get(), outWidth, targetHeight, scale);
+			ShaderParams vertical = scale;
+			vertical.srcSize[0] = static_cast<float>(outWidth);
+			vertical.srcSize[2] = 1.0f / outWidth;
+			vertical.dir[0] = 0.0f;
+			vertical.dir[1] = 1.0f;
+			RunPass(psLanczos_.get(), temp_.resource.get(), nullptr, scaled_.view.get(), outWidth, outHeight, vertical);
+		}
+		else
+			RunPass(psBicubic_.get(), dlssOutput_.resource.get(), nullptr, scaled_.view.get(), outWidth, outHeight, scale);
+	}
+	return true;
+}
+
+} // namespace psr

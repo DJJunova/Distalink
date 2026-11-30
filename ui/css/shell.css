@@ -1,0 +1,272 @@
+/* Application frame: ground, top bar (which is the window title bar), side rail, pages. */
+
+.shell {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  padding: var(--gap) 0 0 var(--gap);
+  container: shell / inline-size;
+  isolation: isolate;
+}
+
+/* The ground is painted by this layer, never by <html>/<body>. */
+.ground {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-color: var(--ground);
+}
+:root[data-bg="pattern"][data-pattern="dots"] .ground {
+  background-image: radial-gradient(circle at 1px 1px, color-mix(in oklab, var(--ink) 13%, transparent) 1px, transparent 1.6px);
+  background-size: 2.2rem 2.2rem;
+}
+:root[data-bg="pattern"][data-pattern="grid"] .ground {
+  background-image:
+    linear-gradient(to right, color-mix(in oklab, var(--ink) 7%, transparent) 1px, transparent 1px),
+    linear-gradient(to bottom, color-mix(in oklab, var(--ink) 7%, transparent) 1px, transparent 1px);
+  background-size: 3.2rem 3.2rem;
+}
+:root[data-bg="pattern"][data-pattern="lines"] .ground {
+  background-image: repeating-linear-gradient(135deg, color-mix(in oklab, var(--ink) 6%, transparent) 0 1px, transparent 1px 1.4rem);
+}
+:root[data-bg="image"] .ground {
+  background-image: var(--bg-image);
+  background-size: cover;
+  background-position: center;
+}
+:root[data-bg="image"] .ground::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--ground);
+  opacity: var(--bg-dim);
+}
+
+.skip-link {
+  position: absolute;
+  left: var(--gap);
+  top: -10rem;
+  z-index: 50;
+}
+.skip-link:focus-visible { top: var(--gap); }
+
+/* ------------------------------------------------------------ top bar */
+.topbar {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem 1.6rem;
+  flex: none;
+  min-height: 6.4rem;
+  margin-right: var(--gap);
+  padding: 0.8rem 0.8rem 0.8rem 2rem;
+  border: var(--tile-border) solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+.topbar a, .topbar button, .topbar input, .topbar .chip { -webkit-app-region: no-drag; app-region: no-drag; }
+:root[data-fullscreen] .topbar, :root[data-fullscreen] .titlestrip, :root[data-fullscreen] .boot { -webkit-app-region: no-drag; app-region: no-drag; }
+
+.brand { display: flex; align-items: center; gap: 1rem; flex: none; }
+.brand-mark {
+  display: grid;
+  place-items: center;
+  width: 2.8rem;
+  height: 2.8rem;
+  border-radius: min(var(--r-sm), 0.9rem);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+/* The mark fills its tile: its proportions are those of the application icon. */
+.brand-glyph { display: block; width: 100%; height: 100%; }
+.brand-name { font-family: var(--font-display); font-weight: var(--display-weight); font-size: 2rem; letter-spacing: -0.02em; }
+
+.topnav {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0.3rem;
+  margin: -0.3rem;
+}
+.navlink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.8rem;
+  flex: none;
+  min-height: var(--hit);
+  padding: 0 1.4rem;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--ink-2);
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--dur-1), color var(--dur-1);
+}
+.navlink:hover { background: var(--surface-2); color: var(--ink); }
+.navlink[aria-current="page"] { background: var(--ink); color: var(--surface); font-weight: 600; }
+.navlink-count { font-family: var(--font-mono); font-size: 1.1rem; opacity: 0.8; }
+.topnav[data-measuring="true"] { visibility: hidden; }
+
+.topbar-end { display: flex; align-items: center; gap: 0.4rem; flex: none; margin-left: auto; }
+.topbar-status { display: flex; align-items: center; gap: 0.8rem; flex: none; }
+.winbtns { display: flex; flex: none; }
+.winbtns .btn--close:hover { --btn-bg: var(--bad); background: var(--bad); color: light-dark(#FFFFFF, #2A0D0D); }
+
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex: 1 1 24rem;
+  min-width: var(--hit);
+  max-width: 52rem;
+  min-height: var(--hit);
+  margin: 0 auto;
+  padding: 0 0.8rem 0 1.4rem;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--ink-3);
+  text-align: left;
+  transition: background-color var(--dur-1);
+}
+.search-field:hover { background: var(--surface-3); }
+.search-field > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.chip-short { display: none; align-items: center; }
+
+/* The status chips shrink to a dot and a short mark when the bar is tight. */
+@container shell (max-width: 118rem) {
+  .topbar-status { gap: 0.4rem; }
+  .topbar-status .chip { padding: 0 1rem; gap: 0.6rem; }
+  .topbar-status .chip > .chip-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .topbar-status .chip > .chip-short { display: inline-flex; }
+  .brand-name { display: none; }
+}
+@container shell (max-width: 100rem) {
+  .topbar { padding-left: 1.2rem; gap: 0.8rem; }
+  .navlink { padding: 0 1.2rem; }
+  .search-field > .kbd { display: none; }
+}
+@container shell (max-width: 76rem) {
+  .search-field { flex: 0 0 var(--hit); padding: 0; justify-content: center; margin: 0 auto 0 0; }
+  .search-field > span { display: none; }
+}
+
+/* ------------------------------------------------------------ body: rail + main */
+.shell-body {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  gap: var(--gap);
+}
+.rail {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  gap: 0.2rem;
+  width: 23.2rem;
+  margin-bottom: var(--gap);
+  padding: 1.2rem 0.8rem;
+  border: var(--tile-border) solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  overflow-y: auto;
+}
+.rail .navlink { justify-content: flex-start; gap: 1.2rem; padding: 0 1.2rem; }
+.rail .navlink > span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rail .navlink[aria-current="page"] { background: var(--surface-3); color: var(--ink); font-weight: 600; }
+.rail .navlink[aria-current="page"] > .icon { color: var(--accent-text-2, var(--accent-text)); }
+.rail-sep { flex: 1 1 1.6rem; min-height: 1.6rem; }
+@container shell (max-width: 112rem) {
+  .rail { width: calc(var(--hit) + 1.6rem); }
+  .rail .navlink { justify-content: center; padding: 0; }
+  .rail .navlink > span, .rail .navlink > .navlink-count { display: none; }
+}
+
+.main {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 0 calc(var(--gap) - var(--sbw)) var(--gap) 0;
+  container: main / inline-size;
+}
+.main:focus-visible { outline: none; }
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  width: 100%;
+  max-width: 220rem;
+  margin-inline: auto;
+}
+.page--narrow { max-width: 124rem; }
+.page--form { max-width: 104rem; }
+
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.2rem 1.6rem;
+  padding: 1.2rem 0.4rem 0.4rem;
+}
+.page-head-text { flex: 1 1 28rem; min-width: 0; }
+.page-title { font-size: 3.6rem; }
+.page-sub { margin-top: 0.6rem; max-width: 76rem; }
+.page-head-actions { justify-content: flex-end; }
+
+/* ------------------------------------------------------------ boot and fatal screens */
+.boot {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--ground);
+  color: var(--ink);
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+.boot-box { display: flex; flex-direction: column; align-items: center; gap: 1.6rem; max-width: 48rem; padding: 2.4rem; text-align: center; }
+.boot-box .btn { -webkit-app-region: no-drag; app-region: no-drag; }
+
+/* ------------------------------------------------------------ nav overflow and title strip */
+.topnav { position: relative; }
+.topnav-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  gap: 0.4rem;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.navlink--active { background: var(--surface-2); color: var(--ink); font-weight: 600; }
+.btn--icon[aria-current="page"] { background: var(--surface-2); color: var(--ink); }
+
+.titlestrip {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  flex: none;
+  min-height: 5.6rem;
+  padding: 0.6rem 0.8rem 0.6rem 2rem;
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+.titlestrip a, .titlestrip button { -webkit-app-region: no-drag; app-region: no-drag; }
+.titlestrip-mid { display: flex; align-items: center; justify-content: center; gap: 1rem; min-width: 0; }

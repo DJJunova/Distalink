@@ -1,0 +1,169 @@
+// "Image et 4K": a richer view of the schema section "image". The method cards come
+// from the options of `image.upscaler`; everything else reuses the generated controls.
+import { html, cx, useEffect } from '../lib/preact.js';
+import { useApp } from '../store.js';
+import { t, pick } from '../lib/i18n.js';
+import { getSections, getItem, optionBlock, capabilityPending } from '../lib/schema.js';
+import { setSetting, resetSetting, run } from '../lib/actions.js';
+import { pictureInfo, resolveUpscalerId, upscalerShort, defaultProfile } from '../lib/domain.js';
+import { useAdvanced, viewGroups, viewOptions } from '../lib/settings-view.js';
+import { frameGenInfo } from '../lib/framegen.js';
+import { fmtNumber } from '../lib/format.js';
+import { PageHeader, Button, Chip, Badge, Notice, Stat } from '../components/ui.js';
+import { Icon } from '../components/icon.js';
+import { SettingsGroup } from '../components/setting-item.js';
+import { AdvancedSwitch } from './settings.js';
+
+const CAPS = [
+  ['vsrDriver', 'cap.gpu.vsrDriver'],
+  ['vsrSdk', 'cap.gpu.vsrSdk'],
+  ['rtxHdr', 'cap.gpu.rtxHdr'],
+  ['dlss', 'cap.gpu.dlss'],
+  ['hevc', 'cap.gpu.hevc'],
+  ['hevc10', 'cap.gpu.hevc10'],
+];
+
+function MethodCard({ option, selected, resolved, system, onUse }) {
+  const block = optionBlock(option, system);
+  const id = option.value;
+  const isAuto = id === 'auto';
+  const checking = (isAuto && system.gpu.rtxPending) || (block === 'needs' && capabilityPending(system, option.needs));
+  const active = !isAuto && !system.gpu.rtxPending && resolved === id;
+  return html`<article class=${cx('method', selected && 'method--selected')} aria-label=${pick(option.label)}>
+    <header class="method-head">
+      <h3 class="method-name">${pick(option.label)}</h3>
+      <div class="row row--tight row--wrap">
+        ${selected ? html`<${Chip} tone="accent" small>${t('image.selected')}<//>` : null}
+        ${active && !selected ? html`<${Chip} tone="ok" small>${t('image.usedByAuto')}<//>` : null}
+        ${block === 'soon' ? html`<${Badge}>${t('common.soon')}<//>` : null}
+        ${option.experimental ? html`<${Badge} tone="warn">${t('common.experimental')}<//>` : null}
+      </div>
+    </header>
+    <p class="pretty">${t(`image.method.${id}.what`)}</p>
+    <p class="muted pretty"><strong>${t('image.when')}</strong> ${t(`image.method.${id}.when`)}</p>
+    <div class="method-foot">
+      <span class=${cx('method-avail', !checking && block !== null && 'method-avail--no')}>
+        <${Icon} name=${checking || block === 'soon' ? 'clock' : block === 'needs' ? 'close' : 'check'} size=${16} />
+        ${checking ? t('settings.graphicsDetecting') : isAuto
+          ? t('image.autoResolves', { method: upscalerShort(resolved) })
+          : block === 'needs'
+            ? t('image.unavailable', { cap: t(`cap.${option.needs}`) })
+            : block === 'soon'
+              ? t('image.soon')
+              : t('image.available')}
+      </span>
+      <${Button} variant=${selected ? 'soft' : 'solid'} disabled=${selected || block !== null} onClick=${onUse}>
+        ${selected ? t('image.inUse') : t('image.use')}
+      <//>
+    </div>
+  </article>`;
+}
+
+export function ImageScreen({ route }) {
+  const [settings, system, stream, profiles] = useApp((s) => [s.settings, s.system, s.stream, s.profiles]);
+  const advanced = useAdvanced();
+  useEffect(() => {
+    if (system.gpu.rtxPending) run('system.probeGraphics');
+  }, [system.gpu.rtxPending]);
+  const section = getSections().find((s) => s.id === 'image');
+  const upscaler = getItem('image.upscaler');
+  if (!section || !upscaler) return null;
+  const info = pictureInfo({ settings, system, stream });
+  // What "Automatique" stands for on this PC, whatever method is selected right now.
+  const resolved = resolveUpscalerId({ ...settings, 'image.upscaler': 'auto' }, system);
+  const gpu = system.gpu;
+  const display = system.display;
+  const getValue = (key) => settings[key];
+  const onChange = (key, value) => setSetting(key, value);
+  const onReset = (key) => resetSetting(key);
+  const focusKey = route.query.focus || null;
+  // The method has its cards above; the rest follows the view of the settings (simple or advanced).
+  const methods = viewOptions(upscaler, settings['image.upscaler'], advanced, system);
+  const others = section.groups.map((g) => (g.id === 'upscale' ? { ...g, items: g.items.filter((it) => it.key !== 'image.upscaler') } : g));
+  const view = viewGroups(others, { advanced, reveal: focusKey, getValue, system });
+  const usual = defaultProfile(profiles);
+  const extras = {
+    'image.frameGen': frameGenInfo({
+      value: settings['image.frameGen'],
+      refreshHz: display.refreshHz,
+      fps: Number(usual && usual.values['video.fps']) || 60,
+    }),
+  };
+
+  return html`<div class="page page--narrow">
+    <${PageHeader} title=${pick(section.label)} subtitle=${section.description ? pick(section.description) : null}>
+      <${AdvancedSwitch} />
+    <//>
+
+    <section class="tile tile--accent image-hero" aria-label=${t('image.summary')}>
+      <div class="image-hero-main">
+        <div class="image-big num">${info.outName}</div>
+        <div>
+          <p class="strong" style="font-size:1.7rem">${info.method}${info.isAuto ? ` · ${t('image.autoShort')}` : ''}</p>
+          <p class="image-hero-sub">${t('image.outputLine', { w: fmtNumber(display.width), h: fmtNumber(display.height), hz: fmtNumber(display.refreshHz) })}${display.hdr ? ` · HDR` : ''}${display.bits >= 10 ? ` · ${t('image.bits', { n: display.bits })}` : ''}</p>
+        </div>
+      </div>
+      <div class="stats stats--2 image-hero-stats">
+        <${Stat} label=${t('image.gpu')} value=${gpu.name} />
+        <${Stat} label=${t('image.display')} value=${`${display.width} × ${display.height}`} sub=${t('image.displaySub', { hz: display.refreshHz, scale: Math.round(display.scale * 100) })} />
+      </div>
+      ${advanced ? html`<ul class="row row--wrap row--tight" aria-label=${t('image.capabilities')}>
+        ${CAPS.filter(([key]) => !capabilityPending(system, `gpu.${key}`)).map(
+          ([key, label]) => html`<li key=${key} class=${cx('cap', !gpu[key] && 'cap--no')}>
+            <${Icon} name=${gpu[key] ? 'check' : 'close'} size=${14} />
+            ${t(label)}
+            <span class="sr-only">${gpu[key] ? t('image.capYes') : t('image.capNo')}</span>
+          </li>`,
+        )}
+      </ul>` : null}
+    </section>
+
+    ${info.inactive
+      ? html`<${Notice} tone="warn" title=${t('image.inactive.title', { method: info.method })}>${t('image.inactive.text')}<//>`
+      : null}
+
+    <section aria-label=${pick(upscaler.label)} class="stack">
+      <div class="set-section-head">
+        <h2 class="display set-section-title">${t('image.methodsTitle')}</h2>
+        <p class="muted pretty">${upscaler.help ? pick(upscaler.help) : ''}</p>
+      </div>
+      <div class="methods">
+        ${methods.map(
+          (o) => html`<${MethodCard}
+            key=${o.value}
+            option=${o}
+            selected=${settings['image.upscaler'] === o.value}
+            resolved=${resolved}
+            system=${system}
+            onUse=${() => setSetting('image.upscaler', o.value)}
+          />`,
+        )}
+      </div>
+    </section>
+
+    ${advanced ? html`<details class="tile">
+      <summary class="strong">${t('image.honest.title')}</summary>
+      <div class="honest">
+        <${Notice} icon="info" title=${t('image.honest.source.title')}>${t('image.honest.source.text')}<//>
+        <${Notice} icon="sparkles" title=${t('image.honest.vsr.title')}>${t('image.honest.vsr.text')}<//>
+        <${Notice} icon="alert" title=${t('image.honest.dlss.title')}>${t('image.honest.dlss.text')}<//>
+        <${Notice} icon="hdr" title=${t('image.honest.hdr.title')}>${display.hdr ? t('image.honest.hdr.on') : t('image.honest.hdr.off')}<//>
+      </div>
+    </details>` : null}
+
+    ${view.groups.map(
+      (g) => html`<${SettingsGroup}
+        key=${g.id}
+        group=${g}
+        values=${settings}
+        onChange=${onChange}
+        onReset=${onReset}
+        system=${system}
+        getValue=${getValue}
+        focusKey=${focusKey}
+        showAdvanced=${advanced}
+        extras=${extras}
+      />`,
+    )}
+  </div>`;
+}

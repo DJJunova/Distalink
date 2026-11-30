@@ -1,0 +1,341 @@
+// convert : NV12 / P010 planes -> RGB at the stream's resolution
+// upscale : bilinear, Catmull-Rom bicubic, separable Lanczos-3
+// final   : picture adjustments, optional contrast-adaptive sharpening,
+//           optional split-screen comparison with a plain bilinear upscale
+
+cbuffer Params : register(b0)
+{
+	float4 srcSize;   // xy: size of the texture sampled as tex0, zw: 1 / size
+	float4 dstSize;   // xy: size of the render target, zw: 1 / size
+	float4 yuvOffset; // convert: subtracted from (Y, Cb, Cr)
+	                  // final: x: deband threshold (0 = off), y: its radius in texels, z: grain
+	float4 yuvRow0;   // convert: YCbCr -> R        final: colour matrix (saturation, hue, temperature), row R
+	float4 yuvRow1;   // convert: YCbCr -> G        final: row G
+	float4 yuvRow2;   // convert: YCbCr -> B        final: row B
+	float4 adjust;    // x: brightness offset, y: contrast gain, w: gamma exponent
+	                  // final: z: 1 = the picture is HDR10 and this target is SDR (screenshots): convert at the end
+	float4 misc;      // x: sharpening 0..1, y: comparison split (-1 = off), z: chroma u offset
+	                  // convert: w: 0 = SDR stream, 1 = HDR10 stream converted to SDR, 2 = HDR10 stream kept as it is
+	float4 dir;       // xy: axis of a separable pass, z: anti-ringing 0..1, w: chroma size x
+	                  // final: x: 1 = tex1 (the comparison side) is SDR while the picture is HDR10,
+	                  //        y: nits given to SDR white in an HDR10 picture, w: HDR level shown as SDR white
+	float4 extra;     // x: chroma size y, y: SDR white in nits for HDR tone mapping
+	                  // final: z: 1 when tex0 is enlarged by this pass (zoom), w: a number that changes every frame
+};
+
+Texture2D tex0 : register(t0);
+Texture2D tex1 : register(t1);
+SamplerState sampLinear : register(s0);
+SamplerState sampPoint : register(s1);
+
+struct VSOut
+{
+	float4 pos : SV_Position;
+	float2 uv : TEXCOORD0;
+};
+
+// One triangle covering the whole target.
+VSOut VSMain(uint id : SV_VertexID)
+{
+	VSOut o;
+	o.uv = float2((id << 1) & 2, id & 2);
+	o.pos = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1);
+	return o;
+}
+
+// Catmull-Rom filtering with 9 bilinear fetches.
+float4 SampleCatmullRom(Texture2D tex, float2 uv, float2 texSize)
+{
+	float2 samplePos = uv * texSize;
+	float2 texPos1 = floor(samplePos - 0.5) + 0.5;
+	float2 f = samplePos - texPos1;
+
+	float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
+	float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+	float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+	float2 w3 = f * f * (-0.5 + 0.5 * f);
+
+	float2 w12 = w1 + w2;
+	float2 offset12 = w2 / w12;
+
+	float2 texPos0 = (texPos1 - 1.0) / texSize;
+	float2 texPos3 = (texPos1 + 2.0) / texSize;
+	float2 texPos12 = (texPos1 + offset12) / texSize;
+
+	float4 result = 0;
+	result += tex.SampleLevel(sampLinear, float2(texPos0.x, texPos0.y), 0) * w0.x * w0.y;
+	result += tex.SampleLevel(sampLinear, float2(texPos12.x, texPos0.y), 0) * w12.x * w0.y;
+	result += tex.SampleLevel(sampLinear, float2(texPos3.x, texPos0.y), 0) * w3.x * w0.y;
+	result += tex.SampleLevel(sampLinear, float2(texPos0.x, texPos12.y), 0) * w0.x * w12.y;
+	result += tex.SampleLevel(sampLinear, float2(texPos12.x, texPos12.y), 0) * w12.x * w12.y;
+	result += tex.SampleLevel(sampLinear, float2(texPos3.x, texPos12.y), 0) * w3.x * w12.y;
+	result += tex.SampleLevel(sampLinear, float2(texPos0.x, texPos3.y), 0) * w0.x * w3.y;
+	result += tex.SampleLevel(sampLinear, float2(texPos12.x, texPos3.y), 0) * w12.x * w3.y;
+	result += tex.SampleLevel(sampLinear, float2(texPos3.x, texPos3.y), 0) * w3.x * w3.y;
+	return result;
+}
+
+// Smallest and largest of the four texels around uv: the range a correct
+// interpolation should stay in. Used to remove overshoot halos.
+void LocalRange(Texture2D tex, float2 uv, float2 texSize, out float3 lo, out float3 hi)
+{
+	float2 base = (floor(uv * texSize - 0.5) + 0.5) / texSize;
+	float2 step = 1.0 / texSize;
+	float3 a = tex.SampleLevel(sampPoint, base, 0).rgb;
+	float3 b = tex.SampleLevel(sampPoint, base + float2(step.x, 0), 0).rgb;
+	float3 c = tex.SampleLevel(sampPoint, base + float2(0, step.y), 0).rgb;
+	float3 d = tex.SampleLevel(sampPoint, base + step, 0).rgb;
+	lo = min(min(a, b), min(c, d));
+	hi = max(max(a, b), max(c, d));
+}
+
+float3 PQToLinear(float3 e)
+{
+	const float m1 = 0.1593017578125;
+	const float m2 = 78.84375;
+	const float c1 = 0.8359375;
+	const float c2 = 18.8515625;
+	const float c3 = 18.6875;
+	float3 p = pow(max(e, 0.0), 1.0 / m2);
+	return pow(max(p - c1, 0.0) / (c2 - c3 * p), 1.0 / m1); // 1.0 = 10000 nits
+}
+
+float3 LinearToPQ(float3 l)
+{
+	const float m1 = 0.1593017578125;
+	const float m2 = 78.84375;
+	const float c1 = 0.8359375;
+	const float c2 = 18.8515625;
+	const float c3 = 18.6875;
+	float3 p = pow(max(l, 0.0), m1); // 1.0 = 10000 nits
+	return pow((c1 + c2 * p) / (1.0 + c3 * p), m2);
+}
+
+// An HDR10 colour (PQ, BT.2020 primaries) for an SDR output: linear light,
+// BT.709 primaries, highlights rolled off, gamma 2.2. whiteNits: the HDR
+// level shown as SDR white.
+float3 HdrToSdr(float3 pq, float whiteNits)
+{
+	float3 lin = PQToLinear(saturate(pq)) * (10000.0 / whiteNits);
+	float3 r709 = float3(
+		dot(float3(1.6605, -0.5876, -0.0728), lin),
+		dot(float3(-0.1246, 1.1329, -0.0083), lin),
+		dot(float3(-0.0182, -0.1006, 1.1187), lin));
+	r709 = max(r709, 0.0);
+	const float white = 5.0; // input level mapped to display white
+	float lum = dot(r709, float3(0.2126, 0.7152, 0.0722));
+	float mapped = lum * (1.0 + lum / (white * white)) / (1.0 + lum);
+	r709 *= lum > 1e-5 ? mapped / lum : 1.0;
+	return pow(saturate(r709), 1.0 / 2.2);
+}
+
+// An SDR colour (gamma 2.2, BT.709) placed in an HDR10 picture, its white at whiteNits.
+float3 SdrToHdr(float3 sdr, float whiteNits)
+{
+	float3 lin = pow(saturate(sdr), 2.2);
+	float3 r2020 = float3(
+		dot(float3(0.6274, 0.3293, 0.0433), lin),
+		dot(float3(0.0691, 0.9195, 0.0114), lin),
+		dot(float3(0.0164, 0.0880, 0.8956), lin));
+	return LinearToPQ(r2020 * (whiteNits / 10000.0));
+}
+
+// tex0: luma plane, tex1: chroma plane (half resolution, left-sited).
+float4 PSConvert(VSOut i) : SV_Target
+{
+	float y = tex0.SampleLevel(sampPoint, i.uv, 0).r;
+	float2 chromaSize = float2(dir.w, extra.x);
+	float2 c = SampleCatmullRom(tex1, i.uv + float2(misc.z, 0), chromaSize).rg;
+	// Keep the interpolated chroma inside its neighbourhood: no colour fringes.
+	float3 lo, hi;
+	LocalRange(tex1, i.uv + float2(misc.z, 0), chromaSize, lo, hi);
+	c = clamp(c, lo.rg, hi.rg);
+
+	float3 yuv = float3(y, c) - yuvOffset.xyz;
+	float3 rgb = float3(dot(yuvRow0.xyz, yuv), dot(yuvRow1.xyz, yuv), dot(yuvRow2.xyz, yuv));
+
+	// misc.w: 0 = an SDR stream; 1 = an HDR10 stream shown on an SDR output
+	// (converted here); 2 = an HDR10 stream on an HDR output: its values go
+	// through as they are, PQ and BT.2020, all the way to the display.
+	if(misc.w > 0.5 && misc.w < 1.5)
+		rgb = HdrToSdr(rgb, extra.y);
+	return float4(saturate(rgb), 1);
+}
+
+float4 PSBilinear(VSOut i) : SV_Target
+{
+	return float4(tex0.SampleLevel(sampLinear, i.uv, 0).rgb, 1);
+}
+
+float4 PSNearest(VSOut i) : SV_Target
+{
+	return float4(tex0.SampleLevel(sampPoint, i.uv, 0).rgb, 1);
+}
+
+// DLSS laid over a picture upscaled without memory, as far as it can be
+// trusted (the output is blended by its alpha). tex0: the DLSS picture
+// (srcSize: its size, misc.z: 1 when that is also the target's), tex1: trust.
+float4 PSHybrid(VSOut i) : SV_Target
+{
+	float3 c;
+	if(misc.z > 0.5)
+		c = tex0.SampleLevel(sampPoint, i.uv, 0).rgb;
+	else
+	{
+		c = SampleCatmullRom(tex0, i.uv, srcSize.xy).rgb;
+		float3 lo, hi;
+		LocalRange(tex0, i.uv, srcSize.xy, lo, hi);
+		c = clamp(c, lo, hi);
+	}
+	return float4(saturate(c), tex1.SampleLevel(sampLinear, i.uv, 0).r);
+}
+
+float4 PSBicubic(VSOut i) : SV_Target
+{
+	float3 c = SampleCatmullRom(tex0, i.uv, srcSize.xy).rgb;
+	float3 lo, hi;
+	LocalRange(tex0, i.uv, srcSize.xy, lo, hi);
+	c = lerp(c, clamp(c, lo, hi), dir.z);
+	return float4(saturate(c), 1);
+}
+
+float LanczosWeight(float x)
+{
+	const float a = 3.0;
+	x = abs(x);
+	if(x < 1e-4)
+		return 1.0;
+	if(x >= a)
+		return 0.0;
+	float px = 3.14159265358979 * x;
+	return a * sin(px) * sin(px / a) / (px * px);
+}
+
+// One axis of a separable Lanczos-3 resize. dir.xy selects the axis.
+float4 PSLanczos(VSOut i) : SV_Target
+{
+	float2 axis = dir.xy;
+	float2 pos = i.uv * srcSize.xy;
+	float along = dot(pos, axis) - 0.5;
+	float base = floor(along);
+	float f = along - base;
+
+	float3 sum = 0;
+	float wsum = 0;
+	float3 lo = 1e9;
+	float3 hi = -1e9;
+	for(int k = -2; k <= 3; k++)
+	{
+		float w = LanczosWeight(float(k) - f);
+		float2 uv = i.uv + axis * ((base + float(k) - along) * dot(srcSize.zw, axis));
+		float3 c = tex0.SampleLevel(sampPoint, uv, 0).rgb;
+		sum += c * w;
+		wsum += w;
+		if(k == 0 || k == 1)
+		{
+			lo = min(lo, c);
+			hi = max(hi, c);
+		}
+	}
+	float3 c = sum / wsum;
+	c = lerp(c, clamp(c, lo, hi), dir.z);
+	return float4(saturate(c), 1);
+}
+
+float Hash(float2 p)
+{
+	float3 p3 = frac(float3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return frac((p3.x + p3.y) * p3.z);
+}
+
+// The upscaled picture around uv. Texel for texel when the final pass draws
+// it at its own size; smoothly when the zoom enlarges it.
+float3 FetchScaled(float2 uv)
+{
+	if(extra.z > 0.5)
+		return tex0.SampleLevel(sampLinear, uv, 0).rgb;
+	return tex0.SampleLevel(sampPoint, uv, 0).rgb;
+}
+
+// tex0: the upscaled picture, tex1: the stream's own RGB picture.
+float4 PSFinal(VSOut i) : SV_Target
+{
+	float3 c;
+	bool compare = misc.y >= 0.0;
+	if(compare && i.uv.x > misc.y)
+	{
+		c = tex1.SampleLevel(sampLinear, i.uv, 0).rgb;
+		// The stream's own picture is SDR while the output is HDR10 (RTX Video
+		// HDR): place it in the HDR picture at the level of SDR white.
+		if(dir.x > 0.5)
+			c = SdrToHdr(c, dir.y);
+	}
+	else
+	{
+		if(extra.z > 0.5)
+		{
+			// Zoomed in: enlarge with a sharp filter kept free of halos.
+			c = SampleCatmullRom(tex0, i.uv, srcSize.xy).rgb;
+			float3 lo, hi;
+			LocalRange(tex0, i.uv, srcSize.xy, lo, hi);
+			c = clamp(c, lo, hi);
+		}
+		else
+			c = tex0.SampleLevel(sampPoint, i.uv, 0).rgb;
+		float2 t = srcSize.zw;
+		if(misc.x > 0.0)
+		{
+			// Contrast-adaptive sharpening on a plus-shaped neighbourhood: strong on
+			// soft detail, backing off near values that would clip.
+			float3 n = FetchScaled(i.uv + float2(0, -t.y));
+			float3 s = FetchScaled(i.uv + float2(0, t.y));
+			float3 w = FetchScaled(i.uv + float2(-t.x, 0));
+			float3 e = FetchScaled(i.uv + float2(t.x, 0));
+			float3 mn = min(min(n, s), min(w, e));
+			float3 mx = max(max(n, s), max(w, e));
+			float3 hitMin = min(mn, c) / (4.0 * mx + 1e-5);
+			float3 hitMax = (1.0 - max(mx, c)) / (4.0 * mn - 4.0 - 1e-5);
+			float3 lobeRgb = max(-hitMin, hitMax);
+			float lobe = max(-0.1875, min(max(lobeRgb.r, max(lobeRgb.g, lobeRgb.b)), 0.0)) * misc.x;
+			c = (lobe * (n + s + w + e) + c) / (4.0 * lobe + 1.0);
+		}
+		if(yuvOffset.x > 0.0)
+		{
+			// Gradient smoothing: where the picture around is within a hair of this
+			// pixel (the steps compression leaves in skies and shadows), take the
+			// average of four points at a random distance. Two rounds, the second
+			// wider and stricter. A real edge or texture is beyond the threshold
+			// and stays as it is.
+			for(int k = 1; k <= 2; k++)
+			{
+				float angle = Hash(i.pos.xy + float2(17.0 * k, extra.w)) * 6.2831853;
+				float reach = (0.25 + 0.75 * Hash(i.pos.yx + float2(extra.w, 31.0 * k))) * yuvOffset.y * k;
+				float2 o = float2(cos(angle), sin(angle)) * reach * t;
+				float2 p = float2(-o.y, o.x);
+				float3 around = (tex0.SampleLevel(sampLinear, i.uv + o, 0).rgb + tex0.SampleLevel(sampLinear, i.uv - o, 0).rgb
+					+ tex0.SampleLevel(sampLinear, i.uv + p, 0).rgb + tex0.SampleLevel(sampLinear, i.uv - p, 0).rgb) * 0.25;
+				float3 d = abs(around - c);
+				if(max(d.r, max(d.g, d.b)) < yuvOffset.x / k)
+					c = around;
+			}
+			// A grain finer than one step of the display, so the smoothed gradient
+			// does not fall back into bands when it is rounded to 8 bits.
+			c += (Hash(i.pos.xy + extra.w * 7.0) - 0.5) * yuvOffset.z;
+		}
+	}
+	// The dividing line: white, which in an HDR10 picture means the level of
+	// SDR white and not the brightest value there is.
+	if(compare && abs(i.uv.x - misc.y) < dstSize.z * 1.5)
+		c = dir.y > 0.0 ? LinearToPQ((dir.y / 10000.0).xxx) : float3(1, 1, 1);
+
+	c = (c - 0.5) * adjust.y + 0.5 + adjust.x;
+	// Saturation, hue and colour temperature as one matrix (greys stay grey
+	// through the first two).
+	c = float3(dot(yuvRow0.xyz, c), dot(yuvRow1.xyz, c), dot(yuvRow2.xyz, c));
+	c = pow(saturate(c), adjust.w);
+	// An HDR10 picture saved as an ordinary image file.
+	if(adjust.z > 0.5)
+		c = HdrToSdr(c, dir.w);
+	return float4(c, 1);
+}
