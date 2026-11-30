@@ -63,8 +63,12 @@ export function ProfilePicker({ console: cons, small = false, place = 'top-start
 }
 
 // ------------------------------------------------------------------ hero
+// The controller picture is not part of the published sources (its rights are not
+// ours): where it is missing, the tile keeps its background and shows no broken image.
+const hideMissingArt = (event) => { event.currentTarget.style.display = 'none'; };
+
 function HeroArt() {
-  return html`<div class="home-hero-art" aria-hidden="true"><img src="assets/home/controller.webp" alt="" width="720" height="480" draggable="false" /></div>`;
+  return html`<div class="home-hero-art" aria-hidden="true"><img src="assets/home/controller.webp" alt="" width="720" height="480" draggable="false" onError=${hideMissingArt} /></div>`;
 }
 
 export function HeroTile({ console: cons }) {
