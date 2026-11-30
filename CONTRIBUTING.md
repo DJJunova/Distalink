@@ -1,0 +1,34 @@
+# Contributing to PSRemote
+
+Thanks for helping! Issues, discussions and pull requests can be written in **English or French** (*les contributions en français sont les bienvenues*).
+
+## Reporting a bug
+
+Open an [issue](https://github.com/DJJunova/PSRemote/issues/new/choose) with the bug report form, and attach the log:
+
+- the log is `%LOCALAPPDATA%\PSRemote\logs\psremote.log` (**About > Log folder** opens it);
+- the setting **Remove sensitive information from the log** (on by default) replaces IP addresses, console and PSN account identifiers and your Windows account name before anything is written;
+- **never** attach the files of `%APPDATA%\PSRemote` (`consoles.json`, `psn.json`): they hold your consoles' pairing keys and your PlayStation Network sign-in.
+
+Say which version you use, your Windows version, graphics card and console, whether the NVIDIA module is installed, and what you did right before the problem.
+
+## Suggesting a feature
+
+Open a [discussion](https://github.com/DJJunova/PSRemote/discussions) in **Ideas**, or an issue with the feature request form.
+
+## Pull requests
+
+1. Build the project as the [README](README.md#building-from-source) explains.
+2. Keep each pull request to one subject, and say what you tested (the program has test options, listed at the top of `app/src/main.cpp`: `--play`, `--shot`, `--bridge-test`…).
+3. The interface has no build step: `ui/index.html` runs in a browser with a simulated backend (`python -m http.server --directory ui`), handy to work on screens.
+
+Rules of the repository:
+
+- `.ps1` and `.bat` scripts stay **ASCII-only** (Windows PowerShell 5.1 reads files without a BOM as ANSI); `.bat` files are CRLF, which `.gitattributes` enforces.
+- A change to chiaki-ng is a patch in `patches/chiaki-ng`, applied by `scripts/fetch-deps.ps1`; `third_party/` is never committed.
+- A new setting goes into `ui/data/settings.schema.json`, the single list both sides read, with its French and English texts; a new message between the interface and the program goes into `ui/js/contract.d.ts`.
+- Code that uses NVIDIA's SDKs belongs in `nvidia/` (MIT licence), never in the rest of the program (AGPL): see [`nvidia/LICENSE.txt`](nvidia/LICENSE.txt).
+
+## Licence
+
+By contributing, you agree that your contribution is distributed under the licence of the files it changes: the GNU AGPL v3 for PSRemote, the MIT licence for the `nvidia/` folder.

@@ -1,0 +1,20 @@
+name: Feature request
+description: An idea to make PSRemote better (English or French).
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What would you like to do?
+      description: The situation and what is missing today, rather than a solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could PSRemote do it?
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Screenshots, other applications that do it, your hardware.

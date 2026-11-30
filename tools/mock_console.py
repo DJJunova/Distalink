@@ -18,6 +18,7 @@ def main() -> None:
     parser.add_argument("--standby", action="store_true", help="answer as a console in rest mode")
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--name", default="PS5-Simulee")
+    parser.add_argument("--game", default="Jeu de test", help="game shown as running; empty: none")
     args = parser.parse_args()
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -35,8 +36,8 @@ def main() -> None:
         "device-discovery-protocol-version:00030010",
         "system-version:12000000",
     ]
-    if not args.standby:
-        lines += ["running-app-name:Jeu de test", "running-app-titleid:PPSA00000"]
+    if not args.standby and args.game:
+        lines += ["running-app-name:" + args.game, "running-app-titleid:PPSA00000"]
     reply = ("\n".join(lines) + "\n").encode("ascii")
 
     answered = 0
