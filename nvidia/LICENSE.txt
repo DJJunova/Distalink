@@ -1,16 +1,18 @@
 PSRemote NVIDIA module
 ======================
 
-This folder holds the sources of psremote_nvidia.dll, the optional module that
-gives PSRemote DLSS, RTX Video Super Resolution driven directly and RTX Video
-HDR. PSRemote itself is distributed under the GNU Affero General Public License
-version 3 and contains no NVIDIA code; it loads this module at run time when the
-module is installed next to it, in its "nvidia" folder.
+psremote_nvidia.dll is the optional module that gives PSRemote DLSS, RTX Video
+Super Resolution driven directly and RTX Video HDR. PSRemote itself is
+distributed under the GNU Affero General Public License version 3 and contains
+no NVIDIA code; it loads this module at run time when the module is installed
+next to it, in its "nvidia" folder. The module's sources are in the "nvidia"
+folder of PSRemote's repository: https://github.com/DJJunova/PSRemote
 
-1. PSRemote's own code in this folder
+1. PSRemote's own code in the module
 
-The source files in this folder (include/psr_nvidia.h, src/NvidiaModule.cpp) are
-distributed under the MIT licence below. The GNU AGPL does not apply to them.
+The module's source files (nvidia/include/psr_nvidia.h and
+nvidia/src/NvidiaModule.cpp in the repository) are distributed under the MIT
+licence below. The GNU AGPL does not apply to them.
 
     MIT License
 
