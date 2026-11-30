@@ -9,7 +9,7 @@ import { createStore, useStoreValue } from './lib/mini-store.js';
 import { settingDefaults } from './lib/schema.js';
 
 const DEFAULTS = {
-  app: { name: 'PSRemote', version: '', protocol: '', firstRun: false, mock: false, language: 'fr' },
+  app: { name: 'Distalink', version: '', protocol: '', firstRun: false, mock: false, language: 'fr' },
   system: {
     gpu: { name: '', vendor: 'other', vsrDriver: false, vsrSdk: false, rtxHdr: false, dlss: false, hevc: false, hevc10: false },
     display: { width: 0, height: 0, refreshHz: 0, hdr: false, bits: 8, peakNits: 0, scale: 1 },

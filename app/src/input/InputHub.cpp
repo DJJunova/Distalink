@@ -1689,13 +1689,13 @@ void InputHub::EmitTestSnapshots()
 
 void InputHub::ThreadMain()
 {
-	SetThreadDescription(GetCurrentThread(), L"PSRemote input");
+	SetThreadDescription(GetCurrentThread(), L"Distalink input");
 	// What the player does must not wait behind ordinary work when the processor
 	// is busy. This thread sleeps nearly all the time (one percent of a core
 	// during a stream), so running ahead of the others takes nothing from them.
 	SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
 
-	SDL_SetHint(SDL_HINT_APP_NAME, "PSRemote");
+	SDL_SetHint(SDL_HINT_APP_NAME, "Distalink");
 	SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
 	// There is no SDL window: controllers must report regardless of focus, and
 	// device arrival is watched by SDL's own thread.

@@ -6,8 +6,8 @@ namespace psr {
 
 /// Where the application keeps its files. Call Init once at startup.
 ///
-/// Normal install: settings in %APPDATA%\PSRemote, logs and caches in
-/// %LOCALAPPDATA%\PSRemote. Portable mode (a file named "portable.txt" next to
+/// Normal install: settings in %APPDATA%\Distalink, logs and caches in
+/// %LOCALAPPDATA%\Distalink. Portable mode (a file named "portable.txt" next to
 /// the executable): everything in <exe folder>\data.
 class Paths
 {
@@ -19,9 +19,9 @@ public:
 	static const std::filesystem::path &ConfigDir();
 	/// logs, WebView2 profile, crash dumps
 	static const std::filesystem::path &LocalDir();
-	/// The web interface (index.html). Overridable with PSREMOTE_UI_DIR.
+	/// The web interface (index.html). Overridable with DISTALINK_UI_DIR.
 	static const std::filesystem::path &UiDir();
-	/// Default folder for screenshots and recordings: Pictures\PSRemote.
+	/// Default folder for screenshots and recordings: Pictures\Distalink.
 	static std::filesystem::path DefaultCapturesDir();
 	static bool Portable();
 };

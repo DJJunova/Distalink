@@ -1,5 +1,5 @@
 /*
- * PSRemote core -- C ABI between PSRemote.exe (MSVC, C++) and psremote_core.dll.
+ * Distalink core -- C ABI between Distalink.exe (MSVC, C++) and distalink_core.dll.
  *
  * The DLL contains the Remote Play protocol implementation from chiaki-ng
  * (AGPL-3.0-only, with OpenSSL exception) and is built with GCC, exactly like

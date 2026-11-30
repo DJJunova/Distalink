@@ -1,4 +1,4 @@
-// Checks of the receive path of the protocol library, in the two places PSRemote
+// Checks of the receive path of the protocol library, in the two places Distalink
 // changes for high bitrates (patches/chiaki-ng/0002-receive-path-for-high-bitrates.patch):
 //
 //   1. the frame processor assembles a picture made of more than 512 units, up to

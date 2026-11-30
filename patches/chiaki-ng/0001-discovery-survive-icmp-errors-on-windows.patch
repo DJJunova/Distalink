@@ -9,7 +9,7 @@ index c699b1a..6520f9c 100644
 -		struct sockaddr client_addr;
 -		socklen_t client_addr_size = sizeof(client_addr);
 -		CHIAKI_SSIZET_TYPE n = recvfrom(discovery->socket, buf, sizeof(buf) - 1, 0, &client_addr, &client_addr_size);
-+		// PSRemote: sockaddr_storage, so that answers over IPv6 fit as well.
++		// Distalink: sockaddr_storage, so that answers over IPv6 fit as well.
 +		struct sockaddr_storage client_addr_storage;
 +		struct sockaddr *client_addr = (struct sockaddr *)&client_addr_storage;
 +		socklen_t client_addr_size = sizeof(client_addr_storage);
@@ -17,7 +17,7 @@ index c699b1a..6520f9c 100644
  		if(n < 0)
  		{
 +#ifdef _WIN32
-+			// PSRemote: on Windows, an ICMP "port unreachable" answer to an earlier ping
++			// Distalink: on Windows, an ICMP "port unreachable" answer to an earlier ping
 +			// (for example the PS4 port probed on a PS5) makes the next recvfrom fail with
 +			// WSAECONNRESET. That says nothing about this socket, so keep listening.
 +			int wsa_err = WSAGetLastError();
@@ -43,7 +43,7 @@ index c699b1a..6520f9c 100644
 -		struct sockaddr client_addr;
 -		socklen_t client_addr_size = sizeof(client_addr);
 -		CHIAKI_SSIZET_TYPE n = recvfrom(discovery->socket, buf, sizeof(buf) - 1, 0, &client_addr, &client_addr_size);
-+		// PSRemote: sockaddr_storage, so that answers over IPv6 fit as well.
++		// Distalink: sockaddr_storage, so that answers over IPv6 fit as well.
 +		struct sockaddr_storage client_addr_storage;
 +		struct sockaddr *client_addr = (struct sockaddr *)&client_addr_storage;
 +		socklen_t client_addr_size = sizeof(client_addr_storage);
@@ -51,7 +51,7 @@ index c699b1a..6520f9c 100644
  		if(n < 0)
  		{
 +#ifdef _WIN32
-+			// PSRemote: on Windows, an ICMP "port unreachable" answer to an earlier ping
++			// Distalink: on Windows, an ICMP "port unreachable" answer to an earlier ping
 +			// (for example the PS4 port probed on a PS5) makes the next recvfrom fail with
 +			// WSAECONNRESET. That says nothing about this socket, so keep listening.
 +			int wsa_err = WSAGetLastError();

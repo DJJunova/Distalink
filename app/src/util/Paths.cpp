@@ -44,6 +44,25 @@ std::wstring EnvVar(const wchar_t *name)
 	return std::wstring(buffer, length);
 }
 
+// Until version 0.2 the program was called PSRemote and kept its folders under
+// that name. The first start under the new name takes them over, so settings,
+// paired consoles, the PSN sign-in and captures survive the rename. A move is
+// tried first (same drive, instant); if a file is in use, the content is copied
+// and the old folder stays where it was.
+void TakeOverOldFolder(const std::filesystem::path &parent, const wchar_t *oldName, const wchar_t *newName)
+{
+	if(parent.empty())
+		return;
+	std::error_code ec;
+	const std::filesystem::path oldDir = parent / oldName;
+	const std::filesystem::path newDir = parent / newName;
+	if(!std::filesystem::is_directory(oldDir, ec) || std::filesystem::exists(newDir, ec))
+		return;
+	std::filesystem::rename(oldDir, newDir, ec);
+	if(ec)
+		std::filesystem::copy(oldDir, newDir, std::filesystem::copy_options::recursive, ec);
+}
+
 } // namespace
 
 void Paths::Init()
@@ -56,8 +75,8 @@ void Paths::Init()
 
 	std::error_code ec;
 	state.portable = std::filesystem::exists(state.exeDir / L"portable.txt", ec);
-	// PSREMOTE_DATA_DIR: everything in one folder of the caller's choice (tests).
-	const std::wstring dataOverride = EnvVar(L"PSREMOTE_DATA_DIR");
+	// DISTALINK_DATA_DIR: everything in one folder of the caller's choice (tests).
+	const std::wstring dataOverride = EnvVar(L"DISTALINK_DATA_DIR");
 	if(!dataOverride.empty())
 	{
 		state.configDir = std::filesystem::path(dataOverride);
@@ -70,13 +89,16 @@ void Paths::Init()
 	}
 	else
 	{
-		state.configDir = KnownFolder(FOLDERID_RoamingAppData) / L"PSRemote";
-		state.localDir = KnownFolder(FOLDERID_LocalAppData) / L"PSRemote";
+		TakeOverOldFolder(KnownFolder(FOLDERID_RoamingAppData), L"PSRemote", L"Distalink");
+		TakeOverOldFolder(KnownFolder(FOLDERID_LocalAppData), L"PSRemote", L"Distalink");
+		TakeOverOldFolder(KnownFolder(FOLDERID_Pictures), L"PSRemote", L"Distalink");
+		state.configDir = KnownFolder(FOLDERID_RoamingAppData) / L"Distalink";
+		state.localDir = KnownFolder(FOLDERID_LocalAppData) / L"Distalink";
 	}
 	std::filesystem::create_directories(state.configDir, ec);
 	std::filesystem::create_directories(state.localDir, ec);
 
-	std::wstring override = EnvVar(L"PSREMOTE_UI_DIR");
+	std::wstring override = EnvVar(L"DISTALINK_UI_DIR");
 	if(!override.empty() && std::filesystem::exists(std::filesystem::path(override) / L"index.html", ec))
 		state.uiDir = override;
 	else
@@ -108,7 +130,7 @@ std::filesystem::path Paths::DefaultCapturesDir()
 	std::filesystem::path pictures = KnownFolder(FOLDERID_Pictures);
 	if(pictures.empty())
 		pictures = State().configDir;
-	return pictures / L"PSRemote";
+	return pictures / L"Distalink";
 }
 
 bool Paths::Portable()

@@ -1,20 +1,20 @@
-# Contributing to PSRemote
+# Contributing to Distalink
 
 Thanks for helping! Issues, discussions and pull requests can be written in **English or French** (*les contributions en français sont les bienvenues*).
 
 ## Reporting a bug
 
-Open an [issue](https://github.com/DJJunova/PSRemote/issues/new/choose) with the bug report form, and attach the log:
+Open an [issue](https://github.com/DJJunova/Distalink/issues/new/choose) with the bug report form, and attach the log:
 
-- the log is `%LOCALAPPDATA%\PSRemote\logs\psremote.log` (**About > Log folder** opens it);
+- the log is `%LOCALAPPDATA%\Distalink\logs\distalink.log` (**About > Log folder** opens it);
 - the setting **Remove sensitive information from the log** (on by default) replaces IP addresses, console and PSN account identifiers and your Windows account name before anything is written;
-- **never** attach the files of `%APPDATA%\PSRemote` (`consoles.json`, `psn.json`): they hold your consoles' pairing keys and your PlayStation Network sign-in.
+- **never** attach the files of `%APPDATA%\Distalink` (`consoles.json`, `psn.json`): they hold your consoles' pairing keys and your PlayStation Network sign-in.
 
 Say which version you use, your Windows version, graphics card and console, whether the NVIDIA module is installed, and what you did right before the problem.
 
 ## Suggesting a feature
 
-Open a [discussion](https://github.com/DJJunova/PSRemote/discussions) in **Ideas**, or an issue with the feature request form.
+Open a [discussion](https://github.com/DJJunova/Distalink/discussions) in **Ideas**, or an issue with the feature request form.
 
 ## Pull requests
 
@@ -31,4 +31,4 @@ Rules of the repository:
 
 ## Licence
 
-By contributing, you agree that your contribution is distributed under the licence of the files it changes: the GNU AGPL v3 for PSRemote, the MIT licence for the `nvidia/` folder.
+By contributing, you agree that your contribution is distributed under the licence of the files it changes: the GNU AGPL v3 for Distalink, the MIT licence for the `nvidia/` folder.

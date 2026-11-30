@@ -1,16 +1,18 @@
-# PSRemote
+# Distalink
 
-**[English](README.md)** · **[Télécharger la dernière version](https://github.com/DJJunova/PSRemote/releases/latest)**
+**[English](README.md)** · **[Télécharger la dernière version](https://github.com/DJJunova/Distalink/releases/latest)**
 
 Application Windows pour jouer à distance sur une PS5 (ou une PS4), dans l'esprit de chiaki et de PXPlay : découverte et réveil de la console, flux vidéo et audio, manette DualSense, et mise à l'échelle 4K par RTX Video Super Resolution.
 
-![L'accueil de PSRemote](docs/images/home.png)
+![L'accueil de Distalink](docs/images/home.png)
 
-PSRemote n'est ni affilié à Sony Interactive Entertainment ni approuvé par lui. « PlayStation », « PS5 », « PS4 » et « DualSense » sont des marques de Sony Interactive Entertainment.
+Distalink n'est ni affilié à Sony Interactive Entertainment ni approuvé par lui. « PlayStation », « PS5 », « PS4 » et « DualSense » sont des marques de Sony Interactive Entertainment.
+
+Distalink s’appelait PSRemote jusqu’à la version 0.2. La mise à jour depuis PSRemote garde tes réglages, tes consoles appairées et ta connexion PlayStation Network.
 
 ## État du projet
 
-Version 0.1, en cours de développement.
+Version 0.3, en cours de développement.
 
 | Fonction | État |
 | --- | --- |
@@ -21,7 +23,7 @@ Version 0.1, en cours de développement.
 | Réception renforcée pour les hauts débits (tampon réseau, très grandes images) | fait, vérifié par un programme de contrôle (`scripts\build-core.ps1 -Check`) |
 | Décodage H.264 / HEVC / HEVC 10 bits sur la carte graphique, repli processeur | fait, vérifié sur flux de test jusqu'à 110 Mb/s |
 | Mise à l'échelle : RTX Video Super Resolution (SDK), super résolution du pilote, Lanczos, bicubique… | fait, vérifié (1080p → 4K à 60 i/s) |
-| Module NVIDIA séparé (DLSS, RTX VSR piloté par l'application, RTX Video HDR), chargé par PSRemote quand il est installé | fait, vérifié : les trois fonctions passent par le module, et sans lui l'application le signale dans « Image et 4K » |
+| Module NVIDIA séparé (DLSS, RTX VSR piloté par l'application, RTX Video HDR), chargé par Distalink quand il est installé | fait, vérifié : les trois fonctions passent par le module, et sans lui l'application le signale dans « Image et 4K » |
 | Mode DLSS expérimental (DLSS 4.5, modèles L et M ; DLSS 4, modèle K), avec le mouvement estimé par l'application | fait, mesuré sur des séquences de test, **jamais vu sur un vrai flux de console** |
 | Génération d'images x2 à x6 : images intermédiaires calculées par l'application à partir du mouvement, cadencées à la fréquence de l'écran | fait, mesuré sur des séquences de test à mouvement connu (voir « Génération d'images ») ; **jamais vu sur un vrai flux de PS5** |
 | Réglages en deux niveaux : 30 réglages essentiels en clair, les 76 autres derrière « Réglages avancés » | fait |
@@ -37,26 +39,26 @@ Version 0.1, en cours de développement.
 
 ## Utilisation
 
-1. Télécharge l'installeur de la dernière version (`PSRemote-…-Setup.exe`) dans les [Releases](https://github.com/DJJunova/PSRemote/releases) et lance-le. Il n'est pas signé : si Windows affiche « Windows a protégé votre ordinateur », clique sur « Informations complémentaires » puis « Exécuter quand même ». Au premier lancement, Windows peut demander d'autoriser l'application sur le réseau : accepte pour le réseau privé, sinon la recherche des consoles ne voit rien.
+1. Télécharge l'installeur de la dernière version (`Distalink-…-Setup.exe`) dans les [Releases](https://github.com/DJJunova/Distalink/releases) et lance-le. Il n'est pas signé : si Windows affiche « Windows a protégé votre ordinateur », clique sur « Informations complémentaires » puis « Exécuter quand même ». Au premier lancement, Windows peut demander d'autoriser l'application sur le réseau : accepte pour le réseau privé, sinon la recherche des consoles ne voit rien.
 2. Sur la PS5 : **Paramètres > Système > Lecture à distance > Activer la Lecture à distance**. Pour pouvoir la réveiller depuis le PC, coche aussi, dans **Paramètres > Système > Gestion de l'alimentation > Fonctionnalités disponibles en mode repos**, « Rester connecté à Internet » et « Activer la mise en marche de la PS5 depuis le réseau ».
-3. Dans PSRemote, connecte-toi à ton compte PlayStation Network. La fenêtre qui s'ouvre affiche la page de Sony ; PSRemote ne voit jamais ton mot de passe, il ne garde que l'identifiant du compte et les jetons de session, chiffrés pour ton compte Windows.
-4. Appaire la console : sur la PS5, **Paramètres > Système > Lecture à distance > Associer un appareil** affiche un code à 8 chiffres, à saisir dans PSRemote.
+3. Dans Distalink, connecte-toi à ton compte PlayStation Network. La fenêtre qui s'ouvre affiche la page de Sony ; Distalink ne voit jamais ton mot de passe, il ne garde que l'identifiant du compte et les jetons de session, chiffrés pour ton compte Windows.
+4. Appaire la console : sur la PS5, **Paramètres > Système > Lecture à distance > Associer un appareil** affiche un code à 8 chiffres, à saisir dans Distalink.
 5. Clique sur **Se connecter**.
 
-Avec une carte NVIDIA RTX, installe aussi le **module NVIDIA** (`PSRemote-NVIDIA-…-Setup.exe`, publié à côté de chaque version) : il apporte DLSS, RTX Video Super Resolution piloté par l'application et RTX Video HDR. Sans lui, RTX Video Super Resolution passe par le pilote, à activer dans l'application NVIDIA (**Système > Vidéo > Super résolution RTX Video**).
+Avec une carte NVIDIA RTX, installe aussi le **module NVIDIA** (`Distalink-NVIDIA-…-Setup.exe`, publié à côté de chaque version) : il apporte DLSS, RTX Video Super Resolution piloté par l'application et RTX Video HDR. Sans lui, RTX Video Super Resolution passe par le pilote, à activer dans l'application NVIDIA (**Système > Vidéo > Super résolution RTX Video**).
 
 ### Le module NVIDIA
 
-PSRemote ne contient aucun code NVIDIA. Tout ce qu'il fait avec les SDK de NVIDIA (DLSS, RTX Video Super Resolution piloté directement, RTX Video HDR) se trouve dans un module à part, `psremote_nvidia.dll`, que PSRemote charge au lancement s'il le trouve dans son dossier `nvidia`. Il y a une raison à ce découpage : la licence de NVIDIA interdit de soumettre ses SDK à une licence libre, et celle de chiaki-ng (l'AGPL) exige les sources de tout ce qui est livré avec son code dans un même programme.
+Distalink ne contient aucun code NVIDIA. Tout ce qu'il fait avec les SDK de NVIDIA (DLSS, RTX Video Super Resolution piloté directement, RTX Video HDR) se trouve dans un module à part, `distalink_nvidia.dll`, que Distalink charge au lancement s'il le trouve dans son dossier `nvidia`. Il y a une raison à ce découpage : la licence de NVIDIA interdit de soumettre ses SDK à une licence libre, et celle de chiaki-ng (l'AGPL) exige les sources de tout ce qui est livré avec son code dans un même programme.
 
-- **PSRemote**, sous licence GNU AGPL, s'installe avec `PSRemote-…-Setup.exe`.
-- **Le module NVIDIA** s'installe à part avec `PSRemote-NVIDIA-…-Setup.exe`, dans le dossier de PSRemote déjà installé. Ce n'est pas un logiciel libre : son propre code est sous licence MIT (`nvidia\LICENSE.txt`), mais il contient la bibliothèque NGX et les fichiers `nvngx_*.dll` de NVIDIA, distribués selon la licence de NVIDIA. Installe toujours le module de la même version que PSRemote : sinon, « Image et 4K » demande de le mettre à jour.
+- **Distalink**, sous licence GNU AGPL, s'installe avec `Distalink-…-Setup.exe`.
+- **Le module NVIDIA** s'installe à part avec `Distalink-NVIDIA-…-Setup.exe`, dans le dossier de Distalink déjà installé. Ce n'est pas un logiciel libre : son propre code est sous licence MIT (`nvidia\LICENSE.txt`), mais il contient la bibliothèque NGX et les fichiers `nvngx_*.dll` de NVIDIA, distribués selon la licence de NVIDIA. Installe toujours le module de la même version que Distalink : sinon, « Image et 4K » demande de le mettre à jour.
 
 ### À propos de la 4K
 
-La PS5 n'envoie jamais plus que du 1080p en Lecture à distance, quelle que soit l'application. PSRemote demande donc du 1080p au débit le plus élevé et l'agrandit sur le PC. Les profils « 1440p (essai) » et « 2160p (essai) » demandent quand même ces résolutions à la console ; si elle refuse, l'application le dit, et dans tous les cas elle affiche la résolution réellement reçue.
+La PS5 n'envoie jamais plus que du 1080p en Lecture à distance, quelle que soit l'application. Distalink demande donc du 1080p au débit le plus élevé et l'agrandit sur le PC. Les profils « 1440p (essai) » et « 2160p (essai) » demandent quand même ces résolutions à la console ; si elle refuse, l'application le dit, et dans tous les cas elle affiche la résolution réellement reçue.
 
-La cadence **Latence minimale** est activée par défaut. PSRemote choisit la dernière image décodée lorsque l’écran est prêt et, si la mise à l’échelle est sur **Automatique**, utilise le filtre **Lanczos** : une image nette pour un coût presque nul. Avec les cadences **Équilibrée** et **Fluide**, Automatique privilégie **RTX Video Super Resolution** sur les cartes compatibles. Les filtres choisis manuellement s’appliquent dans les trois modes : RTX VSR et DLSS restent disponibles par leur nom avec la cadence Latence minimale.
+La cadence **Latence minimale** est activée par défaut. Distalink choisit la dernière image décodée lorsque l’écran est prêt et, si la mise à l’échelle est sur **Automatique**, utilise le filtre **Lanczos** : une image nette pour un coût presque nul. Avec les cadences **Équilibrée** et **Fluide**, Automatique privilégie **RTX Video Super Resolution** sur les cartes compatibles. Les filtres choisis manuellement s’appliquent dans les trois modes : RTX VSR et DLSS restent disponibles par leur nom avec la cadence Latence minimale.
 
 Ce que chaque méthode coûte à la carte graphique, par image, de 1080p vers la 4K (mesuré sur une RTX 5080) :
 
@@ -69,7 +71,7 @@ Ce que chaque méthode coûte à la carte graphique, par image, de 1080p vers la
 
 Automatique en Latence minimale utilisait le filtre bilinéaire, visiblement plus flou ; Lanczos donne une image nette pour 0,07 ms de plus.
 
-**DLSS** est proposé en mode expérimental. DLSS a besoin d'informations que seul le moteur du jeu possède (vecteurs de mouvement, profondeur) et qu'un flux vidéo ne contient pas : PSRemote estime donc lui-même le mouvement entre deux images, sur la carte graphique, et le donne à DLSS. Ce que les mesures sur des séquences de test ont montré :
+**DLSS** est proposé en mode expérimental. DLSS a besoin d'informations que seul le moteur du jeu possède (vecteurs de mouvement, profondeur) et qu'un flux vidéo ne contient pas : Distalink estime donc lui-même le mouvement entre deux images, sur la carte graphique, et le donne à DLSS. Ce que les mesures sur des séquences de test ont montré :
 
 - DLSS ne gagne que là où l'image bouge et où le mouvement estimé est juste. Sur une image fixe (menus, texte, HUD), il est plus doux qu'un filtre Lanczos et loin derrière RTX VSR. Le mode affiche donc DLSS par-dessus RTX VSR (ou Lanczos), zone par zone, selon la confiance accordée au mouvement.
 - Les modèles L et M (DLSS 4.5) supportent un mouvement estimé ; le modèle K (DLSS 4) exige un mouvement exact et bave sur de la vidéo. L est le choix par défaut, M est plus léger.
@@ -92,7 +94,7 @@ Automatique en Latence minimale utilisait le filtre bilinéaire, visiblement plu
 
 **Image et 4K > Fluidité > Génération d'images** (désactivée par défaut ; aussi dans le menu rapide pendant le flux) fait afficher plus d'images que la console n'en envoie : x2 en montre une de plus entre deux images du flux, x6 cinq de plus. Un flux à 60 images par seconde devient 240 images par seconde en x4.
 
-Ce n'est pas la « Frame Generation » de DLSS : celle-ci a besoin de données que seul le moteur du jeu possède (profondeur, vecteurs de mouvement exacts, interface séparée de l'image) et ne s'applique pas à un flux vidéo. PSRemote calcule donc lui-même ces images, sur la carte graphique, à partir du mouvement qu'il estime entre deux images du flux (le même estimateur que pour le mode DLSS). Ce qui a été fait pour limiter les artefacts :
+Ce n'est pas la « Frame Generation » de DLSS : celle-ci a besoin de données que seul le moteur du jeu possède (profondeur, vecteurs de mouvement exacts, interface séparée de l'image) et ne s'applique pas à un flux vidéo. Distalink calcule donc lui-même ces images, sur la carte graphique, à partir du mouvement qu'il estime entre deux images du flux (le même estimateur que pour le mode DLSS). Ce qui a été fait pour limiter les artefacts :
 
 - chaque pixel d'une image intermédiaire essaie plusieurs mouvements (le sien, ceux trouvés autour de lui, « rien ne bouge ») et garde celui pour lequel l'image d'avant et l'image d'après montrent la même chose : le bord d'un objet qui bouge reste net ;
 - là où une seule des deux images montre ce qu'il faut (le décor qu'un objet découvre ou recouvre, ce qui entre dans le champ), seule celle-là est utilisée, au lieu d'un mélange qui dessinerait un fantôme autour de l'objet ;
@@ -157,7 +159,7 @@ Une troisième correction, `patches\chiaki-ng\0003-read-the-stream-socket-withou
 
 Quand les paquets arrivent espacés comme sur un câble à 1 Gb/s et que le fil n'est pas en retard, l'image est assemblée au même instant dans les deux cas (dès l'arrivée de son dernier paquet utile) : le gain est alors le processeur. Toutes les images de ces essais arrivent intactes, y compris celles dont deux paquets sont perdus en route et que la correction d'erreurs répare.
 
-Ce même essai montre une limite du protocole que PSRemote ne change pas : quand un paquet manque, la bibliothèque attend 16 ms qu'il arrive avant de laisser passer la suite, même si l'image pourrait déjà être réparée. Sur un réseau sans pertes (un câble Ethernet), cela n'arrive pas.
+Ce même essai montre une limite du protocole que Distalink ne change pas : quand un paquet manque, la bibliothèque attend 16 ms qu'il arrive avant de laisser passer la suite, même si l'image pourrait déjà être réparée. Sur un réseau sans pertes (un câble Ethernet), cela n'arrive pas.
 
 ### Latence et ressources
 
@@ -180,11 +182,11 @@ Le HUD affiche par-dessus l'image les images par seconde, la latence, le débit 
 
 ### Les options de chiaki
 
-Les réglages que propose chiaki-ng et qui ont un sens sous Windows existent dans l'interface de PSRemote (l'interface de chiaki n'est ni compilée ni livrée) : touches du clavier et boutons de la manette réaffectables, combinaison de boutons pour le menu rapide, glissements tactiles avec les flèches, action quand le PC se met en veille, flux sans image ou sans son, zoom, plein écran par double-clic, seuil d'alerte de pertes réseau, mode diffusion (adresses masquées), profil à part hors domicile, consoles masquées, aide pour les réseaux mobiles, teinte, température de couleur et lissage des dégradés, journal nettoyé de ses informations sensibles. Les réglages propres au moteur d'affichage de chiaki (libplacebo, Vulkan) et ceux du Steam Deck n'ont pas d'équivalent ici.
+Les réglages que propose chiaki-ng et qui ont un sens sous Windows existent dans l'interface de Distalink (l'interface de chiaki n'est ni compilée ni livrée) : touches du clavier et boutons de la manette réaffectables, combinaison de boutons pour le menu rapide, glissements tactiles avec les flèches, action quand le PC se met en veille, flux sans image ou sans son, zoom, plein écran par double-clic, seuil d'alerte de pertes réseau, mode diffusion (adresses masquées), profil à part hors domicile, consoles masquées, aide pour les réseaux mobiles, teinte, température de couleur et lissage des dégradés, journal nettoyé de ses informations sensibles. Les réglages propres au moteur d'affichage de chiaki (libplacebo, Vulkan) et ceux du Steam Deck n'ont pas d'équivalent ici.
 
 ### 10 bits et HDR
 
-La PS5 n'envoie du 10 bits qu'en HDR (codec « HEVC HDR 10 bits », profil « Qualité 4K HDR ») : il n'existe pas de flux 10 bits en SDR. Trois réglages, dans **Image et 4K > HDR**, disent ce que PSRemote en fait :
+La PS5 n'envoie du 10 bits qu'en HDR (codec « HEVC HDR 10 bits », profil « Qualité 4K HDR ») : il n'existe pas de flux 10 bits en SDR. Trois réglages, dans **Image et 4K > HDR**, disent ce que Distalink en fait :
 
 - **Sortie HDR** (Automatique par défaut). Quand l'écran est en mode HDR dans Windows (« Utiliser HDR »), un flux HDR garde ses valeurs, PQ et BT.2020, de la conversion jusqu'à l'écran, en 10 bits. Sur une mire aux valeurs connues, ce qui part vers l'écran correspond à ce que contient le flux à moins d'un millième près. Sur un écran en mode SDR, ou avec « Toujours SDR », le flux HDR est converti en SDR comme avant. Un flux gardé en HDR est agrandi par le filtre Lanczos : les filtres RTX sont faits pour des images SDR.
 - **Précision des couleurs** (8 bits par défaut). En 10 bits, ou en Automatique quand l'écran reçoit 10 bits, l'image d'un flux SDR est portée en 10 bits de la conversion à l'écran, RTX VSR et DLSS compris. Cela ne coûte rien et n'invente rien : cela évite seulement d'arrondir après chaque étape (gain mesuré sur les séquences de test : quelques centièmes de décibel). Que Windows transmette vraiment ces 10 bits à un écran en mode SDR n'a pas pu être vérifié.
@@ -201,48 +203,48 @@ Prérequis, tous gratuits :
 - git et Python 3.
 
 ```powershell
-git clone https://github.com/DJJunova/PSRemote.git
-cd PSRemote
+git clone https://github.com/DJJunova/Distalink.git
+cd Distalink
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 ```
 
-Le premier passage télécharge et compile les bibliothèques (FFmpeg, SDL, OpenSSL…) : compte vingt à quarante minutes. Le résultat est dans `dist\PSRemote`. Les fichiers intermédiaires vont dans `C:\PSRemoteBuild`, hors du dépôt, parce que plusieurs outils ne supportent pas les accents dans les chemins (variable `PSREMOTE_BUILD_ROOT` pour choisir un autre dossier).
+Le premier passage télécharge et compile les bibliothèques (FFmpeg, SDL, OpenSSL…) : compte vingt à quarante minutes. Le résultat est dans `dist\Distalink`. Les fichiers intermédiaires vont dans `C:\DistalinkBuild`, hors du dépôt, parce que plusieurs outils ne supportent pas les accents dans les chemins (variable `DISTALINK_BUILD_ROOT` pour choisir un autre dossier).
 
-Les sources tierces ne sont pas dans le dépôt. `scripts\fetch-deps.ps1`, appelé par `build.ps1`, récupère chiaki-ng à la version prévue et lui applique les correctifs de `patches\chiaki-ng`, puis le SDK DLSS public de NVIDIA. Le RTX Video SDK demande un compte NVIDIA Developer : il se télécharge à la main, comme l'explique `third_party\nvidia\LISEZMOI.txt`. Avec au moins un de ces SDK, la compilation produit aussi le module NVIDIA, dans `dist\PSRemote\nvidia` (sans le RTX Video SDK, le module n'a que DLSS ; sans le SDK DLSS, il n'a pas de mode DLSS). `PSRemote.exe` est le même dans tous les cas : il ne contient aucun code NVIDIA. `build.ps1 -NoNvidia` ne fabrique pas le module, même quand les SDK sont dans `third_party\nvidia`.
+Les sources tierces ne sont pas dans le dépôt. `scripts\fetch-deps.ps1`, appelé par `build.ps1`, récupère chiaki-ng à la version prévue et lui applique les correctifs de `patches\chiaki-ng`, puis le SDK DLSS public de NVIDIA. Le RTX Video SDK demande un compte NVIDIA Developer : il se télécharge à la main, comme l'explique `third_party\nvidia\LISEZMOI.txt`. Avec au moins un de ces SDK, la compilation produit aussi le module NVIDIA, dans `dist\Distalink\nvidia` (sans le RTX Video SDK, le module n'a que DLSS ; sans le SDK DLSS, il n'a pas de mode DLSS). `Distalink.exe` est le même dans tous les cas : il ne contient aucun code NVIDIA. `build.ps1 -NoNvidia` ne fabrique pas le module, même quand les SDK sont dans `third_party\nvidia`.
 
 ### Créer l'installeur
 
-Double-clique sur `creer_installeur.bat`. Il vérifie les outils, compile l'application, puis fabrique `installer_output\PSRemote_Setup.exe` avec [Inno Setup 6](https://jrsoftware.org/isdl.php). Un journal de chaque création est gardé dans `build_logs`.
+Double-clique sur `creer_installeur.bat`. Il vérifie les outils, compile l'application, puis fabrique `installer_output\Distalink_Setup.exe` avec [Inno Setup 6](https://jrsoftware.org/isdl.php). Un journal de chaque création est gardé dans `build_logs`.
 
 - `creer_installeur.bat --check` vérifie les outils et les fichiers sans rien compiler.
 - `creer_installeur.bat --sans-pause` n'attend aucune touche (automatisation).
-- Avec les SDK NVIDIA, `creer_installeur.bat` fabrique deux installeurs. `PSRemote_Setup.exe` contient PSRemote et le module : il est pour ton usage personnel, à ne pas redistribuer tel quel. `PSRemote_Module_NVIDIA_Setup.exe` ne contient que le module : c'est lui qui se publie à part.
-- `creer_installeur.bat --sans-nvidia` fabrique un installeur sans aucun code NVIDIA, le seul de PSRemote lui-même qui puisse être redistribué. Les versions des Releases sont faites ainsi, à partir d'une copie propre du dépôt au tag de la version ; le module qui les accompagne est compilé à partir du même tag.
+- Avec les SDK NVIDIA, `creer_installeur.bat` fabrique deux installeurs. `Distalink_Setup.exe` contient Distalink et le module : il est pour ton usage personnel, à ne pas redistribuer tel quel. `Distalink_Module_NVIDIA_Setup.exe` ne contient que le module : c'est lui qui se publie à part.
+- `creer_installeur.bat --sans-nvidia` fabrique un installeur sans aucun code NVIDIA, le seul de Distalink lui-même qui puisse être redistribué. Les versions des Releases sont faites ainsi, à partir d'une copie propre du dépôt au tag de la version ; le module qui les accompagne est compilé à partir du même tag.
 
-L'installeur est en français et en anglais. Il installe PSRemote dans `Program Files`, crée les raccourcis, propose d'ajouter la règle de pare-feu qui laisse passer les réponses de la console sur le réseau local, et retire tout à la désinstallation (tes réglages ne sont supprimés que si tu le demandes). Son contenu est décrit dans `installer\installer.iss`.
+L'installeur est en français et en anglais. Il installe Distalink dans `Program Files`, crée les raccourcis, propose d'ajouter la règle de pare-feu qui laisse passer les réponses de la console sur le réseau local, et retire tout à la désinstallation (tes réglages ne sont supprimés que si tu le demandes). Son contenu est décrit dans `installer\installer.iss`.
 
 Scripts utiles pendant le développement :
 
 | Script | Rôle |
 | --- | --- |
 | `scripts\fetch-deps.ps1` | récupère chiaki-ng à la bonne version et applique `patches\` |
-| `scripts\build-core.ps1` | compile `psremote_core.dll` (GCC) ; avec `-Check`, compile et lance aussi `tests\receive_check.c`, le contrôle du chemin de réception ; avec `-Bench`, `tests\receive_bench.c`, qui mesure ce que coûte la réception d'un flux (rien ne quitte le PC) |
-| `scripts\build-app.ps1` | compile `PSRemote.exe` (MSVC) et assemble `dist\PSRemote` |
+| `scripts\build-core.ps1` | compile `distalink_core.dll` (GCC) ; avec `-Check`, compile et lance aussi `tests\receive_check.c`, le contrôle du chemin de réception ; avec `-Bench`, `tests\receive_bench.c`, qui mesure ce que coûte la réception d'un flux (rien ne quitte le PC) |
+| `scripts\build-app.ps1` | compile `Distalink.exe` (MSVC) et assemble `dist\Distalink` |
 | `scripts\dev-build.ps1` | recompile vite et n'affiche que les erreurs |
 | `scripts\dev-run.ps1` | lance la version fraîchement compilée avec des données de test à part |
 | `tools\mock_console.py` | fausse console qui répond à la découverte |
-| `tools\make_icon.py` | dessine l'icône de l'application (`app\res\PSRemote.ico`) |
+| `tools\make_icon.py` | dessine l'icône de l'application (`app\res\Distalink.ico`) |
 
-`PSRemote.exe` accepte des options de test, décrites en tête de `app\src\main.cpp` : lecture d'un flux H.264 / HEVC à la place d'une console (`--play`), capture de l'image rendue (`--shot`, `--shot-window` pour la fenêtre entière telle qu'elle est présentée, un fichier `.raw` pour les valeurs exactes envoyées à l'écran), sortie HDR forcée sur un écran qui ne l'est pas (`--force-hdr`), capture d'une image générée précise et fréquence d'écran simulée pour la génération d'images (`--shot-phase`, `--display-hz`, `--play-fps`), console simulée (`--dev-console`), autotest de toutes les commandes de l'interface (`--bridge-test`), etc.
+`Distalink.exe` accepte des options de test, décrites en tête de `app\src\main.cpp` : lecture d'un flux H.264 / HEVC à la place d'une console (`--play`), capture de l'image rendue (`--shot`, `--shot-window` pour la fenêtre entière telle qu'elle est présentée, un fichier `.raw` pour les valeurs exactes envoyées à l'écran), sortie HDR forcée sur un écran qui ne l'est pas (`--force-hdr`), capture d'une image générée précise et fréquence d'écran simulée pour la génération d'images (`--shot-phase`, `--display-hz`, `--play-fps`), console simulée (`--dev-console`), autotest de toutes les commandes de l'interface (`--bridge-test`), etc.
 
 ## Organisation
 
 ```
-core\        psremote_core.dll : le protocole (chiaki-ng) derrière une interface C stable
-app\         PSRemote.exe : fenêtre, rendu Direct3D 11, décodage, son, manettes, session
+core\        distalink_core.dll : le protocole (chiaki-ng) derrière une interface C stable
+app\         Distalink.exe : fenêtre, rendu Direct3D 11, décodage, son, manettes, session
 ui\          l'interface (HTML, CSS, modules JavaScript, sans étape de compilation)
-nvidia\      psremote_nvidia.dll : le module NVIDIA (DLSS, RTX VSR, RTX Video HDR), licence MIT
-installer\   les scripts Inno Setup (PSRemote, module NVIDIA) et les textes des installeurs
+nvidia\      distalink_nvidia.dll : le module NVIDIA (DLSS, RTX VSR, RTX Video HDR), licence MIT
+installer\   les scripts Inno Setup (Distalink, module NVIDIA) et les textes des installeurs
 patches\     corrections appliquées aux sources tierces
 third_party\ sources tierces récupérées par fetch-deps.ps1 (non versionnées)
 ```
@@ -250,21 +252,21 @@ third_party\ sources tierces récupérées par fetch-deps.ps1 (non versionnées)
 - Le protocole de Lecture à distance vient de [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng). Il est compilé avec GCC, comme sa version officielle pour Windows, dans une DLL dont l'interface (`core\include\psr_core.h`) ne dépend d'aucun compilateur.
 - L'image est décodée par FFmpeg sur la carte graphique (D3D11VA) et reste en mémoire vidéo jusqu'à l'affichage. Le rendu se fait dans la fenêtre principale ; l'interface est une page WebView2 transparente posée par-dessus.
 - `ui\js\contract.d.ts` décrit tous les échanges entre l'interface et le programme, et `ui\data\settings.schema.json` est la liste unique des réglages, lue par les deux côtés.
-- Réglages : `%APPDATA%\PSRemote`. Journaux : `%LOCALAPPDATA%\PSRemote\logs`. Un fichier `portable.txt` à côté de l'exécutable place tout dans un dossier `data` voisin.
+- Réglages : `%APPDATA%\Distalink`. Journaux : `%LOCALAPPDATA%\Distalink\logs`. Un fichier `portable.txt` à côté de l'exécutable place tout dans un dossier `data` voisin.
 
 ## Contribuer
 
-Les rapports de bugs et les idées sont les bienvenus dans les [issues](https://github.com/DJJunova/PSRemote/issues), les questions dans les [discussions](https://github.com/DJJunova/PSRemote/discussions), les corrections dans des pull requests : voir [CONTRIBUTING.md](CONTRIBUTING.md). Une faille de sécurité se signale en privé, comme l'explique [SECURITY.md](SECURITY.md). Si PSRemote te sert, une ⭐ sur GitHub aide d'autres joueurs à le trouver.
+Les rapports de bugs et les idées sont les bienvenus dans les [issues](https://github.com/DJJunova/Distalink/issues), les questions dans les [discussions](https://github.com/DJJunova/Distalink/discussions), les corrections dans des pull requests : voir [CONTRIBUTING.md](CONTRIBUTING.md). Une faille de sécurité se signale en privé, comme l'explique [SECURITY.md](SECURITY.md). Si Distalink te sert, une ⭐ sur GitHub aide d'autres joueurs à le trouver.
 
-- Pour un problème pendant un flux, joins le journal `%LOCALAPPDATA%\PSRemote\logs\psremote.log`. Le réglage « Retirer les informations sensibles du journal », actif par défaut, y remplace les adresses IP, les identifiants des consoles et du compte PSN, et le nom de ton compte Windows. Ne publie jamais les fichiers de `%APPDATA%\PSRemote` (`consoles.json`, `psn.json`) : ils contiennent les clés d'appairage de tes consoles et ta connexion PlayStation Network.
+- Pour un problème pendant un flux, joins le journal `%LOCALAPPDATA%\Distalink\logs\distalink.log`. Le réglage « Retirer les informations sensibles du journal », actif par défaut, y remplace les adresses IP, les identifiants des consoles et du compte PSN, et le nom de ton compte Windows. Ne publie jamais les fichiers de `%APPDATA%\Distalink` (`consoles.json`, `psn.json`) : ils contiennent les clés d'appairage de tes consoles et ta connexion PlayStation Network.
 - Les scripts `.ps1` et `.bat` restent en ASCII : Windows PowerShell 5.1 lit un fichier sans BOM comme de l'ANSI. Les `.bat` sont en CRLF, ce que `.gitattributes` garantit.
 - Une modification de chiaki-ng prend la forme d'un correctif dans `patches\chiaki-ng`, appliqué par `scripts\fetch-deps.ps1` ; le dossier `third_party` n'est jamais versionné.
 - Un nouveau réglage s'ajoute dans `ui\data\settings.schema.json`, et un nouvel échange entre l'interface et le programme dans `ui\js\contract.d.ts`.
 
 ## Licence et remerciements
 
-PSRemote est distribué sous licence GNU Affero General Public License version 3 (voir `LICENSE`), comme chiaki-ng dont il utilise la bibliothèque de protocole. Merci à Florian Märkl (Chiaki) et à l'équipe de chiaki-ng.
+Distalink est distribué sous licence GNU Affero General Public License version 3 (voir `LICENSE`), comme chiaki-ng dont il utilise la bibliothèque de protocole. Merci à Florian Märkl (Chiaki) et à l'équipe de chiaki-ng.
 
 Bibliothèques : FFmpeg, SDL 3, OpenSSL, libcurl, Opus, nlohmann/json, WIL, Microsoft Edge WebView2, Preact et htm (voir `ui\vendor\NOTICE.txt`). Polices : Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
 
-PSRemote ne contient aucun code NVIDIA. Le module NVIDIA (dossier `nvidia`) est à part. Son propre code est sous licence MIT (`nvidia\LICENSE.txt`), mais une fois compilé, il contient la bibliothèque NGX et les fichiers `nvngx_*.dll` de NVIDIA, distribués selon la licence NVIDIA RTX SDKs, qui n'est pas une licence libre : le module n'est donc pas un logiciel libre et se publie à côté de PSRemote, jamais dedans. Les SDK de NVIDIA ne sont jamais dans ce dépôt. Un installeur qui contient à la fois PSRemote et le module sert à un usage personnel et ne se redistribue pas. NVIDIA, RTX et DLSS sont des marques de NVIDIA Corporation ; PSRemote n'est ni soutenu ni approuvé par NVIDIA.
+Distalink ne contient aucun code NVIDIA. Le module NVIDIA (dossier `nvidia`) est à part. Son propre code est sous licence MIT (`nvidia\LICENSE.txt`), mais une fois compilé, il contient la bibliothèque NGX et les fichiers `nvngx_*.dll` de NVIDIA, distribués selon la licence NVIDIA RTX SDKs, qui n'est pas une licence libre : le module n'est donc pas un logiciel libre et se publie à côté de Distalink, jamais dedans. Les SDK de NVIDIA ne sont jamais dans ce dépôt. Un installeur qui contient à la fois Distalink et le module sert à un usage personnel et ne se redistribue pas. NVIDIA, RTX et DLSS sont des marques de NVIDIA Corporation ; Distalink n'est ni soutenu ni approuvé par NVIDIA.

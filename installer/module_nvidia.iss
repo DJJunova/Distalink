@@ -1,28 +1,28 @@
-; Script Inno Setup du module NVIDIA de PSRemote (DLSS, RTX Video Super Resolution
+; Script Inno Setup du module NVIDIA de Distalink (DLSS, RTX Video Super Resolution
 ; pilote par l'application, RTX Video HDR).
 ;
 ; Ce module n'est pas un logiciel libre : il contient des composants NVIDIA. Il se
-; distribue donc a part de PSRemote (GNU AGPL) et s'installe dans le dossier
-; "nvidia" d'un PSRemote deja installe, ou PSRemote le trouve au lancement.
+; distribue donc a part de Distalink (GNU AGPL) et s'installe dans le dossier
+; "nvidia" d'un Distalink deja installe, ou Distalink le trouve au lancement.
 ;
 ; Il n'est pas compile depuis ici : creer_installeur.bat le copie (en UTF-8 avec
-; marque d'ordre des octets) avec le dossier dist\PSRemote\nvidia dans un dossier
+; marque d'ordre des octets) avec le dossier dist\Distalink\nvidia dans un dossier
 ; sans accents, puis appelle Inno Setup sur cette copie.
 
 ; Version lue dans app\CMakeLists.txt par creer_installeur.bat
 #include "version.iss"
 
-#define MyAppName "PSRemote - Module NVIDIA"
+#define MyAppName "Distalink - Module NVIDIA"
 
 [Setup]
-; Identifiant propre au module (celui de PSRemote est 6F0C8D1E-...) : ne jamais le changer.
+; Identifiant propre au module (celui de Distalink est 6F0C8D1E-...) : ne jamais le changer.
 AppId={{A4DE90FE-1750-4FFE-B284-AC9881AAE5CA}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
-AppPublisher=PSRemote
+AppPublisher=Distalink
 VersionInfoVersion={#MyAppVersion4}
-; Le dossier de PSRemote, lu dans son entree de desinstallation (voir [Code]).
+; Le dossier de Distalink, lu dans son entree de desinstallation (voir [Code]).
 DefaultDirName={code:PsrInstallDir}
 UsePreviousAppDir=no
 DisableDirPage=yes
@@ -31,22 +31,22 @@ DisableProgramGroupPage=yes
 ; Le desinstalleur du module reste avec lui, dans le dossier nvidia.
 UninstallFilesDir={app}\nvidia
 UninstallDisplayName={#MyAppName}
-UninstallDisplayIcon={app}\PSRemote.exe
-SetupIconFile=PSRemote.ico
+UninstallDisplayIcon={app}\Distalink.exe
+SetupIconFile=Distalink.ico
 LicenseFile=MODULE_LICENSE.txt
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern dynamic
 DisableWelcomePage=no
 OutputDir=installer_output
-OutputBaseFilename=PSRemote_Module_NVIDIA_Setup
-; Le dossier de PSRemote est dans Program Files.
+OutputBaseFilename=Distalink_Module_NVIDIA_Setup
+; Le dossier de Distalink est dans Program Files.
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
-; PSRemote charge le module : il doit etre ferme pendant l'installation.
-AppMutex=PSRemote.Instance
+; Distalink charge le module : il doit etre ferme pendant l'installation.
+AppMutex=Distalink.Instance,PSRemote.Instance
 CloseApplications=yes
 RestartApplications=no
 
@@ -55,8 +55,8 @@ Name: "french"; MessagesFile: "compiler:Languages\French.isl"; InfoBeforeFile: "
 Name: "english"; MessagesFile: "compiler:Default.isl"; InfoBeforeFile: "MODULE_BEFORE_INSTALLING.txt"
 
 [CustomMessages]
-french.PsrMissing=PSRemote n'est pas installé sur ce PC. Installe d'abord PSRemote, puis ce module.
-english.PsrMissing=PSRemote is not installed on this PC. Install PSRemote first, then this module.
+french.PsrMissing=Distalink n'est pas installé sur ce PC. Installe d'abord Distalink, puis ce module.
+english.PsrMissing=Distalink is not installed on this PC. Install Distalink first, then this module.
 
 [InstallDelete]
 ; Les bibliotheques d'une version precedente du module sont remplacees en bloc.
@@ -72,7 +72,7 @@ Type: dirifempty; Name: "{app}\nvidia"
 const
   PsrUninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0C8D1E-7B7A-4E55-9C9B-2D7A3E5F1A64}_is1';
 
-// Le dossier ou PSRemote est installe, d'apres son entree de desinstallation.
+// Le dossier ou Distalink est installe, d'apres son entree de desinstallation.
 function PsrFindDir(var Dir: String): Boolean;
 begin
   Result := RegQueryStringValue(HKLM64, PsrUninstallKey, 'InstallLocation', Dir);
@@ -81,7 +81,7 @@ begin
   if Result then
   begin
     Dir := RemoveBackslashUnlessRoot(Dir);
-    Result := (Dir <> '') and FileExists(AddBackslash(Dir) + 'PSRemote.exe');
+    Result := (Dir <> '') and FileExists(AddBackslash(Dir) + 'Distalink.exe');
   end;
 end;
 
@@ -101,5 +101,5 @@ begin
   if PsrFindDir(Dir) then
     Result := Dir
   else
-    Result := ExpandConstant('{autopf}\PSRemote');
+    Result := ExpandConstant('{autopf}\Distalink');
 end;

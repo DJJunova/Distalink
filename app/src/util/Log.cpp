@@ -374,11 +374,11 @@ void Log::Init(const std::filesystem::path &directory)
 	std::error_code ec;
 	std::filesystem::create_directories(directory, ec);
 
-	const auto path = directory / L"psremote.log";
+	const auto path = directory / L"distalink.log";
 	// Keep one previous file so a crash right after start does not erase the evidence.
 	if(std::filesystem::exists(path, ec) && std::filesystem::file_size(path, ec) > kMaxFileBytes)
 	{
-		const auto previous = directory / L"psremote.previous.log";
+		const auto previous = directory / L"distalink.previous.log";
 		std::filesystem::remove(previous, ec);
 		std::filesystem::rename(path, previous, ec);
 	}

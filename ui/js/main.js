@@ -83,16 +83,16 @@ function wireEvents() {
 }
 
 function showFatal(err) {
-  console.error('[psremote] start-up failed', err);
+  console.error('[distalink] start-up failed', err);
   const fr = (document.documentElement.lang || 'fr') !== 'en';
   render(
     html`<div class="boot">
       <div class="boot-box">
-        <h1 class="display" style="font-size:2.8rem">${fr ? 'PSRemote ne peut pas démarrer' : 'PSRemote cannot start'}</h1>
+        <h1 class="display" style="font-size:2.8rem">${fr ? 'Distalink ne peut pas démarrer' : 'Distalink cannot start'}</h1>
         <p class="muted">
           ${fr
-            ? 'L’interface n’a pas réussi à joindre le moteur de l’application. Relance PSRemote ; si le problème persiste, réinstalle l’application.'
-            : 'The interface could not reach the application engine. Restart PSRemote; if the problem persists, reinstall the application.'}
+            ? 'L’interface n’a pas réussi à joindre le moteur de l’application. Relance Distalink ; si le problème persiste, réinstalle l’application.'
+            : 'The interface could not reach the application engine. Restart Distalink; if the problem persists, reinstall the application.'}
         </p>
         <p class="mono subtle selectable">${String((err && err.message) || err)}</p>
         <button type="button" class="btn btn--primary" onClick=${() => window.location.reload()}>${fr ? 'Réessayer' : 'Try again'}</button>
@@ -131,7 +131,7 @@ async function start() {
     onPrefsChange(syncAppearance);
     onSystemThemeChange(syncAppearance);
 
-    document.title = getState().app.name || 'PSRemote';
+    document.title = getState().app.name || 'Distalink';
     render(html`<${App} />`, root);
     if (boot) boot.remove();
   } catch (err) {

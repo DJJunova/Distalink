@@ -1,4 +1,4 @@
-// The PSRemote mark: a controller with two arcs above it (the remote link).
+// The Distalink mark: a controller with two arcs above it (the remote link).
 // Same geometry as the application icon (tools/make_icon.py), on a 256 unit grid.
 // It is drawn in the current text colour; the cross and the two buttons take the
 // colour of the tile behind them (.brand-mark paints that tile with --accent), so

@@ -4,7 +4,7 @@ namespace psr {
 
 const wchar_t kBridgeTestScript[] = LR"JS(
 (async () => {
-  const bridge = await import('https://psremote.app/js/bridge.js');
+  const bridge = await import('https://distalink.app/js/bridge.js');
   const results = [];
   const events = { state: 0, toast: 0, 'regist.state': [], 'net.diag': [], 'controllers.state': 0, 'stream.stats': 0 };
   bridge.on('state', () => { events.state++; });
@@ -284,7 +284,7 @@ LR"JS(
   await sleep(300);
   await bridge.call('dev.report', { results: results.map((r) => ({ name: r.name, cmd: r.cmd, expect: r.expect, got: r.got, pass: r.pass, detail: r.detail || '' })), events });
 })().catch((e) => {
-  import('https://psremote.app/js/bridge.js').then((b) => b.call('dev.report', { fatal: String((e && e.stack) || e) }));
+  import('https://distalink.app/js/bridge.js').then((b) => b.call('dev.report', { fatal: String((e && e.stack) || e) }));
 });
 )JS";
 

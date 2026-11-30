@@ -25,7 +25,7 @@ constexpr int kSmallestSide = 16;
 constexpr int kHalfSizeFromWidth = 1280;
 /// Everything that can be tuned, as numbers. The defaults are what the
 /// application uses; a test run can replace any of them through the
-/// PSREMOTE_MOTION environment variable ("name=value;name=value").
+/// DISTALINK_MOTION environment variable ("name=value;name=value").
 struct Tuning
 {
 	float coarseIterations = 3; // on the three smallest levels
@@ -107,7 +107,7 @@ Tuning LoadTuning()
 	Tuning tuning;
 	char text[2048];
 	size_t length = 0;
-	if(getenv_s(&length, text, sizeof(text), "PSREMOTE_MOTION") != 0 || length == 0)
+	if(getenv_s(&length, text, sizeof(text), "DISTALINK_MOTION") != 0 || length == 0)
 		return tuning;
 	struct Field
 	{

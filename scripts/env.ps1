@@ -16,7 +16,7 @@ $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Compon
 if (-not $vsPath) {
     throw 'No Visual Studio installation with the MSVC x64 toolset was found.'
 }
-$env:PSREMOTE_VS = $vsPath
+$env:DISTALINK_VS = $vsPath
 
 $cmakeBin = Join-Path $vsPath 'Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin'
 $ninjaBin = Join-Path $vsPath 'Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja'
@@ -24,20 +24,20 @@ foreach ($p in @($cmakeBin, $ninjaBin)) {
     if (-not (Test-Path $p)) { throw "Missing Visual Studio component: $p" }
 }
 # Absolute paths, so PATH changes (MinGW) can never swap these tools.
-$env:PSREMOTE_CMAKE = Join-Path $cmakeBin 'cmake.exe'
-$env:PSREMOTE_NINJA = Join-Path $ninjaBin 'ninja.exe'
+$env:DISTALINK_CMAKE = Join-Path $cmakeBin 'cmake.exe'
+$env:DISTALINK_NINJA = Join-Path $ninjaBin 'ninja.exe'
 
 $env:VCPKG_ROOT = Join-Path $vsPath 'VC\vcpkg'
-$env:PSREMOTE_VCPKG = Join-Path $env:VCPKG_ROOT 'vcpkg.exe'
-if (-not (Test-Path $env:PSREMOTE_VCPKG)) {
+$env:DISTALINK_VCPKG = Join-Path $env:VCPKG_ROOT 'vcpkg.exe'
+if (-not (Test-Path $env:DISTALINK_VCPKG)) {
     throw 'The vcpkg component of Visual Studio is missing.'
 }
 
 $msvcTools = Get-ChildItem (Join-Path $vsPath 'VC\Tools\MSVC') -Directory | Sort-Object Name -Descending | Select-Object -First 1
 if (-not $msvcTools) { throw 'No MSVC toolset found.' }
-$env:PSREMOTE_LIBEXE = Join-Path $msvcTools.FullName 'bin\Hostx64\x64\lib.exe'
+$env:DISTALINK_LIBEXE = Join-Path $msvcTools.FullName 'bin\Hostx64\x64\lib.exe'
 
-if (-not $NoMsvc -and -not $env:PSREMOTE_MSVC_LOADED) {
+if (-not $NoMsvc -and -not $env:DISTALINK_MSVC_LOADED) {
     $vcvars = Join-Path $vsPath 'VC\Auxiliary\Build\vcvars64.bat'
     if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found at $vcvars" }
 
@@ -56,7 +56,7 @@ if (-not $NoMsvc -and -not $env:PSREMOTE_MSVC_LOADED) {
     # out in the same encoding, whichever shell started the build, or Ninja
     # stops recognising them and loses track of header dependencies.
     & chcp.com 65001 | Out-Null
-    $env:PSREMOTE_MSVC_LOADED = '1'
+    $env:DISTALINK_MSVC_LOADED = '1'
 }
 
 # Project layout. Sources stay in the repository; everything that gets built
@@ -67,15 +67,15 @@ if (-not $NoMsvc -and -not $env:PSREMOTE_MSVC_LOADED) {
 # packages (the Claude desktop app is one) each get a private copy of AppData,
 # so a build started from one of them would be invisible to a build started
 # from the Explorer, and everything would be compiled twice.
-# Set PSREMOTE_BUILD_ROOT to put it elsewhere.
-$env:PSREMOTE_REPO = Split-Path -Parent $PSScriptRoot
-if (-not $env:PSREMOTE_BUILD_ROOT) {
-    $env:PSREMOTE_BUILD_ROOT = Join-Path $env:SystemDrive 'PSRemoteBuild'
+# Set DISTALINK_BUILD_ROOT to put it elsewhere.
+$env:DISTALINK_REPO = Split-Path -Parent $PSScriptRoot
+if (-not $env:DISTALINK_BUILD_ROOT) {
+    $env:DISTALINK_BUILD_ROOT = Join-Path $env:SystemDrive 'DistalinkBuild'
 }
-if (-not (Test-Path $env:PSREMOTE_BUILD_ROOT)) {
-    New-Item -ItemType Directory -Force $env:PSREMOTE_BUILD_ROOT | Out-Null
+if (-not (Test-Path $env:DISTALINK_BUILD_ROOT)) {
+    New-Item -ItemType Directory -Force $env:DISTALINK_BUILD_ROOT | Out-Null
 }
 # The compiled libraries vcpkg keeps for reuse go there too, for the same reason.
-$vcpkgCache = Join-Path $env:PSREMOTE_BUILD_ROOT 'vcpkg_cache'
+$vcpkgCache = Join-Path $env:DISTALINK_BUILD_ROOT 'vcpkg_cache'
 if (-not (Test-Path $vcpkgCache)) { New-Item -ItemType Directory -Force $vcpkgCache | Out-Null }
 $env:VCPKG_DEFAULT_BINARY_CACHE = $vcpkgCache

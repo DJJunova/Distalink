@@ -7,7 +7,7 @@ index 47f0061..c0e9d10 100644
  }
  
 -#define UNIT_SLOTS_MAX 512
-+// PSRemote: what the protocol itself can describe, instead of 512. The packet header
++// Distalink: what the protocol itself can describe, instead of 512. The packet header
 +// has 11 bits for the number of units of a picture (0x800 at most, about 1.4 kB each),
 +// and one slot is always kept for error correction. With 512, any picture above
 +// roughly 700 kB was refused as a whole: at a very high bitrate that is first of all
@@ -25,7 +25,7 @@ index 9916009..a130c3f 100644
  // VERY similar to SCTP, see RFC 4960
  
  #define TAKION_A_RWND 0x19000
-+// PSRemote: the size asked for the socket's own receive buffer. It used to be the
++// Distalink: the size asked for the socket's own receive buffer. It used to be the
 +// window announced to the console (TAKION_A_RWND, a value of the protocol): about
 +// 100 kB, room for 72 packets. The thread that reads the socket also assembles and
 +// decodes the pictures: late by 10 ms, it lost packets of a 100 Mbit/s stream; late
@@ -40,7 +40,7 @@ index 9916009..a130c3f 100644
  static void takion_handle_packet_av(ChiakiTakion *takion, uint8_t base_type, uint8_t *buf, size_t buf_size);
  static ChiakiErrorCode takion_read_extra_sock_messages(ChiakiTakion *takion);
  
-+// PSRemote: gives the socket a receive buffer sized for the stream rather than for
++// Distalink: gives the socket a receive buffer sized for the stream rather than for
 +// the announced window (see TAKION_SOCKET_RCVBUF). Should the system refuse the
 +// large size, the size used so far is asked for instead. Returns a negative value
 +// only when both were refused.

@@ -294,7 +294,7 @@
               "help": { "fr": "Là où le son de la console est joué. « Par défaut du système » suit le choix de Windows.", "en": "Where the console's sound is played. \"System default\" follows Windows' choice." } },
             { "key": "audio.volume", "type": "int", "default": 100, "min": 0, "max": 150, "step": 1, "unit": "%", "live": true,
               "label": { "fr": "Volume", "en": "Volume" },
-              "help": { "fr": "Le volume du jeu dans PSRemote. Au-delà de 100 %, le son est amplifié.", "en": "The game's volume in PSRemote. Above 100% the sound is amplified." } },
+              "help": { "fr": "Le volume du jeu dans Distalink. Au-delà de 100 %, le son est amplifié.", "en": "The game's volume in Distalink. Above 100% the sound is amplified." } },
             { "key": "audio.bufferMs", "type": "int", "default": 20, "min": 20, "max": 200, "step": 5, "unit": "ms", "live": true, "advanced": true,
               "label": { "fr": "Tampon audio", "en": "Audio buffer" },
               "help": { "fr": "Plus petit = moins de retard, mais des craquements si le réseau est irrégulier.", "en": "Smaller = less delay, but crackling if the network is irregular." } },
@@ -438,10 +438,10 @@
           "items": [
             { "key": "session.wakeOnConnect", "type": "bool", "default": true,
               "label": { "fr": "Réveiller la console si elle est en veille", "en": "Wake the console if it is in rest mode" },
-              "help": { "fr": "PSRemote allume la console en mode repos avant de s'y connecter.", "en": "PSRemote wakes a console in rest mode before connecting to it." } },
+              "help": { "fr": "Distalink allume la console en mode repos avant de s'y connecter.", "en": "Distalink wakes a console in rest mode before connecting to it." } },
             { "key": "session.autoConnect", "type": "bool", "default": false,
               "label": { "fr": "Se connecter à la console épinglée au lancement", "en": "Connect to the pinned console at launch" },
-              "help": { "fr": "À l'ouverture de PSRemote, le flux démarre tout seul vers la console épinglée (page Consoles).", "en": "When PSRemote opens, the stream starts by itself to the pinned console (Consoles page)." } },
+              "help": { "fr": "À l'ouverture de Distalink, le flux démarre tout seul vers la console épinglée (page Consoles).", "en": "When Distalink opens, the stream starts by itself to the pinned console (Consoles page)." } },
             { "key": "session.onDisconnect", "type": "enum", "default": "ask",
               "label": { "fr": "Quand tu quittes le flux", "en": "When you leave the stream" },
               "help": { "fr": "Ce que devient la console à la fin de la session.", "en": "What happens to the console when the session ends." },
@@ -466,7 +466,7 @@
           "items": [
             { "key": "net.autoReconnect", "type": "bool", "default": true,
               "label": { "fr": "Reconnexion automatique après une coupure", "en": "Reconnect automatically after a drop" },
-              "help": { "fr": "Après une coupure du réseau, PSRemote relance le flux tout seul.", "en": "After a network drop PSRemote restarts the stream by itself." } },
+              "help": { "fr": "Après une coupure du réseau, Distalink relance le flux tout seul.", "en": "After a network drop Distalink restarts the stream by itself." } },
             { "key": "net.reconnectAttempts", "type": "int", "default": 5, "min": 1, "max": 20, "step": 1, "requires": { "net.autoReconnect": [true] }, "advanced": true, "label": { "fr": "Nombre d'essais", "en": "Number of attempts" } },
             { "key": "net.qualityFallback", "type": "enum", "default": "ask", "advanced": true,
               "label": { "fr": "Si le réseau reste instable", "en": "If the network stays unstable" },
@@ -537,9 +537,9 @@
           "id": "files",
           "label": { "fr": "Fichiers", "en": "Files" },
           "items": [
-            { "key": "capture.folder", "type": "path", "default": "", "placeholder": { "fr": "Images\\PSRemote", "en": "Pictures\\PSRemote" },
+            { "key": "capture.folder", "type": "path", "default": "", "placeholder": { "fr": "Images\\Distalink", "en": "Pictures\\Distalink" },
               "label": { "fr": "Dossier des captures", "en": "Captures folder" },
-              "help": { "fr": "Là où les captures d'écran sont enregistrées. Vide : le dossier Images\\PSRemote.", "en": "Where screenshots are saved. Empty: the Pictures\\PSRemote folder." } },
+              "help": { "fr": "Là où les captures d'écran sont enregistrées. Vide : le dossier Images\\Distalink.", "en": "Where screenshots are saved. Empty: the Pictures\\Distalink folder." } },
             { "key": "capture.screenshotFormat", "type": "enum", "default": "png", "advanced": true,
               "label": { "fr": "Format des captures d'écran", "en": "Screenshot format" },
               "options": [
@@ -595,7 +595,7 @@
                 { "value": "fr", "label": { "fr": "Français", "en": "Français" } },
                 { "value": "en", "label": { "fr": "English", "en": "English" } }
               ] },
-            { "key": "system.launchAtLogin", "type": "bool", "default": false, "label": { "fr": "Lancer PSRemote au démarrage de Windows", "en": "Start PSRemote with Windows" } },
+            { "key": "system.launchAtLogin", "type": "bool", "default": false, "label": { "fr": "Lancer Distalink au démarrage de Windows", "en": "Start Distalink with Windows" } },
             { "key": "system.streamerMode", "type": "bool", "default": false, "live": true, "advanced": true,
               "label": { "fr": "Mode diffusion : masquer les informations sensibles", "en": "Streamer mode: hide sensitive information" },
               "help": { "fr": "Les adresses IP, les identifiants des consoles et le nom du réseau Wi-Fi sont remplacés par des points dans l'interface. À activer avant de partager ton écran.", "en": "IP addresses, console identifiers and the Wi-Fi network name are replaced by dots in the interface. Turn it on before sharing your screen." } }
@@ -618,7 +618,7 @@
               "help": { "fr": "Les adresses IP, les identifiants des consoles et ceux du compte sont remplacés avant d'être écrits : le journal peut alors être partagé sans crainte.", "en": "IP addresses, console identifiers and account identifiers are replaced before being written: the log can then be shared safely." } },
             { "key": "system.gpu", "type": "device", "deviceKind": "gpu", "default": "",
               "label": { "fr": "Carte graphique utilisée", "en": "Graphics card used" },
-              "help": { "fr": "Pour les PC qui en ont plusieurs. Le changement s'applique au prochain lancement de PSRemote.", "en": "For PCs that have several. The change applies the next time PSRemote starts." } }
+              "help": { "fr": "Pour les PC qui en ont plusieurs. Le changement s'applique au prochain lancement de Distalink.", "en": "For PCs that have several. The change applies the next time Distalink starts." } }
           ]
         }
       ]

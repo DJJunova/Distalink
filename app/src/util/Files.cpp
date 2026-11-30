@@ -97,7 +97,7 @@ std::string ProtectToBase64(const uint8_t *data, size_t size)
 {
 	DATA_BLOB input{ static_cast<DWORD>(size), const_cast<BYTE *>(data) };
 	DATA_BLOB output{};
-	if(!CryptProtectData(&input, L"PSRemote", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output))
+	if(!CryptProtectData(&input, L"Distalink", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &output))
 		return {};
 	std::string text = Base64Encode(output.pbData, output.cbData);
 	LocalFree(output.pbData);

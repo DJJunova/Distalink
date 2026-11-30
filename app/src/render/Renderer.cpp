@@ -508,7 +508,7 @@ bool Renderer::RequestStreamGraphics()
 
 void Renderer::ThreadMain()
 {
-	SetThreadDescription(GetCurrentThread(), L"PSRemote render");
+	SetThreadDescription(GetCurrentThread(), L"Distalink render");
 	DWORD taskIndex = 0;
 	HANDLE mmcss = AvSetMmThreadCharacteristicsW(L"Games", &taskIndex);
 

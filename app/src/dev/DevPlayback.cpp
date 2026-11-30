@@ -134,7 +134,7 @@ void DevPlayback::Stop()
 
 void DevPlayback::Run(int fps)
 {
-	SetThreadDescription(GetCurrentThread(), L"PSRemote dev playback");
+	SetThreadDescription(GetCurrentThread(), L"Distalink dev playback");
 	using clock = std::chrono::steady_clock;
 	const auto interval = std::chrono::nanoseconds(1000000000LL / (fps > 0 ? fps : 60));
 	auto next = clock::now();

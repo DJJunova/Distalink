@@ -1,5 +1,5 @@
 /*
- * PSRemote core -- minimal blocking HTTPS client on top of the libcurl that the
+ * Distalink core -- minimal blocking HTTPS client on top of the libcurl that the
  * protocol library already links (Schannel, Windows certificate store).
  * Used by the application for the PSN sign-in token exchange.
  *

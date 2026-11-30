@@ -1,4 +1,4 @@
-# Development helper: runs the freshly built PSRemote.exe from the build folder
+# Development helper: runs the freshly built Distalink.exe from the build folder
 # with the interface taken from the repository and its data kept in a scratch
 # folder, so a test never touches the real settings. Extra arguments go to the
 # program (see the list at the top of app\src\main.cpp).
@@ -17,16 +17,16 @@ param(
 
 . (Join-Path $PSScriptRoot 'env.ps1') -NoMsvc
 
-$exe = Join-Path $env:PSREMOTE_BUILD_ROOT "app_build\$Config\PSRemote.exe"
+$exe = Join-Path $env:DISTALINK_BUILD_ROOT "app_build\$Config\Distalink.exe"
 if (-not (Test-Path $exe)) {
-    Write-Host 'PSRemote.exe is not built yet: run scripts\build-app.ps1 first.'
+    Write-Host 'Distalink.exe is not built yet: run scripts\build-app.ps1 first.'
     exit 1
 }
-if (-not $Data) { $Data = Join-Path $env:PSREMOTE_BUILD_ROOT 'dev-data' }
+if (-not $Data) { $Data = Join-Path $env:DISTALINK_BUILD_ROOT 'dev-data' }
 New-Item -ItemType Directory -Force $Data | Out-Null
 
-$env:PSREMOTE_DATA_DIR = $Data
-$env:PSREMOTE_UI_DIR = Join-Path $env:PSREMOTE_REPO 'ui'
+$env:DISTALINK_DATA_DIR = $Data
+$env:DISTALINK_UI_DIR = Join-Path $env:DISTALINK_REPO 'ui'
 
 $arguments = @()
 if ($ProgramArgs) { $arguments = $ProgramArgs | Where-Object { $_ -ne '--' } }

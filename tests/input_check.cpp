@@ -102,7 +102,7 @@ void CheckInput()
 	pad.type = SDL_JOYSTICK_TYPE_GAMEPAD;
 	pad.naxes = SDL_GAMEPAD_AXIS_COUNT;
 	pad.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
-	pad.name = "PSRemote input check";
+	pad.name = "Distalink input check";
 	const SDL_JoystickID id = SDL_AttachVirtualJoystick(&pad);
 	Check(id && SDL_IsGamepad(id), "Failed to attach virtual gamepad");
 	WaitForController(hub, id);

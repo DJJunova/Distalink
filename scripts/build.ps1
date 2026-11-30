@@ -1,8 +1,8 @@
-# Builds everything and assembles the application in dist\PSRemote:
+# Builds everything and assembles the application in dist\Distalink:
 #
 #   1. third-party sources          (scripts\fetch-deps.ps1, only what is missing)
-#   2. psremote_core.dll            (scripts\build-core.ps1, GCC from MSYS2)
-#   3. PSRemote.exe + interface     (scripts\build-app.ps1, MSVC)
+#   2. distalink_core.dll            (scripts\build-core.ps1, GCC from MSYS2)
+#   3. Distalink.exe + interface     (scripts\build-app.ps1, MSVC)
 #
 #   .\scripts\build.ps1 [-Config RelWithDebInfo|Release|Debug] [-Clean] [-NoNvidia]
 #
@@ -45,6 +45,6 @@ Invoke-Step 'fetch-deps.ps1' $fetch
 Invoke-Step 'build-core.ps1' $common
 Invoke-Step 'build-app.ps1' $app
 
-$dist = Join-Path (Split-Path -Parent $scripts) 'dist\PSRemote'
+$dist = Join-Path (Split-Path -Parent $scripts) 'dist\Distalink'
 Write-Host ''
-Write-Host "PSRemote is ready: $dist\PSRemote.exe"
+Write-Host "Distalink is ready: $dist\Distalink.exe"

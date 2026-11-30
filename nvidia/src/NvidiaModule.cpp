@@ -1,11 +1,11 @@
-// psremote_nvidia.dll -- everything PSRemote does with NVIDIA's RTX SDKs:
+// distalink_nvidia.dll -- everything Distalink does with NVIDIA's RTX SDKs:
 //
 //  - RTX Video Super Resolution (RTX Video SDK), made for compressed video: the
-//    quality level is chosen by PSRemote and the result does not depend on a
+//    quality level is chosen by Distalink and the result does not depend on a
 //    switch in the NVIDIA app;
 //  - RTX Video HDR (RTX Video SDK): an SDR picture turned into an HDR one;
 //  - DLSS Super Resolution (DLSS SDK), made for games that hand it motion
-//    vectors: used with motion PSRemote estimates from the video itself.
+//    vectors: used with motion Distalink estimates from the video itself.
 //
 // Each part is built only when its SDK is there (PSR_HAVE_RTX_VIDEO,
 // PSR_HAVE_DLSS); otherwise the module reports it as not available.
@@ -40,7 +40,7 @@
 
 namespace {
 
-// Identifies PSRemote to NGX when no NVIDIA-assigned id is used.
+// Identifies Distalink to NGX when no NVIDIA-assigned id is used.
 constexpr char kProjectId[] = "7c1f4f8e-3b0a-4d5c-9c0e-5a6b1d2e9f41";
 
 // ------------------------------------------------------------------------- log
@@ -728,11 +728,11 @@ void ReleaseDlss(PsrNvContext *context)
 }
 
 #if defined(PSR_HAVE_DLSS) && defined(PSR_HAVE_RTX_VIDEO)
-constexpr char kDescription[] = "PSRemote NVIDIA module " PSR_VERSION ": DLSS SDK, RTX Video SDK";
+constexpr char kDescription[] = "Distalink NVIDIA module " PSR_VERSION ": DLSS SDK, RTX Video SDK";
 #elif defined(PSR_HAVE_DLSS)
-constexpr char kDescription[] = "PSRemote NVIDIA module " PSR_VERSION ": DLSS SDK";
+constexpr char kDescription[] = "Distalink NVIDIA module " PSR_VERSION ": DLSS SDK";
 #else
-constexpr char kDescription[] = "PSRemote NVIDIA module " PSR_VERSION ": RTX Video SDK";
+constexpr char kDescription[] = "Distalink NVIDIA module " PSR_VERSION ": RTX Video SDK";
 #endif
 
 constexpr PsrNvidiaApi kApi = {

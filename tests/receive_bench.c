@@ -295,7 +295,7 @@ static double thread_cpu_ms(HANDLE thread)
 /// lossy: one picture out of four loses two of its source packets on the way;
 /// the error correction units repair it, after the transport has waited for the
 /// missing packets as long as it does (16 ms).
-/// former: read the socket the way the library did before PSRemote's change
+/// former: read the socket the way the library did before Distalink's change
 /// (an event created and destroyed for every packet), to compare.
 static void run_stream(ChiakiLog *log, double mbit, int pictures, int spacing_us, int busy_us, bool lossy, bool former)
 {

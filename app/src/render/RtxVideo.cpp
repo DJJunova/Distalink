@@ -11,7 +11,7 @@ namespace psr {
 
 namespace {
 
-/// <program folder>\nvidia\psremote_nvidia.dll; empty when the program's own path is unknown.
+/// <program folder>\nvidia\distalink_nvidia.dll; empty when the program's own path is unknown.
 std::filesystem::path ModulePath()
 {
 	std::wstring exe(MAX_PATH, L'\0');
@@ -27,7 +27,7 @@ std::filesystem::path ModulePath()
 		}
 		exe.resize(exe.size() * 2);
 	}
-	return std::filesystem::path(exe).parent_path() / L"nvidia" / L"psremote_nvidia.dll";
+	return std::filesystem::path(exe).parent_path() / L"nvidia" / L"distalink_nvidia.dll";
 }
 
 std::once_flag loadOnce;
@@ -72,7 +72,7 @@ const PsrNvidiaApi *LoadModule()
 		{
 			moduleRefused = true;
 			FreeLibrary(module);
-			LogWarn("rtx", "The NVIDIA module installed is not made for this version of PSRemote: install the module of the same version");
+			LogWarn("rtx", "The NVIDIA module installed is not made for this version of Distalink: install the module of the same version");
 			return;
 		}
 		moduleApi = api;

@@ -1,16 +1,16 @@
-; Script Inno Setup pour PSRemote.
+; Script Inno Setup pour Distalink.
 ; Il n'est pas compile depuis ici : creer_installeur.bat le copie (en UTF-8 avec
-; marque d'ordre des octets), avec l'application assemblee dans dist\PSRemote,
+; marque d'ordre des octets), avec l'application assemblee dans dist\Distalink,
 ; dans un dossier sans accents, puis appelle Inno Setup sur cette copie.
 ; Tous les chemins ci-dessous sont donc relatifs a ce dossier de preparation.
 
 ; Version lue dans app\CMakeLists.txt par creer_installeur.bat
 #include "version.iss"
 
-#define MyAppName "PSRemote"
-#define MyAppPublisher "PSRemote"
-#define MyAppExeName "PSRemote.exe"
-#define MyFirewallRule "PSRemote"
+#define MyAppName "Distalink"
+#define MyAppPublisher "Distalink"
+#define MyAppExeName "Distalink.exe"
+#define MyFirewallRule "Distalink"
 
 [Setup]
 ; Identifiant unique de l'application : ne jamais le changer, il relie les mises a jour.
@@ -21,10 +21,14 @@ AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 VersionInfoVersion={#MyAppVersion4}
 DefaultDirName={autopf}\{#MyAppName}
+; Jusqu'a la version 0.2, le programme s'appelait PSRemote et s'installait dans
+; {autopf}\PSRemote : une mise a jour va dans le dossier du nouveau nom, et
+; l'ancien dossier est retire (voir [InstallDelete]).
+UsePreviousAppDir=no
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 ; Icone de l'installeur et de la desinstallation
-SetupIconFile=PSRemote.ico
+SetupIconFile=Distalink.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
 ; Compression maximale
@@ -36,7 +40,7 @@ WizardStyle=modern dynamic
 DisableWelcomePage=no
 ; Nom du fichier installeur genere
 OutputDir=installer_output
-OutputBaseFilename=PSRemote_Setup
+OutputBaseFilename=Distalink_Setup
 ; Droits administrateur : installation dans Program Files et regle de pare-feu
 PrivilegesRequired=admin
 ; Architectures supportees
@@ -45,7 +49,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; Windows 10 version 1809 au minimum (WebView2, Direct3D 11.1)
 MinVersion=10.0.17763
 ; L'application tient ce mutex tant qu'elle tourne : l'installeur demande de la fermer.
-AppMutex=PSRemote.Instance
+AppMutex=Distalink.Instance,PSRemote.Instance
 CloseApplications=yes
 RestartApplications=no
 
@@ -57,14 +61,14 @@ Name: "english"; MessagesFile: "compiler:Default.isl"; InfoBeforeFile: "BEFORE_I
 [CustomMessages]
 french.NetworkGroup=Réseau :
 english.NetworkGroup=Network:
-french.FirewallTask=Autoriser PSRemote à recevoir les réponses de la console sur le réseau local (règle du pare-feu Windows, recommandé)
-english.FirewallTask=Allow PSRemote to receive the console's answers on the local network (Windows Firewall rule, recommended)
+french.FirewallTask=Autoriser Distalink à recevoir les réponses de la console sur le réseau local (règle du pare-feu Windows, recommandé)
+english.FirewallTask=Allow Distalink to receive the console's answers on the local network (Windows Firewall rule, recommended)
 french.FirewallStatus=Ajout de la règle de pare-feu...
 english.FirewallStatus=Adding the firewall rule...
-french.WebView2Missing=PSRemote a besoin du composant Microsoft Edge WebView2 pour afficher son interface, et il n'a pas été trouvé sur ce PC.%n%nOuvrir la page de téléchargement de Microsoft ?
-english.WebView2Missing=PSRemote needs the Microsoft Edge WebView2 component to show its interface, and it was not found on this PC.%n%nOpen Microsoft's download page?
-french.RemoveData=Supprimer aussi tes réglages, tes consoles appairées et ta connexion PlayStation Network ?%n%nChoisis Non pour les retrouver si tu réinstalles PSRemote.
-english.RemoveData=Also delete your settings, paired consoles and PlayStation Network sign-in?%n%nChoose No to find them again if you reinstall PSRemote.
+french.WebView2Missing=Distalink a besoin du composant Microsoft Edge WebView2 pour afficher son interface, et il n'a pas été trouvé sur ce PC.%n%nOuvrir la page de téléchargement de Microsoft ?
+english.WebView2Missing=Distalink needs the Microsoft Edge WebView2 component to show its interface, and it was not found on this PC.%n%nOpen Microsoft's download page?
+french.RemoveData=Supprimer aussi tes réglages, tes consoles appairées et ta connexion PlayStation Network ?%n%nChoisis Non pour les retrouver si tu réinstalles Distalink.
+english.RemoveData=Also delete your settings, paired consoles and PlayStation Network sign-in?%n%nChoose No to find them again if you reinstall Distalink.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkablealone
@@ -79,9 +83,14 @@ Type: filesandordirs; Name: "{app}\licenses"
 ; Jusqu'a la version 0.1, les bibliotheques NVIDIA etaient a cote du programme ;
 ; elles sont maintenant dans le dossier nvidia, avec le module qui s'en sert.
 Type: files; Name: "{app}\nvngx_*.dll"
+; L'installation de PSRemote (ancien nom, jusqu'a la version 0.2) : la meme
+; application, que celle-ci remplace. Seulement si c'est bien elle.
+Type: filesandordirs; Name: "{autopf}\PSRemote"; Check: OldInstallPresent
+Type: files; Name: "{autodesktop}\PSRemote.lnk"
+Type: filesandordirs; Name: "{autoprograms}\PSRemote"
 
 [Files]
-; Tout le contenu de dist\PSRemote (copie dans "app" par creer_installeur.bat),
+; Tout le contenu de dist\Distalink (copie dans "app" par creer_installeur.bat),
 ; sans les symboles de debogage.
 Source: "app\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
 
@@ -94,8 +103,10 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
+; La regle de pare-feu de l'ancien nom pointait vers l'ancien dossier.
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PSRemote"""; Flags: runhidden
 ; Regle de pare-feu : uniquement des paquets UDP venant du reseau local vers
-; PSRemote.exe. C'est ce qui laisse passer la reponse d'une console a la recherche
+; Distalink.exe. C'est ce qui laisse passer la reponse d'une console a la recherche
 ; automatique, y compris sur un reseau que Windows classe "public". L'ancienne
 ; regle est retiree d'abord pour ne jamais en empiler deux.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#MyFirewallRule}"""; Flags: runhidden; Tasks: firewall
@@ -105,11 +116,17 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]
-Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#MyFirewallRule}"""; Flags: runhidden; RunOnceId: "PSRemoteFirewallRule"
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#MyFirewallRule}"""; Flags: runhidden; RunOnceId: "DistalinkFirewallRule"
 
 [Code]
 const
   WebView2ClientKey = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+// PSRemote.exe dans {autopf}\PSRemote : l'installation de l'ancien nom.
+function OldInstallPresent: Boolean;
+begin
+  Result := FileExists(ExpandConstant('{autopf}\PSRemote\PSRemote.exe'));
+end;
 
 function WebView2VersionIn(RootKey: Integer; const SubKey: String): Boolean;
 var
@@ -145,8 +162,8 @@ begin
   begin
     if MsgBox(CustomMessage('RemoveData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
     begin
-      DelTree(ExpandConstant('{userappdata}\PSRemote'), True, True, True);
-      DelTree(ExpandConstant('{localappdata}\PSRemote'), True, True, True);
+      DelTree(ExpandConstant('{userappdata}\Distalink'), True, True, True);
+      DelTree(ExpandConstant('{localappdata}\Distalink'), True, True, True);
     end;
   end;
 end;

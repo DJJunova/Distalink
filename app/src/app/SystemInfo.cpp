@@ -446,12 +446,12 @@ bool SetLaunchAtLogin(bool enabled)
 		wchar_t module[32768];
 		const DWORD length = GetModuleFileNameW(nullptr, module, static_cast<DWORD>(std::size(module)));
 		const std::wstring command = L"\"" + std::wstring(module, length) + L"\"";
-		status = RegSetValueExW(key, L"PSRemote", 0, REG_SZ, reinterpret_cast<const BYTE *>(command.c_str()),
+		status = RegSetValueExW(key, L"Distalink", 0, REG_SZ, reinterpret_cast<const BYTE *>(command.c_str()),
 				static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t)));
 	}
 	else
 	{
-		status = RegDeleteValueW(key, L"PSRemote");
+		status = RegDeleteValueW(key, L"Distalink");
 		if(status == ERROR_FILE_NOT_FOUND)
 			status = ERROR_SUCCESS;
 	}

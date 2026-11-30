@@ -32,14 +32,14 @@ struct DlssFrame
 };
 
 /// NVIDIA's AI upscalers -- RTX Video Super Resolution driven directly, RTX
-/// Video HDR and DLSS Super Resolution -- through PSRemote's optional NVIDIA
+/// Video HDR and DLSS Super Resolution -- through Distalink's optional NVIDIA
 /// module (nvidia/include/psr_nvidia.h).
 ///
-/// PSRemote itself contains no NVIDIA code: the module, psremote_nvidia.dll in
+/// Distalink itself contains no NVIDIA code: the module, distalink_nvidia.dll in
 /// the "nvidia" folder next to the program, holds it. It is there in builds made
 /// with NVIDIA's SDKs, or once it has been installed separately; without it,
 /// every feature here reports "not available" and the driver's super resolution
-/// and PSRemote's own filters remain.
+/// and Distalink's own filters remain.
 /// All calls: render thread, with the Direct3D device lock held.
 class RtxVideo
 {
@@ -52,7 +52,7 @@ public:
 	/// Whether the module file is there (nothing is loaded by this).
 	static bool ModuleInstalled();
 	/// "missing", "installed", or "incompatible" (there, but not made for this
-	/// version of PSRemote, or it could not be loaded).
+	/// version of Distalink, or it could not be loaded).
 	static const char *ModuleState();
 
 	/// Loads the module (once per run) and starts NVIDIA NGX on this device.

@@ -1,9 +1,9 @@
-"""Draws the PSRemote icon and writes it as a Windows .ico holding every usual size.
+"""Draws the Distalink icon and writes it as a Windows .ico holding every usual size.
 
 The mark: an indigo tile, a white controller (a capsule with a cross and two
 buttons) and two arcs above it for the remote link.
 
-    python tools/make_icon.py app/res/PSRemote.ico [preview.png]
+    python tools/make_icon.py app/res/Distalink.ico [preview.png]
 
 Pure standard library: the shapes are distance fields sampled several times per
 pixel, so the edges are smooth at every size. The geometry is the one of the

@@ -434,7 +434,7 @@ export function StreamView() {
           always=${settings['display.streamButtons'] === 'always'}
           fullscreen=${stream.fullscreen === true}
           maximized=${!!app && app.maximized === true}
-          title=${cons ? cons.name : 'PSRemote'}
+          title=${cons ? cons.name : 'Distalink'}
           onLeave=${() => disconnectFlow(settings)}
           onShown=${setWinbar}
         />`

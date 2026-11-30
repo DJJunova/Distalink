@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
   - name: Questions and ideas
-    url: https://github.com/DJJunova/PSRemote/discussions
+    url: https://github.com/DJJunova/Distalink/discussions
     about: Ask a question or share an idea in Discussions.
   - name: Security problem
-    url: https://github.com/DJJunova/PSRemote/security/advisories/new
+    url: https://github.com/DJJunova/Distalink/security/advisories/new
     about: Report a vulnerability privately, never in a public issue.

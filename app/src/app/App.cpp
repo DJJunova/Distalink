@@ -21,7 +21,7 @@ App *g_app = nullptr;
 constexpr UINT_PTR kTickTimer = 1;
 constexpr UINT kTickMs = 100;
 constexpr UINT kIdleTickMs = 1000;
-constexpr wchar_t kCapturesHost[] = L"captures.psremote.app";
+constexpr wchar_t kCapturesHost[] = L"captures.distalink.app";
 constexpr char kHomePlacement[] = "host.windowPlacement";
 constexpr char kStreamPlacement[] = "host.streamWindowPlacement";
 
@@ -116,7 +116,7 @@ App::~App()
 void App::Fatal(const std::wstring &message)
 {
 	LogError("app", "{}", Narrow(message));
-	MessageBoxW(nullptr, message.c_str(), L"PSRemote", MB_ICONERROR | MB_OK);
+	MessageBoxW(nullptr, message.c_str(), L"Distalink", MB_ICONERROR | MB_OK);
 }
 
 bool App::Init(int showCommand)
@@ -125,7 +125,7 @@ bool App::Init(int showCommand)
 	const auto schema = Paths::UiDir() / L"data" / L"settings.schema.json";
 	if(!settings_.Load(schema, Paths::ConfigDir() / L"settings.json", error))
 	{
-		Fatal(L"PSRemote ne trouve pas ses fichiers d'interface.\n\n" + schema.wstring() + L"\n\n" + Widen(error));
+		Fatal(L"Distalink ne trouve pas ses fichiers d'interface.\n\n" + schema.wstring() + L"\n\n" + Widen(error));
 		return false;
 	}
 	SetLanguage(settings_.GetString("system.language"));
@@ -169,8 +169,8 @@ bool App::Init(int showCommand)
 	const uint32_t sizes[] = PSR_LAYOUT_SIZES;
 	if(psr_core_abi_version() != PSR_CORE_ABI_VERSION || psr_core_check_layout(sizes, std::size(sizes)) != 0)
 	{
-		Fatal(Widen(Tr("psremote_core.dll ne correspond pas à cette version de PSRemote. Réinstalle l'application.",
-				"psremote_core.dll does not match this version of PSRemote. Reinstall the application.")));
+		Fatal(Widen(Tr("distalink_core.dll ne correspond pas à cette version de Distalink. Réinstalle l'application.",
+				"distalink_core.dll does not match this version of Distalink. Reinstall the application.")));
 		return false;
 	}
 	if(psr_core_init(CoreLog, nullptr, PSR_LOG_ERROR | PSR_LOG_WARNING | PSR_LOG_INFO) != 0)
@@ -650,9 +650,9 @@ void App::OnSlowTick(int64_t now)
 	{
 		storageWarned_ = true;
 		Toast("error", Tr("Les réglages ou les consoles enregistrés n'ont pas pu être lus (fichier tenu par un autre programme ?). "
-						   "Rien ne sera enregistré cette fois, pour ne pas les écraser : ferme PSRemote puis relance-le.",
+						   "Rien ne sera enregistré cette fois, pour ne pas les écraser : ferme Distalink puis relance-le.",
 								"The saved settings or consoles could not be read (file held by another program?). Nothing will be "
-								"saved this time, so as not to overwrite them: close PSRemote and start it again."));
+								"saved this time, so as not to overwrite them: close Distalink and start it again."));
 	}
 
 	// Saved consoles that nothing confirmed a few seconds after start-up are offline.
@@ -1110,7 +1110,7 @@ json App::SliceJson(std::string_view slice)
 
 json App::AppJson() const
 {
-	return { { "name", "PSRemote" },
+	return { { "name", "Distalink" },
 		{ "version", PSR_VERSION },
 		{ "protocol", psr_core_protocol_version() },
 		{ "firstRun", settings_.FirstRun() },

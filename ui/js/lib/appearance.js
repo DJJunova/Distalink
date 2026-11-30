@@ -362,7 +362,7 @@ export function setConsoleStyle(id, style) {
 // ------------------------------------------------------------------ export / import / reset
 export function exportAppearance() {
   return {
-    kind: 'psremote.appearance',
+    kind: 'distalink.appearance',
     version: 1,
     exportedAt: new Date().toISOString(),
     appearance: getAppearance(),
@@ -374,7 +374,7 @@ export function exportAppearance() {
 
 /** Validates an exported file and applies it. Throws Error("format") when it is not one. */
 export function importAppearance(data) {
-  if (!data || typeof data !== 'object' || data.kind !== 'psremote.appearance' || typeof data.appearance !== 'object') {
+  if (!data || typeof data !== 'object' || data.kind !== 'distalink.appearance' || typeof data.appearance !== 'object') {
     throw new Error('format');
   }
   setPref(APPEARANCE_KEY, sanitizeAppearance(data.appearance));

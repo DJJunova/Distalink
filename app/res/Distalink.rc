@@ -1,9 +1,9 @@
-// Icon and version information for PSRemote.exe. ASCII only.
+// Icon and version information for Distalink.exe. ASCII only.
 #include <winver.h>
 
 // The lowest icon id is the one Windows shows for the executable.
 // Drawn by tools/make_icon.py.
-1 ICON "PSRemote.ico"
+1 ICON "Distalink.ico"
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 0,2,0,0
@@ -18,12 +18,12 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "PSRemote"
-            VALUE "ProductName", "PSRemote"
-            VALUE "FileVersion", "0.2.0"
-            VALUE "ProductVersion", "0.2.0"
-            VALUE "InternalName", "PSRemote"
-            VALUE "OriginalFilename", "PSRemote.exe"
+            VALUE "FileDescription", "Distalink"
+            VALUE "ProductName", "Distalink"
+            VALUE "FileVersion", "0.3.0"
+            VALUE "ProductVersion", "0.3.0"
+            VALUE "InternalName", "Distalink"
+            VALUE "OriginalFilename", "Distalink.exe"
             VALUE "LegalCopyright", "AGPL-3.0-only. Remote Play protocol by the chiaki-ng project."
         END
     END

@@ -1,11 +1,11 @@
-# Builds PSRemote.exe with MSVC against the vcpkg dependencies and the already
-# built psremote_core, then assembles a runnable folder in dist\PSRemote.
+# Builds Distalink.exe with MSVC against the vcpkg dependencies and the already
+# built distalink_core, then assembles a runnable folder in dist\Distalink.
 #
 #   .\scripts\build-app.ps1 [-Config RelWithDebInfo|Release|Debug] [-Clean] [-NoStage] [-NoNvidia]
 #
 # -NoNvidia makes a build that can be redistributed: the NVIDIA SDKs are left
 # out even when they are in third_party\nvidia, the build has its own folder
-# (the everyday one is left as it is), dist\PSRemote is assembled from an empty
+# (the everyday one is left as it is), dist\Distalink is assembled from an empty
 # folder, and interface files kept out of the published sources (.gitignore)
 # stay out of it.
 #
@@ -21,8 +21,8 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')
 
-$repo = $env:PSREMOTE_REPO
-$buildRoot = $env:PSREMOTE_BUILD_ROOT
+$repo = $env:DISTALINK_REPO
+$buildRoot = $env:DISTALINK_BUILD_ROOT
 
 function Invoke-Native {
     param([string]$What, [scriptblock]$Command)
@@ -35,15 +35,15 @@ function ConvertTo-CMakePath([string]$Path) { return $Path -replace '\\', '/' }
 $installed = Join-Path $buildRoot 'vcpkg_installed'
 Write-Host '== Installing application dependencies (vcpkg, x64-windows-static-md)'
 Invoke-Native 'vcpkg install' {
-    & $env:PSREMOTE_VCPKG install "--x-manifest-root=$repo" "--x-install-root=$installed" --triplet x64-windows-static-md
+    & $env:DISTALINK_VCPKG install "--x-manifest-root=$repo" "--x-install-root=$installed" --triplet x64-windows-static-md
 }
 
 $coreDir = Join-Path $buildRoot "core_out\$Config"
-if (-not (Test-Path (Join-Path $coreDir 'psremote_core.lib'))) {
+if (-not (Test-Path (Join-Path $coreDir 'distalink_core.lib'))) {
     $coreDir = Join-Path $buildRoot 'core_out\RelWithDebInfo'
 }
-if (-not (Test-Path (Join-Path $coreDir 'psremote_core.lib'))) {
-    throw 'psremote_core is not built yet. Run scripts\build-core.ps1 first.'
+if (-not (Test-Path (Join-Path $coreDir 'distalink_core.lib'))) {
+    throw 'distalink_core is not built yet. Run scripts\build-core.ps1 first.'
 }
 
 $buildName = $Config
@@ -53,10 +53,10 @@ $nvidiaSdks = 'ON'
 if ($NoNvidia) { $nvidiaSdks = 'OFF' }
 if ($Clean -and (Test-Path $buildDir)) { Remove-Item -Recurse -Force $buildDir }
 
-Write-Host "== Configuring PSRemote ($Config)"
+Write-Host "== Configuring Distalink ($Config)"
 Invoke-Native 'cmake configure' {
-    & $env:PSREMOTE_CMAKE -Wno-dev -S (Join-Path $repo 'app') -B $buildDir -G Ninja `
-        "-DCMAKE_MAKE_PROGRAM=$(ConvertTo-CMakePath $env:PSREMOTE_NINJA)" `
+    & $env:DISTALINK_CMAKE -Wno-dev -S (Join-Path $repo 'app') -B $buildDir -G Ninja `
+        "-DCMAKE_MAKE_PROGRAM=$(ConvertTo-CMakePath $env:DISTALINK_NINJA)" `
         "-DCMAKE_BUILD_TYPE=$Config" `
         "-DCMAKE_TOOLCHAIN_FILE=$(ConvertTo-CMakePath (Join-Path $env:VCPKG_ROOT 'scripts\buildsystems\vcpkg.cmake'))" `
         -DVCPKG_TARGET_TRIPLET=x64-windows-static-md `
@@ -67,33 +67,33 @@ Invoke-Native 'cmake configure' {
         "-DPSR_USE_NVIDIA_SDKS=$nvidiaSdks"
 }
 
-Write-Host '== Building PSRemote'
-Invoke-Native 'cmake build' { & $env:PSREMOTE_CMAKE --build $buildDir }
+Write-Host '== Building Distalink'
+Invoke-Native 'cmake build' { & $env:DISTALINK_CMAKE --build $buildDir }
 
-$exe = Join-Path $buildDir 'PSRemote.exe'
+$exe = Join-Path $buildDir 'Distalink.exe'
 if (-not (Test-Path $exe)) { throw "Build did not produce $exe" }
 
 if (-not $NoStage) {
-    $dist = Join-Path $repo 'dist\PSRemote'
+    $dist = Join-Path $repo 'dist\Distalink'
     # A build meant to be shared starts from an empty folder: nothing from an
     # everyday build (NVIDIA libraries, local files) can stay behind in it.
     if ($NoNvidia -and (Test-Path $dist)) { Remove-Item -Recurse -Force $dist }
     New-Item -ItemType Directory -Force $dist | Out-Null
     Copy-Item $exe $dist -Force
-    Copy-Item (Join-Path $buildDir 'psremote_core.dll') $dist -Force
-    $pdb = Join-Path $buildDir 'PSRemote.pdb'
+    Copy-Item (Join-Path $buildDir 'distalink_core.dll') $dist -Force
+    $pdb = Join-Path $buildDir 'Distalink.pdb'
     if (Test-Path $pdb) { Copy-Item $pdb $dist -Force }
     # The NVIDIA module (built when the RTX Video SDK and / or the DLSS SDK were
-    # found): psremote_nvidia.dll and NVIDIA's feature libraries in their own
+    # found): distalink_nvidia.dll and NVIDIA's feature libraries in their own
     # folder, with the two licences that apply to them. What an earlier build
     # left (NVIDIA libraries were once next to the program) is removed first.
     Get-ChildItem $dist -Filter 'nvngx_*.dll' -ErrorAction SilentlyContinue | Remove-Item -Force
     $nvidiaDist = Join-Path $dist 'nvidia'
     if (Test-Path $nvidiaDist) { Remove-Item -Recurse -Force $nvidiaDist }
     $nvidiaBuild = Join-Path $buildDir 'nvidia'
-    if (-not $NoNvidia -and (Test-Path (Join-Path $nvidiaBuild 'psremote_nvidia.dll'))) {
+    if (-not $NoNvidia -and (Test-Path (Join-Path $nvidiaBuild 'distalink_nvidia.dll'))) {
         New-Item -ItemType Directory -Force $nvidiaDist | Out-Null
-        Get-ChildItem $nvidiaBuild -File | Where-Object { $_.Name -eq 'psremote_nvidia.dll' -or $_.Name -like 'nvngx_*.dll' } |
+        Get-ChildItem $nvidiaBuild -File | Where-Object { $_.Name -eq 'distalink_nvidia.dll' -or $_.Name -like 'nvngx_*.dll' } |
             ForEach-Object { Copy-Item $_.FullName $nvidiaDist -Force }
         Copy-Item (Join-Path $repo 'nvidia\LICENSE.txt') (Join-Path $nvidiaDist 'LICENSE.txt') -Force
         # NVIDIA's licence: the DLSS SDK's text covers every RTX SDK; the RTX Video
@@ -111,7 +111,7 @@ if (-not $NoStage) {
 
     # The Visual C++ runtime, next to the executable: the application then
     # starts on a PC where the redistributable was never installed.
-    $redistRoot = Join-Path $env:PSREMOTE_VS 'VC\Redist\MSVC'
+    $redistRoot = Join-Path $env:DISTALINK_VS 'VC\Redist\MSVC'
     $redist = Get-ChildItem $redistRoot -Directory -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -match '^\d' -and (Test-Path (Join-Path $_.FullName 'x64\Microsoft.VC143.CRT')) } |
         Sort-Object Name -Descending | Select-Object -First 1
@@ -160,6 +160,6 @@ if (-not $NoStage) {
         & robocopy $ui (Join-Path $dist 'ui') /MIR /NFL /NDL /NJH /NJS /NP /XF @excluded | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
     }
-    Write-Host "== PSRemote staged in $dist"
+    Write-Host "== Distalink staged in $dist"
 }
 Write-Host "== Build output: $exe"

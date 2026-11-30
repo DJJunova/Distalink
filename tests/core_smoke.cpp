@@ -1,4 +1,4 @@
-// Smoke test for psremote_core.dll, built with MSVC against the GCC-built DLL.
+// Smoke test for distalink_core.dll, built with MSVC against the GCC-built DLL.
 // Checks the ABI (structure layout, calling convention, callbacks from core
 // threads) and runs a short LAN discovery, printing every console that answers.
 //

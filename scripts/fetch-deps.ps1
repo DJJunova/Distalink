@@ -1,7 +1,7 @@
 # Fetches the third-party sources that are not stored in this repository:
 #
 #   third_party\chiaki-ng     the Remote Play protocol library (AGPL-3.0), at the
-#                             exact release PSRemote was written against, with
+#                             exact release Distalink was written against, with
 #                             the patches from patches\chiaki-ng applied
 #   third_party\nvidia\RTXVideoSDK   unpacked from the archive you downloaded
 #                             yourself, when it is present (see LISEZMOI.txt there)

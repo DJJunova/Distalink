@@ -339,8 +339,8 @@ export function registerStreamCommands(core) {
     const pad = (v) => String(v).padStart(2, '0');
     const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad(d.getSeconds())}`;
     const ext = kind === 'video' ? 'mp4' : core.state.settings['capture.screenshotFormat'] === 'jpg' ? 'jpg' : 'png';
-    const name = `PSRemote ${stamp}.${ext}`;
-    const folder = core.state.settings['capture.folder'] || 'D:\\Captures\\PSRemote';
+    const name = `Distalink ${stamp}.${ext}`;
+    const folder = core.state.settings['capture.folder'] || 'D:\\Captures\\Distalink';
     const file = `${folder.replace(/[\\/]+$/, '')}\\${name}`;
     core.captures.unshift({ file, name, kind, sizeBytes, createdAt: d.getTime(), thumbnail: thumbnail(core.captures.length + 1) });
     return file;

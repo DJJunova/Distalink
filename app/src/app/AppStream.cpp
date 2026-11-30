@@ -584,7 +584,7 @@ void App::TakeScreenshot(int64_t replyId)
 	SYSTEMTIME time{};
 	GetLocalTime(&time);
 	const wchar_t *extension = settings_.GetString("capture.screenshotFormat") == "jpg" ? L".jpg" : L".png";
-	const std::wstring base = std::format(L"PSRemote {:04}-{:02}-{:02} {:02}-{:02}-{:02}", time.wYear, time.wMonth, time.wDay, time.wHour,
+	const std::wstring base = std::format(L"Distalink {:04}-{:02}-{:02} {:02}-{:02}-{:02}", time.wYear, time.wMonth, time.wDay, time.wHour,
 			time.wMinute, time.wSecond);
 	std::filesystem::path file = folder / (base + extension);
 	for(int index = 2; std::filesystem::exists(file, ec) && index < 100; index++)

@@ -260,8 +260,8 @@ private:
 	std::unique_ptr<DevPlayback> devPlayback_;
 	/// Blocking calls that must not freeze the window (discovery start / stop,
 	/// pairing clean-up, PSN requests).
-	Worker ioWorker_{ L"PSRemote io" };
-	Worker diagWorker_{ L"PSRemote diagnostics" };
+	Worker ioWorker_{ L"Distalink io" };
+	Worker diagWorker_{ L"Distalink diagnostics" };
 
 	std::unordered_map<std::string, Handler> commands_;
 

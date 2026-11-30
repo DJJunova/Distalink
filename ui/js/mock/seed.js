@@ -179,7 +179,7 @@ export function thumbnail(index) {
 }
 
 export function seedCaptures() {
-  const folder = 'D:\\Captures\\PSRemote\\';
+  const folder = 'D:\\Captures\\Distalink\\';
   const items = [
     { daysAgo: 1, h: 22, m: 31, kind: 'screenshot', size: 6_412_330 },
     { daysAgo: 1, h: 22, m: 4, kind: 'video', size: 184_220_112 },
@@ -193,7 +193,7 @@ export function seedCaptures() {
     const d = new Date(ts);
     const pad = (v) => String(v).padStart(2, '0');
     const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}.${pad((i * 13) % 60)}`;
-    const name = `PSRemote ${stamp}.${it.kind === 'video' ? 'mp4' : 'png'}`;
+    const name = `Distalink ${stamp}.${it.kind === 'video' ? 'mp4' : 'png'}`;
     return { file: folder + name, name, kind: it.kind, sizeBytes: it.size, createdAt: ts, thumbnail: thumbnail(i) };
   });
 }
@@ -201,7 +201,7 @@ export function seedCaptures() {
 export function seedLogs(version, gpuName) {
   const t0 = Date.now() - 4200;
   const lines = [
-    ['info', 'core', `PSRemote ${version} starting`],
+    ['info', 'core', `Distalink ${version} starting`],
     ['info', 'core', 'protocol library chiaki-ng 1.10.1'],
     ['info', 'gpu', `adapter: ${gpuName}, Direct3D 11.1`],
     ['info', 'gpu', 'hardware decoding available: H.264, HEVC, HEVC Main10'],

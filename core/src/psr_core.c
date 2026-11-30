@@ -1,5 +1,5 @@
 /*
- * PSRemote core -- implementation of the C ABI declared in psr_core.h on top of
+ * Distalink core -- implementation of the C ABI declared in psr_core.h on top of
  * the chiaki-ng protocol library.
  *
  * The call sequences below deliberately follow chiaki-ng's own Qt application
@@ -109,42 +109,42 @@ static void thread_role_cb(ChiakiThreadName role, void *user)
 	switch(role)
 	{
 		case CHIAKI_THREAD_NAME_TAKION:
-			name = L"PSRemote stream receive";
+			name = L"Distalink stream receive";
 			priority = THREAD_PRIORITY_HIGHEST;
 			break;
 		case CHIAKI_THREAD_NAME_FEEDBACK:
-			name = L"PSRemote controller send";
+			name = L"Distalink controller send";
 			priority = THREAD_PRIORITY_HIGHEST;
 			break;
 		case CHIAKI_THREAD_NAME_GKCRYPT:
-			name = L"PSRemote key stream";
+			name = L"Distalink key stream";
 			priority = THREAD_PRIORITY_ABOVE_NORMAL;
 			break;
 		case CHIAKI_THREAD_NAME_TAKION_SEND:
-			name = L"PSRemote stream resend";
+			name = L"Distalink stream resend";
 			priority = THREAD_PRIORITY_ABOVE_NORMAL;
 			break;
 		case CHIAKI_THREAD_NAME_CONGESTION:
-			name = L"PSRemote congestion report";
+			name = L"Distalink congestion report";
 			break;
 		case CHIAKI_THREAD_NAME_CTRL:
-			name = L"PSRemote control channel";
+			name = L"Distalink control channel";
 			break;
 		case CHIAKI_THREAD_NAME_SESSION:
-			name = L"PSRemote protocol session";
+			name = L"Distalink protocol session";
 			break;
 		case CHIAKI_THREAD_NAME_DISCOVERY:
 		case CHIAKI_THREAD_NAME_DISCOVERY_SVC:
-			name = L"PSRemote discovery";
+			name = L"Distalink discovery";
 			break;
 		case CHIAKI_THREAD_NAME_REGIST:
-			name = L"PSRemote pairing";
+			name = L"Distalink pairing";
 			break;
 		case CHIAKI_THREAD_NAME_HOLEPUNCH:
-			name = L"PSRemote PSN connection";
+			name = L"Distalink PSN connection";
 			break;
 		case CHIAKI_THREAD_NAME_RUDP_SEND:
-			name = L"PSRemote PSN resend";
+			name = L"Distalink PSN resend";
 			break;
 		default:
 			break;

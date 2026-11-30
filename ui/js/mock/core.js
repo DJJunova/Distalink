@@ -2,7 +2,7 @@
 import { hostText } from './strings.js';
 import { seedSystem, seedConsoles, seedControllers, seedCaptures, seedLogs, GPU_PRESETS } from './seed.js';
 
-const STORAGE_KEY = 'psremote.mock.v1';
+const STORAGE_KEY = 'distalink.mock.v1';
 const LEVEL_RANK = { error: 0, warning: 1, info: 2, debug: 3 };
 const LOG_LIMIT = { warning: 1, info: 2, verbose: 3 };
 
@@ -281,7 +281,7 @@ export function createCore({ schema, deliver, urlFlags }) {
 
   const useSaved = saved && !urlFlags.has('firstrun') && !firstRun;
   core.state = {
-    app: { name: 'PSRemote', version: '0.2.0', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
+    app: { name: 'Distalink', version: '0.3.0', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
     system,
     settings,
     ui: (saved && !urlFlags.has('firstrun') && saved.ui) || {},

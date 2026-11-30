@@ -1,9 +1,9 @@
 /*
- * psr_nvidia.h -- interface between PSRemote and its optional NVIDIA module.
+ * psr_nvidia.h -- interface between Distalink and its optional NVIDIA module.
  *
- * PSRemote itself (GNU AGPL v3) contains no NVIDIA code. Everything it does with
+ * Distalink itself (GNU AGPL v3) contains no NVIDIA code. Everything it does with
  * NVIDIA's RTX SDKs -- DLSS, RTX Video Super Resolution driven directly, RTX
- * Video HDR -- lives in a separate library, psremote_nvidia.dll, which PSRemote
+ * Video HDR -- lives in a separate library, distalink_nvidia.dll, which Distalink
  * loads at run time from the "nvidia" folder next to its executable, when that
  * folder is there.
  *
@@ -12,7 +12,7 @@
  * or shipped with it are under NVIDIA's own licence, which is not an open-source
  * licence.
  *
- * Every call happens on PSRemote's render thread, with its Direct3D device lock
+ * Every call happens on Distalink's render thread, with its Direct3D device lock
  * held.
  */
 #pragma once
@@ -24,11 +24,11 @@
 extern "C" {
 #endif
 
-/* Changes whenever the table below changes: PSRemote refuses a module made for
+/* Changes whenever the table below changes: Distalink refuses a module made for
    another version of it. */
 #define PSR_NVIDIA_API_VERSION 1u
 
-/* The one function psremote_nvidia.dll exports (type: PsrNvidiaGetApiFn). */
+/* The one function distalink_nvidia.dll exports (type: PsrNvidiaGetApiFn). */
 #define PSR_NVIDIA_ENTRY_POINT "PsrNvidiaGetApi"
 
 /* Levels of the messages the module hands to PsrNvLogFn. */
@@ -82,7 +82,7 @@ typedef struct PsrNvidiaApi
 	const char *description;
 
 	/* Starts NVIDIA NGX on this device. dataDir: a writable folder for NGX's own
-	   files. appVersion: PSRemote's version. NULL when NGX could not start (no
+	   files. appVersion: Distalink's version. NULL when NGX could not start (no
 	   NVIDIA card, driver too old...). */
 	PsrNvContext *(*Create)(ID3D11Device *device, ID3D11DeviceContext *context, const wchar_t *dataDir, const char *appVersion,
 			PsrNvLogFn log, void *logUser);

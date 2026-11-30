@@ -11,8 +11,8 @@ namespace psr {
 
 namespace {
 
-constexpr wchar_t kClassName[] = L"PSRemoteMainWindow";
-constexpr wchar_t kHandleClassName[] = L"PSRemoteResizeHandle";
+constexpr wchar_t kClassName[] = L"DistalinkMainWindow";
+constexpr wchar_t kHandleClassName[] = L"DistalinkResizeHandle";
 constexpr int kMinWidth = 360;
 constexpr int kMinHeight = 240;
 constexpr int kResizeHandleHeight = 6;
@@ -39,7 +39,7 @@ bool MainWindow::Create(HINSTANCE instance, Events events)
 	windowClass.lpfnWndProc = WindowProc;
 	windowClass.hInstance = instance;
 	windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-	// Icon 1 of the executable (res/PSRemote.rc), at the sizes the title bar and the taskbar use.
+	// Icon 1 of the executable (res/Distalink.rc), at the sizes the title bar and the taskbar use.
 	windowClass.hIcon = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
 			GetSystemMetrics(SM_CYICON), LR_DEFAULTCOLOR | LR_SHARED));
 	windowClass.hIconSm = static_cast<HICON>(LoadImageW(instance, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
@@ -78,7 +78,7 @@ bool MainWindow::Create(HINSTANCE instance, Events events)
 	// interface (a child window) is composited above it by Windows.
 	// WS_CLIPCHILDREN must stay off: it would cut the swap chain away under the
 	// web view and leave the window see-through there (checked by --layer-test).
-	hwnd_ = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, kClassName, L"PSRemote", WS_OVERLAPPEDWINDOW, x, y, width,
+	hwnd_ = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_APPWINDOW, kClassName, L"Distalink", WS_OVERLAPPEDWINDOW, x, y, width,
 			height, nullptr, nullptr, instance, this);
 	if(!hwnd_)
 	{
@@ -114,7 +114,7 @@ void MainWindow::Show(int showCommand)
 /// even while another program is in front. Nothing is done with those (the
 /// receiver only looks at what comes while this window is the foreground one),
 /// but every movement of the mouse, a thousand times a second and more with a
-/// gaming mouse, still woke this thread up for as long as PSRemote was open.
+/// gaming mouse, still woke this thread up for as long as Distalink was open.
 /// So they are only asked for while this window is the active one.
 void MainWindow::ListenToRawInput(bool listen)
 {

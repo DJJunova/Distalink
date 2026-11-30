@@ -1,5 +1,5 @@
 name: Feature request
-description: An idea to make PSRemote better (English or French).
+description: An idea to make Distalink better (English or French).
 labels: ["enhancement"]
 body:
   - type: textarea
@@ -12,7 +12,7 @@ body:
   - type: textarea
     id: idea
     attributes:
-      label: How could PSRemote do it?
+      label: How could Distalink do it?
   - type: textarea
     id: more
     attributes:

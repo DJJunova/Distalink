@@ -8,7 +8,7 @@ vcpkg_from_github(
         fix-file_path.patch
         fix-LibeventConfig_cmake_in_path.patch
         fix-usage.patch
-        # PSRemote: evutil.c forces _WIN32_WINNT back to Windows XP right before
+        # Distalink: evutil.c forces _WIN32_WINNT back to Windows XP right before
         # including iphlpapi.h, which no longer compiles with current MinGW-w64 headers.
         fix-mingw-winnt.patch
 )

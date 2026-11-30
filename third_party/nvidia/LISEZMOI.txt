@@ -1,8 +1,8 @@
-SDK NVIDIA pour PSRemote
+SDK NVIDIA pour Distalink
 ========================
 
 Ce dossier reçoit les SDK propriétaires de NVIDIA. Ils ne sont jamais
-redistribués avec le code source de PSRemote : chacun les obtient soi-même
+redistribués avec le code source de Distalink : chacun les obtient soi-même
 et accepte la licence « NVIDIA RTX SDKs License ».
 
 RTX Video SDK (RTX Video Super Resolution + RTX Video HDR)
@@ -15,7 +15,7 @@ Dépose l'archive telle quelle dans ce dossier :
 puis lance scripts\fetch-deps.ps1 (ou scripts\build.ps1), qui la décompresse dans :
   third_party\nvidia\RTXVideoSDK\
 
-Avec ce SDK, PSRemote pilote lui-même RTX Video Super Resolution : le niveau
+Avec ce SDK, Distalink pilote lui-même RTX Video Super Resolution : le niveau
 de qualité (1 à 4, Ultra par défaut) se règle dans l'application et le
 résultat ne dépend d'aucun réglage du pilote. Il faut une carte RTX et un
 pilote 550.50 ou plus récent. L'image peut lui être confiée en 8 ou en 10 bits
@@ -27,7 +27,7 @@ fois agrandie, est transformée en image HDR10 pour un écran en mode HDR. Le
 contraste, la saturation, la luminosité moyenne et la luminosité maximale se
 règlent dans l'application (Image et 4K > HDR).
 
-Sans ce SDK, PSRemote se rabat sur la super résolution appliquée par le pilote
+Sans ce SDK, Distalink se rabat sur la super résolution appliquée par le pilote
 (à activer dans l'application NVIDIA : Système > Vidéo > Super résolution RTX
 Video), puis sur son filtre Lanczos.
 
@@ -42,12 +42,12 @@ nvngx_dlss.dll, guide de programmation) dans :
 et vérifie que nvngx_dlss.dll est bien signée par NVIDIA. Pour s'en passer :
 scripts\fetch-deps.ps1 -NoDlss.
 
-Avec ce SDK, PSRemote propose la méthode « DLSS » : DLSS 4.5 (modèles L et M)
+Avec ce SDK, Distalink propose la méthode « DLSS » : DLSS 4.5 (modèles L et M)
 ou DLSS 4 (modèle K).
 
 DLSS assemble plusieurs images successives et a besoin, pour cela, du
 mouvement de chaque pixel. Un jeu le lui fournit ; un flux vidéo ne le contient
-pas. PSRemote l'estime donc lui-même, sur la carte graphique, à partir des
+pas. Distalink l'estime donc lui-même, sur la carte graphique, à partir des
 images reçues (app\src\render\MotionEstimator.cpp). Conséquences :
 
   - DLSS n'est affiché que là où ce mouvement est fiable. Dans les zones
@@ -65,18 +65,18 @@ plus récente) qui sert aux deux.
 
 Le module NVIDIA
 ----------------
-Ces SDK ne servent qu'au module NVIDIA, psremote_nvidia.dll (sources dans le
-dossier nvidia du dépôt, licence MIT). PSRemote.exe ne contient aucun code
+Ces SDK ne servent qu'au module NVIDIA, distalink_nvidia.dll (sources dans le
+dossier nvidia du dépôt, licence MIT). Distalink.exe ne contient aucun code
 NVIDIA : il charge le module au lancement, s'il le trouve dans le dossier
 « nvidia » placé à côté de lui.
 
 Avec au moins un de ces SDK, la compilation produit ce module dans
-dist\PSRemote\nvidia, avec les fichiers nvngx_*.dll et la licence de NVIDIA.
+dist\Distalink\nvidia, avec les fichiers nvngx_*.dll et la licence de NVIDIA.
 creer_installeur.bat fabrique alors deux installeurs :
-  - PSRemote_Setup.exe : PSRemote et le module ensemble, pour ton usage
+  - Distalink_Setup.exe : Distalink et le module ensemble, pour ton usage
     personnel, à ne pas redistribuer tel quel ;
-  - PSRemote_Module_NVIDIA_Setup.exe : le module seul. Il contient du code
+  - Distalink_Module_NVIDIA_Setup.exe : le module seul. Il contient du code
     NVIDIA qui n'est pas libre, distribué selon la licence de NVIDIA : il se
-    publie à part de PSRemote, jamais dans son installeur.
+    publie à part de Distalink, jamais dans son installeur.
 scripts\build.ps1 -NoNvidia (ou creer_installeur.bat --sans-nvidia) laisse le
 module de côté, même quand les SDK sont là.

@@ -14,7 +14,7 @@ namespace {
 
 /// Everything that can be tuned, as numbers. The defaults are what the
 /// application uses; a test run can replace any of them through the
-/// PSREMOTE_FG environment variable ("name=value;name=value").
+/// DISTALINK_FG environment variable ("name=value;name=value").
 struct Tuning
 {
 	/// How far around a pixel other motions are looked for, in texels of the field.
@@ -44,7 +44,7 @@ Tuning LoadTuning()
 	Tuning tuning;
 	char text[1024];
 	size_t length = 0;
-	if(getenv_s(&length, text, sizeof(text), "PSREMOTE_FG") != 0 || length == 0)
+	if(getenv_s(&length, text, sizeof(text), "DISTALINK_FG") != 0 || length == 0)
 		return tuning;
 	struct Field
 	{

@@ -61,9 +61,9 @@ export function WindowButtons({ onClose }) {
 }
 
 export function Brand() {
-  return html`<a class="brand" href=${href('home')} aria-label="PSRemote">
+  return html`<a class="brand" href=${href('home')} aria-label="Distalink">
     <span class="brand-mark"><${LogoGlyph} small /></span>
-    <span class="brand-name">PSRemote</span>
+    <span class="brand-name">Distalink</span>
   </a>`;
 }
 

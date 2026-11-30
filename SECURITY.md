@@ -2,16 +2,16 @@
 
 ## Supported versions
 
-Only the [latest release](https://github.com/DJJunova/PSRemote/releases/latest) receives fixes.
+Only the [latest release](https://github.com/DJJunova/Distalink/releases/latest) receives fixes.
 
 ## Reporting a vulnerability
 
-Please do **not** open a public issue for a security problem. Report it privately through GitHub: **Security > Report a vulnerability** on this repository ([direct link](https://github.com/DJJunova/PSRemote/security/advisories/new)). Describe what an attacker could do, the version and the steps to reproduce it.
+Please do **not** open a public issue for a security problem. Report it privately through GitHub: **Security > Report a vulnerability** on this repository ([direct link](https://github.com/DJJunova/Distalink/security/advisories/new)). Describe what an attacker could do, the version and the steps to reproduce it.
 
 Areas where a vulnerability matters most:
 
 - the handling of the PlayStation Network sign-in and of its tokens (kept encrypted for the Windows account with DPAPI);
-- the pairing keys of the consoles (`%APPDATA%\PSRemote\consoles.json`);
-- what PSRemote accepts from the network (console discovery, stream, the protocol library).
+- the pairing keys of the consoles (`%APPDATA%\Distalink\consoles.json`);
+- what Distalink accepts from the network (console discovery, stream, the protocol library).
 
 *En français : ne publie pas de faille dans une issue ; signale-la en privé par l'onglet **Security > Report a vulnerability** du dépôt.*

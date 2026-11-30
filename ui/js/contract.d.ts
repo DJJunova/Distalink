@@ -1,6 +1,6 @@
 /**
- * PSRemote -- contract between the web interface (this folder) and the native
- * host (PSRemote.exe). It is documentation and editor support only: nothing
+ * Distalink -- contract between the web interface (this folder) and the native
+ * host (Distalink.exe). It is documentation and editor support only: nothing
  * imports it at runtime.
  *
  * Transport: WebView2 messages carrying JSON.
@@ -49,7 +49,7 @@ export interface AppState {
 export type SettingValue = string | number | boolean | null | Record<string, string>;
 
 export interface AppInfo {
-  name: string;            // "PSRemote"
+  name: string;            // "Distalink"
   version: string;         // "0.2.0"
   protocol: string;        // "chiaki-ng 1.10.1"
   firstRun: boolean;
@@ -71,9 +71,9 @@ export interface SystemInfo {
     rtxPending?: boolean; // Optional NVIDIA features have not been probed yet.
     rtxHdr: boolean;
     dlss: boolean;
-    /** The optional NVIDIA module (nvidia/psremote_nvidia.dll next to the program), which
+    /** The optional NVIDIA module (nvidia/distalink_nvidia.dll next to the program), which
      *  vsrSdk, rtxHdr and dlss come from: "incompatible" when it is there but made for
-     *  another version of PSRemote. */
+     *  another version of Distalink. */
     nvidiaModule?: "missing" | "installed" | "incompatible";
     hevc: boolean;
     hevc10: boolean;

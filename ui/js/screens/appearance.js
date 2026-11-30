@@ -165,7 +165,7 @@ export function Appearance() {
 
   return html`<div class="page page--form">
     <${PageHeader} title=${t('nav.appearance')} subtitle=${t('appearance.subtitle')}>
-      <${Button} icon="download" onClick=${() => downloadJson('psremote-apparence.json', exportAppearance())}>${t('appearance.io.export')}<//>
+      <${Button} icon="download" onClick=${() => downloadJson('distalink-apparence.json', exportAppearance())}>${t('appearance.io.export')}<//>
       <${Button} icon="upload" onClick=${() => importInput.current && importInput.current.click()}>${t('appearance.io.import')}<//>
       <input ref=${importInput} type="file" accept="application/json,.json" hidden onChange=${doImport} />
     <//>
@@ -328,7 +328,7 @@ export function Appearance() {
 
     <${Section} title=${t('appearance.section.io')} text=${t('appearance.io.text')}>
       <div class="row row--wrap">
-        <${Button} icon="download" onClick=${() => downloadJson('psremote-apparence.json', exportAppearance())}>${t('appearance.io.export')}<//>
+        <${Button} icon="download" onClick=${() => downloadJson('distalink-apparence.json', exportAppearance())}>${t('appearance.io.export')}<//>
         <${Button} icon="upload" onClick=${() => importInput.current && importInput.current.click()}>${t('appearance.io.import')}<//>
         <${Button} variant="danger" icon="reset" onClick=${doReset}>${t('appearance.io.reset')}<//>
       </div>

@@ -16,7 +16,7 @@ import { AdvancedSwitch } from './settings.js';
 
 // DLSS, RTX Video Super Resolution driven directly and RTX Video HDR come from the
 // optional NVIDIA module, distributed on its own next to each release.
-const NVIDIA_MODULE_URL = 'https://github.com/DJJunova/PSRemote/releases/latest';
+const NVIDIA_MODULE_URL = 'https://github.com/DJJunova/Distalink/releases/latest';
 
 const CAPS = [
   ['vsrDriver', 'cap.gpu.vsrDriver'],

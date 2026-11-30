@@ -1,4 +1,4 @@
-# Development helper: rebuilds PSRemote.exe in the existing build folder (no
+# Development helper: rebuilds Distalink.exe in the existing build folder (no
 # dependency check, no staging) and prints only the compiler's findings.
 # Run scripts\build-app.ps1 once before using it.
 #
@@ -12,15 +12,15 @@ param(
 
 . (Join-Path $PSScriptRoot 'env.ps1')
 
-$buildDir = Join-Path $env:PSREMOTE_BUILD_ROOT "app_build\$Config"
-$log = Join-Path $env:PSREMOTE_BUILD_ROOT "app_build\$Config.log"
+$buildDir = Join-Path $env:DISTALINK_BUILD_ROOT "app_build\$Config"
+$log = Join-Path $env:DISTALINK_BUILD_ROOT "app_build\$Config.log"
 if (-not (Test-Path (Join-Path $buildDir 'build.ninja'))) {
     Write-Host 'No build folder yet: run scripts\build-app.ps1 first.'
     exit 1
 }
 
 # -k 0: keep going after an error, to see every problem in one run.
-cmd /c "`"$env:PSREMOTE_CMAKE`" --build `"$buildDir`" -- -k 0 > `"$log`" 2>&1"
+cmd /c "`"$env:DISTALINK_CMAKE`" --build `"$buildDir`" -- -k 0 > `"$log`" 2>&1"
 $code = $LASTEXITCODE
 
 Get-Content $log |

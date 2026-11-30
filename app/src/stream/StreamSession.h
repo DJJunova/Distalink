@@ -200,7 +200,7 @@ private:
 	InputHub *input_;
 	Callbacks callbacks_;
 	VideoDecoder decoder_;
-	Worker worker_{ L"PSRemote session" };
+	Worker worker_{ L"Distalink session" };
 
 	// ---- main thread
 	StreamRequest request_;

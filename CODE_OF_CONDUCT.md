@@ -1,6 +1,6 @@
 # Code of conduct
 
-PSRemote is a small project made for players. Everyone taking part in its issues, discussions and pull requests is expected to:
+Distalink is a small project made for players. Everyone taking part in its issues, discussions and pull requests is expected to:
 
 - be respectful and patient, with newcomers above all;
 - discuss ideas and code, never people;

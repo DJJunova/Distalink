@@ -1,14 +1,14 @@
-PSRemote NVIDIA module
+Distalink NVIDIA module
 ======================
 
-psremote_nvidia.dll is the optional module that gives PSRemote DLSS, RTX Video
-Super Resolution driven directly and RTX Video HDR. PSRemote itself is
+distalink_nvidia.dll is the optional module that gives Distalink DLSS, RTX Video
+Super Resolution driven directly and RTX Video HDR. Distalink itself is
 distributed under the GNU Affero General Public License version 3 and contains
 no NVIDIA code; it loads this module at run time when the module is installed
 next to it, in its "nvidia" folder. The module's sources are in the "nvidia"
-folder of PSRemote's repository: https://github.com/DJJunova/PSRemote
+folder of Distalink's repository: https://github.com/DJJunova/Distalink
 
-1. PSRemote's own code in the module
+1. Distalink's own code in the module
 
 The module's source files (nvidia/include/psr_nvidia.h and
 nvidia/src/NvidiaModule.cpp in the repository) are distributed under the MIT
@@ -16,7 +16,7 @@ licence below. The GNU AGPL does not apply to them.
 
     MIT License
 
-    Copyright (c) 2026 PSRemote contributors
+    Copyright (c) 2026 Distalink contributors
 
     Permission is hereby granted, free of charge, to any person obtaining a copy
     of this software and associated documentation files (the "Software"), to deal
@@ -42,16 +42,16 @@ The module as built and distributed is not open-source software. It contains
 software from NVIDIA Corporation, licensed under the NVIDIA RTX SDKs License,
 which is not an open-source licence and is not affected by the licences above:
 
-  - the NGX library, compiled into psremote_nvidia.dll;
+  - the NGX library, compiled into distalink_nvidia.dll;
   - nvngx_dlss.dll (DLSS), nvngx_vsr.dll (RTX Video Super Resolution) and
     nvngx_truehdr.dll (RTX Video HDR), shipped next to it.
 
 The full text of NVIDIA's licence comes with the module
 (NVIDIA-RTX-SDKs-LICENSE.txt). NVIDIA's components may only be used as part of
-PSRemote and under NVIDIA's terms: in particular they may not be reverse
+Distalink and under NVIDIA's terms: in particular they may not be reverse
 engineered, decompiled or disassembled, modified, or distributed on their own.
-NVIDIA's SDKs are never part of PSRemote's source repository: whoever builds the
+NVIDIA's SDKs are never part of Distalink's source repository: whoever builds the
 module obtains them from NVIDIA (see third_party/nvidia/LISEZMOI.txt).
 
-PSRemote is not sponsored or endorsed by NVIDIA. NVIDIA, RTX and DLSS are
+Distalink is not sponsored or endorsed by NVIDIA. NVIDIA, RTX and DLSS are
 trademarks of NVIDIA Corporation.

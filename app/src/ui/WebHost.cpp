@@ -13,8 +13,8 @@ namespace psr {
 
 namespace {
 
-constexpr wchar_t kHostName[] = L"psremote.app";
-constexpr wchar_t kOrigin[] = L"https://psremote.app/";
+constexpr wchar_t kHostName[] = L"distalink.app";
+constexpr wchar_t kOrigin[] = L"https://distalink.app/";
 
 bool IsAppUrl(const wchar_t *uri)
 {

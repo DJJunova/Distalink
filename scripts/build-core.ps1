@@ -1,4 +1,4 @@
-# Builds psremote_core.dll (the Remote Play protocol library behind a C ABI)
+# Builds distalink_core.dll (the Remote Play protocol library behind a C ABI)
 # with GCC from MSYS2 (UCRT64), then creates the MSVC import library for it.
 #
 #   .\scripts\build-core.ps1 [-Config RelWithDebInfo|Release|Debug] [-Clean] [-Check] [-Bench]
@@ -22,8 +22,8 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'env.ps1') -NoMsvc
 
-$repo = $env:PSREMOTE_REPO
-$buildRoot = $env:PSREMOTE_BUILD_ROOT
+$repo = $env:DISTALINK_REPO
+$buildRoot = $env:DISTALINK_BUILD_ROOT
 
 function Invoke-Native {
     param([string]$What, [scriptblock]$Command)
@@ -34,11 +34,11 @@ function Invoke-Native {
 function ConvertTo-CMakePath([string]$Path) { return $Path -replace '\\', '/' }
 
 # ---- toolchain -------------------------------------------------------------
-$mingw = $env:PSREMOTE_MINGW
+$mingw = $env:DISTALINK_MINGW
 if (-not $mingw) { $mingw = 'C:\msys64\ucrt64' }
 $gcc = Join-Path $mingw 'bin\gcc.exe'
 if (-not (Test-Path $gcc)) {
-    throw "GCC not found at $gcc. Install MSYS2 (UCRT64 toolchain) or set PSREMOTE_MINGW."
+    throw "GCC not found at $gcc. Install MSYS2 (UCRT64 toolchain) or set DISTALINK_MINGW."
 }
 $pkgConfig = Join-Path $mingw 'bin\pkg-config.exe'
 if (-not (Test-Path $pkgConfig)) { throw "pkg-config not found at $pkgConfig" }
@@ -78,7 +78,7 @@ try {
     $installed = Join-Path $buildRoot 'core_installed'
     Write-Host '== Installing core dependencies (vcpkg, x64-mingw-static)'
     Invoke-Native 'vcpkg install' {
-        & $env:PSREMOTE_VCPKG install `
+        & $env:DISTALINK_VCPKG install `
             "--x-manifest-root=$(Join-Path $repo 'core')" `
             "--x-install-root=$installed" `
             "--x-buildtrees-root=$(Join-Path $buildRoot 'core_bt')" `
@@ -97,10 +97,10 @@ try {
     $env:PKG_CONFIG_LIBDIR = (Join-Path $prefix 'lib\pkgconfig') + ';' + (Join-Path $prefix 'share\pkgconfig')
     $env:PKG_CONFIG_PATH = ''
 
-    Write-Host "== Configuring psremote_core ($Config)"
+    Write-Host "== Configuring distalink_core ($Config)"
     Invoke-Native 'cmake configure' {
-        & $env:PSREMOTE_CMAKE -Wno-dev -S (Join-Path $repo 'core') -B $buildDir -G Ninja `
-            "-DCMAKE_MAKE_PROGRAM=$(ConvertTo-CMakePath $env:PSREMOTE_NINJA)" `
+        & $env:DISTALINK_CMAKE -Wno-dev -S (Join-Path $repo 'core') -B $buildDir -G Ninja `
+            "-DCMAKE_MAKE_PROGRAM=$(ConvertTo-CMakePath $env:DISTALINK_NINJA)" `
             "-DCMAKE_BUILD_TYPE=$Config" `
             "-DCMAKE_C_COMPILER=$(ConvertTo-CMakePath $gcc)" `
             "-DCMAKE_CXX_COMPILER=$(ConvertTo-CMakePath (Join-Path $mingw 'bin\g++.exe'))" `
@@ -115,12 +115,12 @@ try {
             "-DPKG_CONFIG_EXECUTABLE=$(ConvertTo-CMakePath $pkgConfig)"
     }
 
-    Write-Host '== Building psremote_core'
-    Invoke-Native 'cmake build' { & $env:PSREMOTE_CMAKE --build $buildDir --target psremote_core }
+    Write-Host '== Building distalink_core'
+    Invoke-Native 'cmake build' { & $env:DISTALINK_CMAKE --build $buildDir --target distalink_core }
 
     # ---- MSVC import library ------------------------------------------------
-    $dll = Join-Path $buildDir 'psremote_core.dll'
-    $def = Join-Path $buildDir 'psremote_core.def'
+    $dll = Join-Path $buildDir 'distalink_core.dll'
+    $def = Join-Path $buildDir 'distalink_core.def'
     if (-not (Test-Path $dll)) { throw "Build did not produce $dll" }
     if (-not (Test-Path $def)) { throw "Build did not produce $def" }
 
@@ -128,20 +128,20 @@ try {
     New-Item -ItemType Directory -Force $out | Out-Null
     Copy-Item $dll $out -Force
     Invoke-Native 'lib /def' {
-        & $env:PSREMOTE_LIBEXE /nologo "/def:$def" /machine:x64 "/out:$(Join-Path $out 'psremote_core.lib')" | Out-Null
+        & $env:DISTALINK_LIBEXE /nologo "/def:$def" /machine:x64 "/out:$(Join-Path $out 'distalink_core.lib')" | Out-Null
     }
 
-    Write-Host "== psremote_core ready: $out"
+    Write-Host "== distalink_core ready: $out"
 
     if ($Check) {
         Write-Host '== Checking the receive path'
-        Invoke-Native 'cmake build (check)' { & $env:PSREMOTE_CMAKE --build $buildDir --target psr_receive_check }
+        Invoke-Native 'cmake build (check)' { & $env:DISTALINK_CMAKE --build $buildDir --target psr_receive_check }
         Invoke-Native 'receive path check' { & (Join-Path $buildDir 'psr_receive_check.exe') }
     }
 
     if ($Bench) {
         Write-Host '== Measuring the receive path'
-        Invoke-Native 'cmake build (bench)' { & $env:PSREMOTE_CMAKE --build $buildDir --target psr_receive_bench }
+        Invoke-Native 'cmake build (bench)' { & $env:DISTALINK_CMAKE --build $buildDir --target psr_receive_bench }
         Invoke-Native 'receive path measure' { & (Join-Path $buildDir 'psr_receive_bench.exe') }
     }
 }

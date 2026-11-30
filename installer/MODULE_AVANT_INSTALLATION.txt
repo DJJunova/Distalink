@@ -1,13 +1,13 @@
-Module NVIDIA de PSRemote : à lire avant d'installer
+Module NVIDIA de Distalink : à lire avant d'installer
 
-Ce module ajoute à PSRemote les fonctions qui viennent des SDK de NVIDIA :
+Ce module ajoute à Distalink les fonctions qui viennent des SDK de NVIDIA :
 - RTX Video Super Resolution piloté directement par l'application, avec quatre niveaux de qualité ;
 - RTX Video HDR, qui transforme une image SDR en image HDR pour un écran en mode HDR ;
 - le mode DLSS (expérimental).
 Il lui faut une carte graphique NVIDIA RTX et un pilote récent.
 
 Ce module n'est pas un logiciel libre
-PSRemote est un logiciel libre (GNU AGPL version 3). Ce module, lui, contient des composants de NVIDIA qui ne le sont pas : ils sont distribués selon la licence de NVIDIA, affichée à l'étape précédente. C'est pour cela que le module se distribue à part. Le code de PSRemote qu'il contient est sous licence MIT et publié avec le reste du code source : https://github.com/DJJunova/PSRemote.
+Distalink est un logiciel libre (GNU AGPL version 3). Ce module, lui, contient des composants de NVIDIA qui ne le sont pas : ils sont distribués selon la licence de NVIDIA, affichée à l'étape précédente. C'est pour cela que le module se distribue à part. Le code de Distalink qu'il contient est sous licence MIT et publié avec le reste du code source : https://github.com/DJJunova/Distalink.
 
 Où il s'installe
-Dans le dossier « nvidia » de PSRemote, qui doit déjà être installé. PSRemote le trouve à son prochain lancement. Le module se désinstalle à part, depuis les Paramètres de Windows (« PSRemote - Module NVIDIA »). Installe toujours le module de la même version que PSRemote.
+Dans le dossier « nvidia » de Distalink, qui doit déjà être installé. Distalink le trouve à son prochain lancement. Le module se désinstalle à part, depuis les Paramètres de Windows (« Distalink - Module NVIDIA »). Installe toujours le module de la même version que Distalink.

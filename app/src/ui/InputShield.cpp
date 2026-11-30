@@ -5,7 +5,7 @@
 namespace psr {
 
 namespace {
-constexpr wchar_t kClassName[] = L"PSRemoteInputShield";
+constexpr wchar_t kClassName[] = L"DistalinkInputShield";
 }
 
 InputShield::~InputShield()

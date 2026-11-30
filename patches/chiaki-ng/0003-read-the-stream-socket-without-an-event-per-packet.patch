@@ -8,7 +8,7 @@ index b8e4415..64cfe7c 100644
  	bool enable_dualsense;
 +
 +#ifdef _WIN32
-+	// PSRemote: what the Takion thread keeps to read its socket without creating
++	// Distalink: what the Takion thread keeps to read its socket without creating
 +	// and destroying an event for every packet (see takion_recv in takion.c).
 +	void *recv_event;     // signalled when the socket has something to read; NULL: not available
 +	bool recv_selected;   // the event is attached to the socket
@@ -27,7 +27,7 @@ index a130c3f..1163ed7 100644
  	}
  
 +#ifdef _WIN32
-+	// PSRemote: one event for the whole life of the socket (see takion_recv).
++	// Distalink: one event for the whole life of the socket (see takion_recv).
 +	// Without it the thread reads the socket the former way.
 +	takion->recv_event = CreateEventW(NULL, FALSE, FALSE, NULL);
 +	takion->recv_selected = false;
@@ -43,7 +43,7 @@ index a130c3f..1163ed7 100644
  	chiaki_stop_pipe_stop(&takion->stop_pipe);
  	chiaki_thread_join(&takion->thread, NULL);
 +#ifdef _WIN32
-+	// PSRemote: the thread has detached it from the socket on its way out.
++	// Distalink: the thread has detached it from the socket on its way out.
 +	if(takion->recv_event)
 +	{
 +		CloseHandle((HANDLE)takion->recv_event);
@@ -58,7 +58,7 @@ index a130c3f..1163ed7 100644
  		takion->cb(&event, takion->cb_user);
  	}
 +#ifdef _WIN32
-+	// PSRemote: the socket may outlive this thread (close_socket false): it must
++	// Distalink: the socket may outlive this thread (close_socket false): it must
 +	// not keep pointing at an event that is about to be closed.
 +	if(takion->recv_selected && !CHIAKI_SOCKET_IS_INVALID(takion->sock))
 +		WSAEventSelect(takion->sock, NULL, 0);
@@ -72,7 +72,7 @@ index a130c3f..1163ed7 100644
  }
  
 +#ifdef _WIN32
-+// PSRemote: reading the socket on Windows without paying five system calls per
++// Distalink: reading the socket on Windows without paying five system calls per
 +// packet. chiaki_stop_pipe_select_single creates an event, attaches it to the
 +// socket, waits, closes it, and only then is the packet read: at 100 Mbit/s
 +// (9000 packets a second) that is where the Takion thread spent most of its

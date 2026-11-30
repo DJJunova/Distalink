@@ -21,7 +21,7 @@ public:
 	{
 		std::wstring userDataDir;
 		std::wstring uiDir;
-		std::wstring startUrl = L"https://psremote.app/index.html";
+		std::wstring startUrl = L"https://distalink.app/index.html";
 		bool devTools = false;
 		/// Keeps the page rendering while the window is covered (automated checks).
 		bool renderWhenCovered = false;

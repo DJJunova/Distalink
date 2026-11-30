@@ -1,13 +1,13 @@
-# psremote_core.dll -- the Remote Play protocol (chiaki-ng) behind a small C ABI.
+# distalink_core.dll -- the Remote Play protocol (chiaki-ng) behind a small C ABI.
 #
 # Built with GCC (MinGW-w64 / UCRT), the same compiler family chiaki-ng uses for
 # its official Windows release, and linked statically so the DLL only depends on
 # Windows system libraries.
 cmake_minimum_required(VERSION 3.24)
-project(psremote_core C)
+project(distalink_core C)
 
 if(NOT CMAKE_C_COMPILER_ID STREQUAL "GNU")
-	message(FATAL_ERROR "psremote_core must be built with GCC (MinGW-w64). Use scripts/build.ps1.")
+	message(FATAL_ERROR "distalink_core must be built with GCC (MinGW-w64). Use scripts/build.ps1.")
 endif()
 
 set(CMAKE_C_STANDARD 17)
@@ -82,28 +82,28 @@ add_subdirectory("${CHIAKI_DIR}" chiaki-ng EXCLUDE_FROM_ALL)
 # emitted at the very end of the link line.
 set(CMAKE_C_STANDARD_LIBRARIES "${CMAKE_C_STANDARD_LIBRARIES} -liphlpapi -lws2_32 -lbcrypt -lcrypt32")
 
-add_library(psremote_core SHARED
+add_library(distalink_core SHARED
 	src/psr_core.c
 	src/psr_http.c
 	include/psr_core.h)
 
-target_include_directories(psremote_core PUBLIC include)
-target_compile_definitions(psremote_core PRIVATE PSR_CHIAKI_VERSION="${PSR_CHIAKI_VERSION}")
-target_compile_options(psremote_core PRIVATE -Wall -Wextra -Wno-unused-parameter)
-target_link_libraries(psremote_core PRIVATE chiaki-lib)
+target_include_directories(distalink_core PUBLIC include)
+target_compile_definitions(distalink_core PRIVATE PSR_CHIAKI_VERSION="${PSR_CHIAKI_VERSION}")
+target_compile_options(distalink_core PRIVATE -Wall -Wextra -Wno-unused-parameter)
+target_link_libraries(distalink_core PRIVATE chiaki-lib)
 
-set_target_properties(psremote_core PROPERTIES
+set_target_properties(distalink_core PROPERTIES
 	PREFIX ""
-	OUTPUT_NAME "psremote_core"
+	OUTPUT_NAME "distalink_core"
 	C_VISIBILITY_PRESET hidden)
 
 # Static runtime, a .def file for the MSVC import library, and no accidental
 # export of chiaki's own symbols.
-target_link_options(psremote_core PRIVATE
+target_link_options(distalink_core PRIVATE
 	-static
 	-static-libgcc
 	-Wl,--exclude-all-symbols
-	"-Wl,--output-def,${CMAKE_CURRENT_BINARY_DIR}/psremote_core.def")
+	"-Wl,--output-def,${CMAKE_CURRENT_BINARY_DIR}/distalink_core.def")
 
 # ---- checks of the receive path (not part of the product) --------------------
 # Built and run on demand by scripts/build-core.ps1 -Check: see tests/receive_check.c.

@@ -10,8 +10,8 @@ import { PageHeader, Button, Stat, Notice, EmptyState } from '../components/ui.j
 import { Icon } from '../components/icon.js';
 import { LogoGlyph } from '../components/logo.js';
 
-// Where PSRemote's own sources are published (shown in the credits, as its licence asks).
-const SOURCE_URL = 'https://github.com/DJJunova/PSRemote';
+// Where Distalink's own sources are published (shown in the credits, as its licence asks).
+const SOURCE_URL = 'https://github.com/DJJunova/Distalink';
 
 // Every log line gets a number as it arrives: what identifies its row, and what tells the
 // view that a new line came in once it shows as many lines as it can.

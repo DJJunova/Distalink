@@ -116,8 +116,8 @@ ReasonText DescribeReason(int reason, const std::string &detail, bool experiment
 			break;
 		case PSR_QUIT_SESSION_REQUEST_RP_VERSION_MISMATCH:
 			out.code = "version";
-			out.message = Tr("La console refuse cette version du protocole. PSRemote doit sans doute être mis à jour.",
-					"The console refuses this protocol version. PSRemote probably needs an update.");
+			out.message = Tr("La console refuse cette version du protocole. Distalink doit sans doute être mis à jour.",
+					"The console refuses this protocol version. Distalink probably needs an update.");
 			out.canRetry = false;
 			break;
 		case PSR_QUIT_SESSION_REQUEST_UNKNOWN:

@@ -16,7 +16,7 @@ namespace psr {
 
 namespace {
 
-constexpr wchar_t kClassName[] = L"PSRemotePsnLogin";
+constexpr wchar_t kClassName[] = L"DistalinkPsnLogin";
 
 /// "https://my.account.sony.com/..." -> "my.account.sony.com"
 std::wstring HostOf(const std::wstring &url)

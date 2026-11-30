@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/images/logo.png" width="104" alt="PSRemote">
+  <img src="docs/images/logo.png" width="104" alt="Distalink">
 </p>
 
-<h1 align="center">PSRemote</h1>
+<h1 align="center">Distalink</h1>
 
 <p align="center">
   <b>Play your PS5 or PS4 on your Windows PC, enlarged to 4K.</b><br>
@@ -10,15 +10,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/DJJunova/PSRemote/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/DJJunova/PSRemote?label=release&color=4b3fe4"></a>
-  <a href="https://github.com/DJJunova/PSRemote/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/DJJunova/PSRemote/total?color=4b3fe4"></a>
-  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/github/license/DJJunova/PSRemote?color=4b3fe4"></a>
+  <a href="https://github.com/DJJunova/Distalink/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/DJJunova/Distalink?label=release&color=4b3fe4"></a>
+  <a href="https://github.com/DJJunova/Distalink/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/DJJunova/Distalink/total?color=4b3fe4"></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/github/license/DJJunova/Distalink?color=4b3fe4"></a>
   <img alt="Windows 10 and 11, 64-bit" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-4b3fe4">
-  <a href="https://github.com/DJJunova/PSRemote/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/DJJunova/PSRemote?style=flat&color=4b3fe4"></a>
+  <a href="https://github.com/DJJunova/Distalink/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/DJJunova/Distalink?style=flat&color=4b3fe4"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/DJJunova/PSRemote/releases/latest"><b>Download</b></a> ·
+  <a href="https://github.com/DJJunova/Distalink/releases/latest"><b>Download</b></a> ·
   <a href="#features">Features</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#install">Install</a> ·
@@ -26,16 +26,18 @@
   <a href="README.fr.md">Français</a>
 </p>
 
-![The PSRemote home screen](docs/images/home.png)
+![The Distalink home screen](docs/images/home.png)
 
-PSRemote streams your PlayStation 5 or PlayStation 4 to a Windows PC over your local network, with the Remote Play protocol of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng). It is built for large, high-refresh-rate displays: the picture is decoded on the graphics card, enlarged to 4K with the best method your PC offers, and shown with as little delay as possible.
+Distalink streams your PlayStation 5 or PlayStation 4 to a Windows PC over your local network, with the Remote Play protocol of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng). It is built for large, high-refresh-rate displays: the picture is decoded on the graphics card, enlarged to 4K with the best method your PC offers, and shown with as little delay as possible.
+
+Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps your settings, paired consoles and PlayStation Network sign-in.
 
 ## Features
 
 - **Finds and wakes your console** on the local network, or adds it by address; playing away from home through PSN is in (not yet tried on a real console).
 - **Up to 1080p at 60 frames per second**, H.264 or HEVC, HDR 10-bit included, bitrate up to 100 Mb/s, decoded on the GPU (D3D11VA), with a receive path hardened for high bitrates.
-- **4K upscaling**: RTX Video Super Resolution (driven by PSRemote with four quality levels, or by the driver), an experimental **DLSS** mode fed with motion estimated from the video, Lanczos, bicubic.
-- **Frame generation x2 to x6**, computed by PSRemote on the GPU from the stream's motion and paced to your display's refresh rate.
+- **4K upscaling**: RTX Video Super Resolution (driven by Distalink with four quality levels, or by the driver), an experimental **DLSS** mode fed with motion estimated from the video, Lanczos, bicubic.
+- **Frame generation x2 to x6**, computed by Distalink on the GPU from the stream's motion and paced to your display's refresh rate.
 - **HDR10 output** for HDR streams, **RTX Video HDR** for SDR ones, and a 10-bit colour path.
 - **Controllers, keyboard and mouse**: DualSense (touchpad, gyroscope, rumble, adaptive triggers) and DualShock 4, remappable keys and buttons, controller shortcuts.
 - **Low latency**: priority threads, "latest frame" pacing, an on-screen HUD with latency, bitrate and losses, and a network diagnostic.
@@ -49,58 +51,58 @@ PSRemote streams your PlayStation 5 or PlayStation 4 to a Windows PC over your l
 
 ## Install
 
-1. Download **`PSRemote-…-Setup.exe`** from the [latest release](https://github.com/DJJunova/PSRemote/releases/latest) and run it. It is not signed yet: if Windows says "Windows protected your PC", choose "More info", then "Run anyway".
-2. With an NVIDIA RTX graphics card, also install the **NVIDIA module**, **`PSRemote-NVIDIA-…-Setup.exe`**, from the same release: it adds DLSS, RTX Video Super Resolution driven by PSRemote and RTX Video HDR (see below why it is separate).
+1. Download **`Distalink-…-Setup.exe`** from the [latest release](https://github.com/DJJunova/Distalink/releases/latest) and run it. It is not signed yet: if Windows says "Windows protected your PC", choose "More info", then "Run anyway".
+2. With an NVIDIA RTX graphics card, also install the **NVIDIA module**, **`Distalink-NVIDIA-…-Setup.exe`**, from the same release: it adds DLSS, RTX Video Super Resolution driven by Distalink and RTX Video HDR (see below why it is separate).
 3. On the console, enable **Settings > System > Remote Play > Enable Remote Play**. To wake it from the PC, also enable, in **Settings > System > Power Saving > Features Available in Rest Mode**, "Stay Connected to the Internet" and "Enable Turning On PS5 from Network".
-4. In PSRemote, sign in to PlayStation Network. The sign-in happens on Sony's own page: PSRemote never sees your password.
+4. In Distalink, sign in to PlayStation Network. The sign-in happens on Sony's own page: Distalink never sees your password.
 5. Pair the console with the 8-digit code shown in **Settings > System > Remote Play > Pair Device**, then click **Connect**.
 
 Requirements: 64-bit Windows 10 (1809 or later) or Windows 11, the Microsoft Edge WebView2 component (part of Windows 11), and a PS5 or PS4 with Remote Play enabled. A graphics card that decodes HEVC is recommended; RTX Video Super Resolution and DLSS need an NVIDIA RTX card.
 
 ## About 4K
 
-The console never sends more than 1080p over Remote Play, whatever the application. PSRemote asks for 1080p at the highest bitrate and enlarges it on your PC; it always shows the resolution it really receives. What each method costs per picture, from 1080p to 4K on an RTX 5080: Lanczos 0.11 ms, DLSS (model L) 2.5 to 3.5 ms, RTX Video Super Resolution (quality 4) 3.4 ms. Measurements and their limits, method by method, are in the [French README](README.fr.md#à-propos-de-la-4k).
+The console never sends more than 1080p over Remote Play, whatever the application. Distalink asks for 1080p at the highest bitrate and enlarges it on your PC; it always shows the resolution it really receives. What each method costs per picture, from 1080p to 4K on an RTX 5080: Lanczos 0.11 ms, DLSS (model L) 2.5 to 3.5 ms, RTX Video Super Resolution (quality 4) 3.4 ms. Measurements and their limits, method by method, are in the [French README](README.fr.md#à-propos-de-la-4k).
 
 ## The NVIDIA module
 
-PSRemote itself contains no NVIDIA code. Everything it does with NVIDIA's SDKs lives in a separate module, `psremote_nvidia.dll`, which PSRemote loads when it finds it in its `nvidia` folder. This covers DLSS, RTX Video Super Resolution driven directly, and RTX Video HDR. The split exists for licensing reasons: NVIDIA's licence forbids putting its SDKs under an open-source licence, and the AGPL of chiaki-ng, whose protocol library PSRemote uses, requires the source of everything shipped as one program.
+Distalink itself contains no NVIDIA code. Everything it does with NVIDIA's SDKs lives in a separate module, `distalink_nvidia.dll`, which Distalink loads when it finds it in its `nvidia` folder. This covers DLSS, RTX Video Super Resolution driven directly, and RTX Video HDR. The split exists for licensing reasons: NVIDIA's licence forbids putting its SDKs under an open-source licence, and the AGPL of chiaki-ng, whose protocol library Distalink uses, requires the source of everything shipped as one program.
 
-- **PSRemote** is free software under the GNU AGPL v3.
-- **The NVIDIA module** is not free software. Its own code is under the MIT licence ([`nvidia/LICENSE.txt`](nvidia/LICENSE.txt)), but once built it contains NVIDIA's NGX library and `nvngx_*.dll` files, distributed under NVIDIA's licence. It is published next to each release and installs into PSRemote's folder. Without it, RTX Video Super Resolution still works through the driver.
+- **Distalink** is free software under the GNU AGPL v3.
+- **The NVIDIA module** is not free software. Its own code is under the MIT licence ([`nvidia/LICENSE.txt`](nvidia/LICENSE.txt)), but once built it contains NVIDIA's NGX library and `nvngx_*.dll` files, distributed under NVIDIA's licence. It is published next to each release and installs into Distalink's folder. Without it, RTX Video Super Resolution still works through the driver.
 
 ## Status
 
-Version 0.2. PSRemote is used every day on a PS5: sign-in, pairing, waking from rest mode, 1080p HEVC stream, controller and keyboard. Not tried on a real console yet: playing away from home through PSN, DualSense effects in games, HDR output on an HDR display. The [French README](README.fr.md#état-du-projet) lists what was verified, and how.
+Version 0.3. Distalink is used every day on a PS5: sign-in, pairing, waking from rest mode, 1080p HEVC stream, controller and keyboard. Not tried on a real console yet: playing away from home through PSN, DualSense effects in games, HDR output on an HDR display. The [French README](README.fr.md#état-du-projet) lists what was verified, and how.
 
 ## Building from source
 
 Requirements, all free: Visual Studio Build Tools 2022 with the "Desktop development with C++" workload (its CMake and vcpkg components are used as they are), MSYS2 in `C:\msys64` with the UCRT64 toolchain (`pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf`), git and Python 3.
 
 ```powershell
-git clone https://github.com/DJJunova/PSRemote.git
-cd PSRemote
+git clone https://github.com/DJJunova/Distalink.git
+cd Distalink
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 ```
 
-The first build downloads and compiles the libraries (FFmpeg, SDL, OpenSSL…): count twenty to forty minutes. The result is in `dist\PSRemote`. Intermediate files go to `C:\PSRemoteBuild` (set `PSREMOTE_BUILD_ROOT` to change it). `scripts\fetch-deps.ps1` fetches chiaki-ng at the expected version and applies `patches\chiaki-ng`. It also fetches NVIDIA's public DLSS SDK; the RTX Video SDK needs an NVIDIA Developer account (see [`third_party/nvidia/LISEZMOI.txt`](third_party/nvidia/LISEZMOI.txt)). With either SDK, the build also produces the NVIDIA module; `-NoNvidia` leaves it out. `creer_installeur.bat` makes the installers with [Inno Setup 6](https://jrsoftware.org/isdl.php).
+The first build downloads and compiles the libraries (FFmpeg, SDL, OpenSSL…): count twenty to forty minutes. The result is in `dist\Distalink`. Intermediate files go to `C:\DistalinkBuild` (set `DISTALINK_BUILD_ROOT` to change it). `scripts\fetch-deps.ps1` fetches chiaki-ng at the expected version and applies `patches\chiaki-ng`. It also fetches NVIDIA's public DLSS SDK; the RTX Video SDK needs an NVIDIA Developer account (see [`third_party/nvidia/LISEZMOI.txt`](third_party/nvidia/LISEZMOI.txt)). With either SDK, the build also produces the NVIDIA module; `-NoNvidia` leaves it out. `creer_installeur.bat` makes the installers with [Inno Setup 6](https://jrsoftware.org/isdl.php).
 
 ```
-core\        psremote_core.dll: the protocol (chiaki-ng) behind a stable C interface
-app\         PSRemote.exe: window, Direct3D 11 rendering, decoding, sound, controllers, session
+core\        distalink_core.dll: the protocol (chiaki-ng) behind a stable C interface
+app\         Distalink.exe: window, Direct3D 11 rendering, decoding, sound, controllers, session
 ui\          the interface (HTML, CSS, JavaScript modules, no build step)
-nvidia\      psremote_nvidia.dll: the NVIDIA module (MIT licence for its own code)
+nvidia\      distalink_nvidia.dll: the NVIDIA module (MIT licence for its own code)
 installer\   Inno Setup scripts
 patches\     changes applied to third-party sources
 ```
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome, in English or French: see [CONTRIBUTING.md](CONTRIBUTING.md). Questions and ideas can also go to [Discussions](https://github.com/DJJunova/PSRemote/discussions). Report security problems privately, as [SECURITY.md](SECURITY.md) explains.
+Bug reports, ideas and pull requests are welcome, in English or French: see [CONTRIBUTING.md](CONTRIBUTING.md). Questions and ideas can also go to [Discussions](https://github.com/DJJunova/Distalink/discussions). Report security problems privately, as [SECURITY.md](SECURITY.md) explains.
 
-If PSRemote is useful to you, a ⭐ on GitHub helps other players find it.
+If Distalink is useful to you, a ⭐ on GitHub helps other players find it.
 
 ## License and credits
 
-PSRemote is distributed under the GNU Affero General Public License version 3 ([LICENSE](LICENSE)), like chiaki-ng, whose protocol library it uses. Thanks to Florian Märkl (Chiaki) and to the chiaki-ng team. Libraries: FFmpeg, SDL 3, OpenSSL, libcurl, Opus, nlohmann/json, WIL, Microsoft Edge WebView2, Preact and htm. Fonts: Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
+Distalink is distributed under the GNU Affero General Public License version 3 ([LICENSE](LICENSE)), like chiaki-ng, whose protocol library it uses. Thanks to Florian Märkl (Chiaki) and to the chiaki-ng team. Libraries: FFmpeg, SDL 3, OpenSSL, libcurl, Opus, nlohmann/json, WIL, Microsoft Edge WebView2, Preact and htm. Fonts: Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
 
-PSRemote is neither affiliated with nor endorsed by Sony Interactive Entertainment. "PlayStation", "PS5", "PS4" and "DualSense" are trademarks of Sony Interactive Entertainment. PSRemote is neither sponsored nor endorsed by NVIDIA; NVIDIA, RTX and DLSS are trademarks of NVIDIA Corporation.
+Distalink is neither affiliated with nor endorsed by Sony Interactive Entertainment. "PlayStation", "PS5", "PS4" and "DualSense" are trademarks of Sony Interactive Entertainment. Distalink is neither sponsored nor endorsed by NVIDIA; NVIDIA, RTX and DLSS are trademarks of NVIDIA Corporation.

@@ -10,9 +10,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: PSRemote version
+      label: Distalink version
       description: Shown in About.
-      placeholder: "0.2.0"
+      placeholder: "0.3.0"
     validations:
       required: true
   - type: dropdown
@@ -50,5 +50,5 @@ body:
     attributes:
       label: Log
       description: |
-        Attach `%LOCALAPPDATA%\PSRemote\logs\psremote.log` (About > Log folder). With "Remove sensitive information from the log" on (the default), addresses and identifiers are already replaced.
+        Attach `%LOCALAPPDATA%\Distalink\logs\distalink.log` (About > Log folder). With "Remove sensitive information from the log" on (the default), addresses and identifiers are already replaced.
       placeholder: Drag the file here.

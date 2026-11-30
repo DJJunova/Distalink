@@ -1,19 +1,19 @@
-PSRemote : à lire avant d'installer
+Distalink : à lire avant d'installer
 
-PSRemote permet de jouer à distance sur ta PS5 (ou ta PS4) depuis ce PC.
+Distalink permet de jouer à distance sur ta PS5 (ou ta PS4) depuis ce PC.
 
 Logiciel indépendant
-PSRemote n'est ni affilié à Sony Interactive Entertainment ni approuvé par lui. « PlayStation », « PS5 », « PS4 » et « DualSense » sont des marques de Sony Interactive Entertainment.
+Distalink n'est ni affilié à Sony Interactive Entertainment ni approuvé par lui. « PlayStation », « PS5 », « PS4 » et « DualSense » sont des marques de Sony Interactive Entertainment.
 
 Logiciel libre
-PSRemote est distribué sous licence GNU Affero General Public License version 3 : le texte complet est installé avec l'application (LICENSE.txt). Il utilise la bibliothèque de protocole du projet chiaki-ng. Les licences des autres composants sont dans le dossier « licenses ». Son code source est publié sur https://github.com/DJJunova/PSRemote.
-PSRemote ne contient aucun code NVIDIA. DLSS, RTX Video Super Resolution piloté par l'application et RTX Video HDR viennent du module NVIDIA, qui n'est pas libre et s'installe à part. Si cette version contient déjà ce module (dossier « nvidia »), elle est faite pour un usage personnel et ne doit pas être redistribuée telle quelle.
+Distalink est distribué sous licence GNU Affero General Public License version 3 : le texte complet est installé avec l'application (LICENSE.txt). Il utilise la bibliothèque de protocole du projet chiaki-ng. Les licences des autres composants sont dans le dossier « licenses ». Son code source est publié sur https://github.com/DJJunova/Distalink.
+Distalink ne contient aucun code NVIDIA. DLSS, RTX Video Super Resolution piloté par l'application et RTX Video HDR viennent du module NVIDIA, qui n'est pas libre et s'installe à part. Si cette version contient déjà ce module (dossier « nvidia »), elle est faite pour un usage personnel et ne doit pas être redistribuée telle quelle.
 
 Ton compte PlayStation Network
-La connexion se fait sur la page de Sony. PSRemote ne voit jamais ton mot de passe. Il garde sur ce PC, chiffrés pour ton compte Windows, l'identifiant du compte et les jetons de session.
+La connexion se fait sur la page de Sony. Distalink ne voit jamais ton mot de passe. Il garde sur ce PC, chiffrés pour ton compte Windows, l'identifiant du compte et les jetons de session.
 
 Pare-feu Windows
-À l'étape suivante, une case propose d'ajouter une règle au pare-feu : elle laisse passer vers PSRemote les réponses que la console envoie depuis ton réseau local, rien d'autre. Sans elle, la recherche automatique de la console peut rester vide. La règle est retirée à la désinstallation.
+À l'étape suivante, une case propose d'ajouter une règle au pare-feu : elle laisse passer vers Distalink les réponses que la console envoie depuis ton réseau local, rien d'autre. Sans elle, la recherche automatique de la console peut rester vide. La règle est retirée à la désinstallation.
 
 Ce qu'il faut
 Windows 10 ou 11 en 64 bits, le composant Microsoft Edge WebView2 (déjà présent sur Windows 11) et une console sur laquelle la Lecture à distance est activée.

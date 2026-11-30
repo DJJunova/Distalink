@@ -30,7 +30,7 @@ namespace psr {
 
 namespace {
 
-constexpr wchar_t kCapturesHost[] = L"captures.psremote.app";
+constexpr wchar_t kCapturesHost[] = L"captures.distalink.app";
 
 bool IsInside(const std::filesystem::path &file, const std::filesystem::path &folder)
 {

@@ -18,7 +18,7 @@ if not defined PSR_NO_PAUSE if not defined _PSR_BUILD_NESTED (
 )
 cd /d "%~dp0"
 chcp 65001 >nul
-REM Script pour creer l'installeur complet de PSRemote
+REM Script pour creer l'installeur complet de Distalink
 REM Etape 1: Compile l'application (coeur protocole avec GCC, programme avec MSVC)
 REM Etape 2: Cree l'installeur avec Inno Setup
 REM
@@ -29,7 +29,7 @@ REM   --sans-nvidia  version sans aucun code NVIDIA, la seule qui puisse etre
 REM                  redistribuee : c'est ainsi que sont faites les versions publiees
 
 echo ======================================================================
-echo   CREATION DE L'INSTALLEUR PSREMOTE
+echo   CREATION DE L'INSTALLEUR DISTALINK
 echo ======================================================================
 echo.
 echo Dossier de travail: %CD%
@@ -99,7 +99,7 @@ if not defined VS_PATH (
 )
 echo [OK] Visual Studio trouve: %VS_PATH%
 
-set "MINGW_DIR=%PSREMOTE_MINGW%"
+set "MINGW_DIR=%DISTALINK_MINGW%"
 if not defined MINGW_DIR set "MINGW_DIR=C:\msys64\ucrt64"
 if not exist "%MINGW_DIR%\bin\gcc.exe" (
     echo ======================================================================
@@ -131,7 +131,7 @@ echo [OK] git trouve
 REM ======================================================================
 REM SOURCES ET DOSSIERS
 REM ======================================================================
-for %%F in (app\CMakeLists.txt core\CMakeLists.txt scripts\build.ps1 scripts\build-core.ps1 scripts\build-app.ps1 scripts\fetch-deps.ps1 installer\installer.iss installer\AVANT_INSTALLATION.txt installer\BEFORE_INSTALLING.txt installer\module_nvidia.iss installer\MODULE_AVANT_INSTALLATION.txt installer\MODULE_BEFORE_INSTALLING.txt nvidia\LICENSE.txt app\res\PSRemote.ico ui\index.html ui\data\settings.schema.json LICENSE) do if not exist "%%F" (
+for %%F in (app\CMakeLists.txt core\CMakeLists.txt scripts\build.ps1 scripts\build-core.ps1 scripts\build-app.ps1 scripts\fetch-deps.ps1 installer\installer.iss installer\AVANT_INSTALLATION.txt installer\BEFORE_INSTALLING.txt installer\module_nvidia.iss installer\MODULE_AVANT_INSTALLATION.txt installer\MODULE_BEFORE_INSTALLING.txt nvidia\LICENSE.txt app\res\Distalink.ico ui\index.html ui\data\settings.schema.json LICENSE) do if not exist "%%F" (
     echo ======================================================================
     echo   ERREUR: fichier du projet introuvable: %%F
     echo ======================================================================
@@ -142,8 +142,8 @@ echo [OK] Sources du projet presentes
 
 REM Tout ce qui est compile ou prepare vit dans un dossier sans accents, hors du
 REM projet (meme dossier que scripts\env.ps1). Inno Setup y travaille aussi.
-set "PSR_BUILD_ROOT=%PSREMOTE_BUILD_ROOT%"
-if not defined PSR_BUILD_ROOT set "PSR_BUILD_ROOT=%SystemDrive%\PSRemoteBuild"
+set "PSR_BUILD_ROOT=%DISTALINK_BUILD_ROOT%"
+if not defined PSR_BUILD_ROOT set "PSR_BUILD_ROOT=%SystemDrive%\DistalinkBuild"
 set "STAGE=%PSR_BUILD_ROOT%\installer"
 echo [OK] Dossier de compilation: %PSR_BUILD_ROOT%
 
@@ -151,11 +151,11 @@ REM ======================================================================
 REM EXTRACTION DE LA VERSION
 REM ======================================================================
 set "APP_VERSION="
-for /f "tokens=3" %%V in ('findstr /C:"project(PSRemote VERSION" "app\CMakeLists.txt"') do set "APP_VERSION=%%V"
+for /f "tokens=3" %%V in ('findstr /C:"project(Distalink VERSION" "app\CMakeLists.txt"') do set "APP_VERSION=%%V"
 if not defined APP_VERSION (
     echo ======================================================================
     echo   ERREUR: version introuvable dans app\CMakeLists.txt
-    echo   La ligne attendue ressemble a: project^(PSRemote VERSION 0.1.0 ...^)
+    echo   La ligne attendue ressemble a: project^(Distalink VERSION 0.1.0 ...^)
     echo ======================================================================
     call :pause_if
     exit /b 1
@@ -170,14 +170,14 @@ if defined PSR_CHECK (
     exit /b 0
 )
 
-REM L'installeur remplace PSRemote.exe dans dist : il ne doit pas etre en cours d'execution.
-tasklist /FI "IMAGENAME eq PSRemote.exe" 2>nul | find /I "PSRemote.exe" >nul
+REM L'installeur remplace Distalink.exe dans dist : il ne doit pas etre en cours d'execution.
+tasklist /FI "IMAGENAME eq Distalink.exe" 2>nul | find /I "Distalink.exe" >nul
 if not errorlevel 1 (
     echo ======================================================================
-    echo   ERREUR: PSRemote est en cours d'execution
+    echo   ERREUR: Distalink est en cours d'execution
     echo ======================================================================
     echo.
-    echo Fermez PSRemote puis relancez ce script.
+    echo Fermez Distalink puis relancez ce script.
     echo.
     call :pause_if
     exit /b 1
@@ -188,7 +188,7 @@ if not exist "%~dp0build_logs" mkdir "%~dp0build_logs"
 set "STAMP=inconnu"
 for /f "delims=" %%T in ('powershell.exe -NoProfile -NonInteractive -Command "Get-Date -Format yyyyMMdd_HHmmss"') do set "STAMP=%%T"
 set "LOG=%~dp0build_logs\creer_installeur_%STAMP%.log"
->"%LOG%" echo Creation de l'installeur PSRemote %APP_VERSION% - %DATE% %TIME%
+>"%LOG%" echo Creation de l'installeur Distalink %APP_VERSION% - %DATE% %TIME%
 >>"%LOG%" echo Inno Setup: %ISCC_PATH%
 >>"%LOG%" echo Visual Studio: %VS_PATH%
 >>"%LOG%" echo GCC: %MINGW_DIR%\bin\gcc.exe
@@ -198,7 +198,7 @@ REM ======================================================================
 REM ETAPE 1: Compiler l'application
 REM ======================================================================
 echo ======================================================================
-echo   ETAPE 1/2: Compilation de PSRemote
+echo   ETAPE 1/2: Compilation de Distalink
 echo ======================================================================
 echo.
 echo La premiere compilation telecharge et compile les bibliotheques
@@ -226,12 +226,12 @@ if errorlevel 1 (
 
 REM Verifier que l'application assemblee est complete avant de l'empaqueter.
 set "MISSING="
-for %%F in (PSRemote.exe psremote_core.dll vcruntime140.dll msvcp140.dll LICENSE.txt ui\index.html ui\js\main.js ui\data\settings.schema.json) do if not exist "%~dp0dist\PSRemote\%%F" (
-    echo MANQUANT: dist\PSRemote\%%F
+for %%F in (Distalink.exe distalink_core.dll vcruntime140.dll msvcp140.dll LICENSE.txt ui\index.html ui\js\main.js ui\data\settings.schema.json) do if not exist "%~dp0dist\Distalink\%%F" (
+    echo MANQUANT: dist\Distalink\%%F
     set "MISSING=1"
 )
 if defined MISSING (
-    >>"%LOG%" echo [%TIME%] ECHEC: application incomplete dans dist\PSRemote
+    >>"%LOG%" echo [%TIME%] ECHEC: application incomplete dans dist\Distalink
     echo ======================================================================
     echo   ERREUR: application incomplete, voir la liste ci-dessus
     echo ======================================================================
@@ -240,18 +240,18 @@ if defined MISSING (
 )
 REM Pas de bloc entre parentheses ici : une parenthese dans un message le fermerait.
 set "PSR_MODULE="
-if exist "%~dp0dist\PSRemote\nvidia\psremote_nvidia.dll" set "PSR_MODULE=1"
+if exist "%~dp0dist\Distalink\nvidia\distalink_nvidia.dll" set "PSR_MODULE=1"
 if not defined PSR_NO_NVIDIA goto :nvidia_check
 if defined PSR_MODULE goto :nvidia_leak
-if exist "%~dp0dist\PSRemote\nvidia" goto :nvidia_leak
-if exist "%~dp0dist\PSRemote\nvngx_*.dll" goto :nvidia_leak
+if exist "%~dp0dist\Distalink\nvidia" goto :nvidia_leak
+if exist "%~dp0dist\Distalink\nvngx_*.dll" goto :nvidia_leak
 echo [OK] Version sans code NVIDIA : elle peut etre redistribuee.
 >>"%LOG%" echo Version sans code NVIDIA : redistribuable
 goto :nvidia_done
 :nvidia_leak
 >>"%LOG%" echo [%TIME%] ECHEC: composants NVIDIA presents malgre --sans-nvidia
 echo ======================================================================
-echo   ERREUR: des composants NVIDIA sont dans dist\PSRemote alors que
+echo   ERREUR: des composants NVIDIA sont dans dist\Distalink alors que
 echo   --sans-nvidia est demande. L'installeur n'est pas cree.
 echo ======================================================================
 call :pause_if
@@ -262,9 +262,9 @@ echo [INFO] Module NVIDIA absent : RTX Video Super Resolution passera par
 echo        le pilote seulement, sans mode DLSS. Voir third_party\nvidia\LISEZMOI.txt
 goto :nvidia_done
 :nvidia_present
-if exist "%~dp0dist\PSRemote\nvidia\nvngx_vsr.dll" echo [OK] RTX Video Super Resolution inclus : nvidia\nvngx_vsr.dll
-if exist "%~dp0dist\PSRemote\nvidia\nvngx_truehdr.dll" echo [OK] RTX Video HDR inclus : nvidia\nvngx_truehdr.dll
-if exist "%~dp0dist\PSRemote\nvidia\nvngx_dlss.dll" echo [OK] DLSS inclus : nvidia\nvngx_dlss.dll
+if exist "%~dp0dist\Distalink\nvidia\nvngx_vsr.dll" echo [OK] RTX Video Super Resolution inclus : nvidia\nvngx_vsr.dll
+if exist "%~dp0dist\Distalink\nvidia\nvngx_truehdr.dll" echo [OK] RTX Video HDR inclus : nvidia\nvngx_truehdr.dll
+if exist "%~dp0dist\Distalink\nvidia\nvngx_dlss.dll" echo [OK] DLSS inclus : nvidia\nvngx_dlss.dll
 echo      Installeur complet pour usage personnel, a ne pas redistribuer tel quel.
 echo      Le module NVIDIA est aussi fabrique seul, pour etre publie a part.
 >>"%LOG%" echo Module NVIDIA inclus : usage personnel. Module seul fabrique aussi.
@@ -303,10 +303,10 @@ if errorlevel 1 (
 
 REM Copier l'application vers un chemin sans accents (sans les symboles de debogage)
 echo Copie de l'application vers un chemin sans accents...
-robocopy "%~dp0dist\PSRemote" "%STAGE%\app" /MIR /XF *.pdb /NFL /NDL /NJH /NJS /NP >nul
+robocopy "%~dp0dist\Distalink" "%STAGE%\app" /MIR /XF *.pdb /NFL /NDL /NJH /NJS /NP >nul
 if !ERRORLEVEL! GEQ 8 (
     echo ======================================================================
-    echo   ERREUR: copie de dist\PSRemote vers %STAGE%\app impossible
+    echo   ERREUR: copie de dist\Distalink vers %STAGE%\app impossible
     echo ======================================================================
     call :pause_if
     exit /b 1
@@ -322,7 +322,7 @@ if errorlevel 1 (
     call :pause_if
     exit /b 1
 )
-copy /y "%~dp0app\res\PSRemote.ico" "%STAGE%\" >nul
+copy /y "%~dp0app\res\Distalink.ico" "%STAGE%\" >nul
 if errorlevel 1 (
     echo ERREUR: copie de l'icone impossible.
     call :pause_if
@@ -351,19 +351,19 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 REM Copier l'installeur genere vers le dossier du projet
-copy /y "%STAGE%\installer_output\PSRemote_Setup.exe" "%~dp0installer_output\" >nul
+copy /y "%STAGE%\installer_output\Distalink_Setup.exe" "%~dp0installer_output\" >nul
 if errorlevel 1 (
     >>"%LOG%" echo [%TIME%] ECHEC: copie finale impossible
     echo ERREUR: copie finale de l'installeur impossible. Aucun succes ne peut etre confirme.
     call :pause_if
     exit /b 1
 )
-for %%S in ("%~dp0installer_output\PSRemote_Setup.exe") do set "SETUP_SIZE=%%~zS"
->>"%LOG%" echo [%TIME%] Installeur cree: installer_output\PSRemote_Setup.exe (%SETUP_SIZE% octets)
+for %%S in ("%~dp0installer_output\Distalink_Setup.exe") do set "SETUP_SIZE=%%~zS"
+>>"%LOG%" echo [%TIME%] Installeur cree: installer_output\Distalink_Setup.exe (%SETUP_SIZE% octets)
 
 REM ======================================================================
 REM ETAPE 3: le module NVIDIA seul. Il contient du code NVIDIA, qui n'est pas
-REM libre : il se publie a part de PSRemote, avec sa propre licence.
+REM libre : il se publie a part de Distalink, avec sa propre licence.
 REM ======================================================================
 set "MODULE_SIZE="
 if not defined PSR_MODULE goto :module_done
@@ -376,25 +376,25 @@ echo.
 set "MSTAGE=%STAGE%\module"
 mkdir "%MSTAGE%\installer_output"
 if errorlevel 1 goto :module_failed
-robocopy "%~dp0dist\PSRemote\nvidia" "%MSTAGE%\nvidia" /MIR /XF *.pdb /NFL /NDL /NJH /NJS /NP >nul
+robocopy "%~dp0dist\Distalink\nvidia" "%MSTAGE%\nvidia" /MIR /XF *.pdb /NFL /NDL /NJH /NJS /NP >nul
 if !ERRORLEVEL! GEQ 8 goto :module_failed
 REM Textes recopies en UTF-8 avec marque d'ordre des octets ; la page de licence
 REM reunit la licence du module et celle de NVIDIA.
 set "PSR_INSTALLER_DST=%MSTAGE%"
-set "PSR_MODULE_SRC=%~dp0dist\PSRemote\nvidia"
+set "PSR_MODULE_SRC=%~dp0dist\Distalink\nvidia"
 powershell.exe -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; $bom = New-Object System.Text.UTF8Encoding $true; foreach ($name in 'module_nvidia.iss','MODULE_AVANT_INSTALLATION.txt','MODULE_BEFORE_INSTALLING.txt') { $text = [IO.File]::ReadAllText((Join-Path $env:PSR_INSTALLER_SRC $name), [Text.Encoding]::UTF8); [IO.File]::WriteAllText((Join-Path $env:PSR_INSTALLER_DST $name), $text, $bom) }; $nl = [Environment]::NewLine; $license = [IO.File]::ReadAllText((Join-Path $env:PSR_MODULE_SRC 'LICENSE.txt'), [Text.Encoding]::UTF8); $nvidia = Join-Path $env:PSR_MODULE_SRC 'NVIDIA-RTX-SDKs-LICENSE.txt'; if (Test-Path $nvidia) { $license += $nl + $nl + ('=' * 70) + $nl + $nl + [IO.File]::ReadAllText($nvidia, [Text.Encoding]::UTF8) }; [IO.File]::WriteAllText((Join-Path $env:PSR_INSTALLER_DST 'MODULE_LICENSE.txt'), $license, $bom)"
 if errorlevel 1 goto :module_failed
-copy /y "%~dp0app\res\PSRemote.ico" "%MSTAGE%\" >nul
+copy /y "%~dp0app\res\Distalink.ico" "%MSTAGE%\" >nul
 if errorlevel 1 goto :module_failed
 copy /y "%STAGE%\version.iss" "%MSTAGE%\" >nul
 if errorlevel 1 goto :module_failed
 echo Compilation de l'installeur du module avec Inno Setup...
 "%ISCC_PATH%" "%MSTAGE%\module_nvidia.iss"
 if errorlevel 1 goto :module_failed
-copy /y "%MSTAGE%\installer_output\PSRemote_Module_NVIDIA_Setup.exe" "%~dp0installer_output\" >nul
+copy /y "%MSTAGE%\installer_output\Distalink_Module_NVIDIA_Setup.exe" "%~dp0installer_output\" >nul
 if errorlevel 1 goto :module_failed
-for %%S in ("%~dp0installer_output\PSRemote_Module_NVIDIA_Setup.exe") do set "MODULE_SIZE=%%~zS"
->>"%LOG%" echo [%TIME%] Module NVIDIA cree: installer_output\PSRemote_Module_NVIDIA_Setup.exe (%MODULE_SIZE% octets)
+for %%S in ("%~dp0installer_output\Distalink_Module_NVIDIA_Setup.exe") do set "MODULE_SIZE=%%~zS"
+>>"%LOG%" echo [%TIME%] Module NVIDIA cree: installer_output\Distalink_Module_NVIDIA_Setup.exe (%MODULE_SIZE% octets)
 goto :module_done
 :module_failed
 >>"%LOG%" echo [%TIME%] ECHEC de l'installeur du module NVIDIA
@@ -412,8 +412,8 @@ echo ======================================================================
 echo.
 echo Votre installeur est pret:
 echo.
-echo   installer_output\PSRemote_Setup.exe   (%SETUP_SIZE% octets, version %APP_VERSION%)
-if defined MODULE_SIZE echo   installer_output\PSRemote_Module_NVIDIA_Setup.exe   (%MODULE_SIZE% octets, module seul, a publier a part)
+echo   installer_output\Distalink_Setup.exe   (%SETUP_SIZE% octets, version %APP_VERSION%)
+if defined MODULE_SIZE echo   installer_output\Distalink_Module_NVIDIA_Setup.exe   (%MODULE_SIZE% octets, module seul, a publier a part)
 echo.
 echo Journal: build_logs\creer_installeur_%STAMP%.log
 echo.

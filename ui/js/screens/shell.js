@@ -36,7 +36,7 @@ const ROUTES = {
 
 /** Keeps a failing screen from taking the whole window down. */
 function ScreenBoundary({ children, routeKey }) {
-  const [error, reset] = useErrorBoundary((err) => console.error('[psremote] screen failed', err));
+  const [error, reset] = useErrorBoundary((err) => console.error('[distalink] screen failed', err));
   useEffect(() => {
     if (error) reset();
   }, [routeKey]);

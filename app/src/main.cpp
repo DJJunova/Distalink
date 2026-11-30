@@ -113,10 +113,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 	const psr::LaunchOptions options = ParseArguments();
 
 	// One instance at a time: a second launch brings the first one forward.
-	HANDLE instanceMutex = CreateMutexW(nullptr, TRUE, L"Local\\PSRemote.Instance");
+	HANDLE instanceMutex = CreateMutexW(nullptr, TRUE, L"Local\\Distalink.Instance");
 	if(instanceMutex && GetLastError() == ERROR_ALREADY_EXISTS && options.playFile.empty())
 	{
-		if(HWND existing = FindWindowW(L"PSRemoteMainWindow", nullptr))
+		if(HWND existing = FindWindowW(L"DistalinkMainWindow", nullptr))
 		{
 			if(IsIconic(existing))
 				ShowWindow(existing, SW_RESTORE);
@@ -131,7 +131,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 
 	psr::Paths::Init();
 	psr::Log::Init(psr::Paths::LocalDir() / L"logs");
-	psr::LogInfo("app", "PSRemote {} starting", PSR_VERSION);
+	psr::LogInfo("app", "Distalink {} starting", PSR_VERSION);
 
 	// An automated check must not take the keyboard away from whoever is working.
 	if(options.exitAfterSec > 0)
@@ -144,7 +144,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 			result = app.Run();
 	}
 
-	psr::LogInfo("app", "PSRemote exiting with code {}", result);
+	psr::LogInfo("app", "Distalink exiting with code {}", result);
 	psr::Log::Shutdown();
 	CoUninitialize();
 	if(instanceMutex)
