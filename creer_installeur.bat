@@ -2,16 +2,18 @@
 setlocal EnableExtensions EnableDelayedExpansion
 set "PSR_CHECK="
 set "PSR_NO_PAUSE="
+set "PSR_NO_NVIDIA="
 for %%A in (%*) do (
     if /I "%%~A"=="--check" set "PSR_CHECK=1"
     if /I "%%~A"=="--sans-pause" set "PSR_NO_PAUSE=1"
+    if /I "%%~A"=="--sans-nvidia" set "PSR_NO_NVIDIA=1"
 )
 if defined PSR_CHECK set "PSR_NO_PAUSE=1"
 REM Relance sous cmd /k si double-clic (evite la fermeture instantanee en cas d'erreur)
 if not defined PSR_NO_PAUSE if not defined _PSR_BUILD_NESTED (
     set "_PSR_BUILD_NESTED=1"
     cd /d "%~dp0"
-    cmd.exe /k ""%~f0""
+    cmd.exe /k ""%~f0" %*"
     exit /b
 )
 cd /d "%~dp0"
@@ -23,6 +25,8 @@ REM
 REM Options:
 REM   --check        verifie les outils et les fichiers, sans rien compiler ni copier
 REM   --sans-pause   n'attend aucune touche et n'ouvre pas de dossier (automatisation)
+REM   --sans-nvidia  version sans aucun code NVIDIA, la seule qui puisse etre
+REM                  redistribuee : c'est ainsi que sont faites les versions publiees
 
 echo ======================================================================
 echo   CREATION DE L'INSTALLEUR PSREMOTE
@@ -202,8 +206,11 @@ echo (FFmpeg, SDL, OpenSSL...) : comptez vingt a quarante minutes.
 echo Les suivantes prennent une a deux minutes.
 echo.
 >>"%LOG%" echo [%TIME%] Etape 1: compilation (scripts\build.ps1)
+set "PSR_BUILD_ARGS="
+if defined PSR_NO_NVIDIA set "PSR_BUILD_ARGS=-NoNvidia"
+if defined PSR_NO_NVIDIA >>"%LOG%" echo Option --sans-nvidia : version sans code NVIDIA
 
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\build.ps1"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\build.ps1" %PSR_BUILD_ARGS%
 if errorlevel 1 (
     >>"%LOG%" echo [%TIME%] ECHEC de la compilation
     echo.
@@ -232,6 +239,20 @@ if defined MISSING (
     exit /b 1
 )
 REM Pas de bloc entre parentheses ici : une parenthese dans un message le fermerait.
+if not defined PSR_NO_NVIDIA goto :nvidia_check
+if exist "%~dp0dist\PSRemote\nvngx_*.dll" goto :nvidia_leak
+echo [OK] Version sans code NVIDIA : elle peut etre redistribuee.
+>>"%LOG%" echo Version sans code NVIDIA : redistribuable
+goto :nvidia_done
+:nvidia_leak
+>>"%LOG%" echo [%TIME%] ECHEC: composants NVIDIA presents malgre --sans-nvidia
+echo ======================================================================
+echo   ERREUR: des composants NVIDIA sont dans dist\PSRemote alors que
+echo   --sans-nvidia est demande. L'installeur n'est pas cree.
+echo ======================================================================
+call :pause_if
+exit /b 1
+:nvidia_check
 if exist "%~dp0dist\PSRemote\nvngx_vsr.dll" goto :nvidia_present
 if exist "%~dp0dist\PSRemote\nvngx_dlss.dll" goto :nvidia_present
 echo [INFO] Composants NVIDIA absents : RTX Video Super Resolution passera par

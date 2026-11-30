@@ -6,7 +6,7 @@ Independent software
 PSRemote is neither affiliated with nor endorsed by Sony Interactive Entertainment. "PlayStation", "PS5", "PS4" and "DualSense" are trademarks of Sony Interactive Entertainment.
 
 Free software
-PSRemote is distributed under the GNU Affero General Public License version 3: the full text is installed with the application (LICENSE.txt). It uses the protocol library of the chiaki-ng project. The licences of the other components are in the "licenses" folder.
+PSRemote is distributed under the GNU Affero General Public License version 3: the full text is installed with the application (LICENSE.txt). It uses the protocol library of the chiaki-ng project. The licences of the other components are in the "licenses" folder. Its source code is published at https://github.com/DJJunova/PSRemote.
 If this build contains NVIDIA components (files nvngx_vsr.dll for RTX Video Super Resolution, nvngx_truehdr.dll for RTX Video HDR, nvngx_dlss.dll for DLSS), it is meant for personal use and must not be redistributed.
 
 Your PlayStation Network account

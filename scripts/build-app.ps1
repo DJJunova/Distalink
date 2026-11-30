@@ -1,14 +1,21 @@
 # Builds PSRemote.exe with MSVC against the vcpkg dependencies and the already
 # built psremote_core, then assembles a runnable folder in dist\PSRemote.
 #
-#   .\scripts\build-app.ps1 [-Config RelWithDebInfo|Release|Debug] [-Clean] [-NoStage]
+#   .\scripts\build-app.ps1 [-Config RelWithDebInfo|Release|Debug] [-Clean] [-NoStage] [-NoNvidia]
+#
+# -NoNvidia makes a build that can be redistributed: the NVIDIA SDKs are left
+# out even when they are in third_party\nvidia, the build has its own folder
+# (the everyday one is left as it is), dist\PSRemote is assembled from an empty
+# folder, and interface files kept out of the published sources (.gitignore)
+# stay out of it.
 #
 # Keep this file ASCII-only (Windows PowerShell 5.1).
 param(
     [ValidateSet('RelWithDebInfo', 'Release', 'Debug')]
     [string]$Config = 'RelWithDebInfo',
     [switch]$Clean,
-    [switch]$NoStage
+    [switch]$NoStage,
+    [switch]$NoNvidia
 )
 
 $ErrorActionPreference = 'Stop'
@@ -39,7 +46,11 @@ if (-not (Test-Path (Join-Path $coreDir 'psremote_core.lib'))) {
     throw 'psremote_core is not built yet. Run scripts\build-core.ps1 first.'
 }
 
-$buildDir = Join-Path $buildRoot "app_build\$Config"
+$buildName = $Config
+if ($NoNvidia) { $buildName = "$Config-redist" }
+$buildDir = Join-Path $buildRoot "app_build\$buildName"
+$nvidiaSdks = 'ON'
+if ($NoNvidia) { $nvidiaSdks = 'OFF' }
 if ($Clean -and (Test-Path $buildDir)) { Remove-Item -Recurse -Force $buildDir }
 
 Write-Host "== Configuring PSRemote ($Config)"
@@ -52,7 +63,8 @@ Invoke-Native 'cmake configure' {
         "-DVCPKG_INSTALLED_DIR=$(ConvertTo-CMakePath $installed)" `
         "-DVCPKG_MANIFEST_DIR=$(ConvertTo-CMakePath $repo)" `
         -DVCPKG_MANIFEST_INSTALL=OFF `
-        "-DPSR_CORE_DIR=$(ConvertTo-CMakePath $coreDir)"
+        "-DPSR_CORE_DIR=$(ConvertTo-CMakePath $coreDir)" `
+        "-DPSR_USE_NVIDIA_SDKS=$nvidiaSdks"
 }
 
 Write-Host '== Building PSRemote'
@@ -63,6 +75,9 @@ if (-not (Test-Path $exe)) { throw "Build did not produce $exe" }
 
 if (-not $NoStage) {
     $dist = Join-Path $repo 'dist\PSRemote'
+    # A build meant to be shared starts from an empty folder: nothing from an
+    # everyday build (NVIDIA libraries, local files) can stay behind in it.
+    if ($NoNvidia -and (Test-Path $dist)) { Remove-Item -Recurse -Force $dist }
     New-Item -ItemType Directory -Force $dist | Out-Null
     Copy-Item $exe $dist -Force
     Copy-Item (Join-Path $buildDir 'psremote_core.dll') $dist -Force
@@ -115,7 +130,17 @@ if (-not $NoStage) {
     }
     $ui = Join-Path $repo 'ui'
     if (Test-Path (Join-Path $ui 'index.html')) {
-        & robocopy $ui (Join-Path $dist 'ui') /MIR /NFL /NDL /NJH /NJS /NP /XF '*.d.ts' | Out-Null
+        $excluded = @('*.d.ts')
+        if ($NoNvidia -and (Test-Path (Join-Path $repo '.git'))) {
+            # Only what the published sources hold: a file kept out of the
+            # repository on purpose (.gitignore) never goes into a shared build.
+            $ignored = & git -C $repo ls-files --others --ignored --exclude-standard -- ui
+            if ($LASTEXITCODE -ne 0) { throw 'git could not list the files kept out of the repository' }
+            foreach ($path in $ignored) {
+                if ($path) { $excluded += (Join-Path $repo ($path -replace '/', '\')) }
+            }
+        }
+        & robocopy $ui (Join-Path $dist 'ui') /MIR /NFL /NDL /NJH /NJS /NP /XF @excluded | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
     }
     Write-Host "== PSRemote staged in $dist"

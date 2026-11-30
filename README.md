@@ -13,7 +13,7 @@ Version 0.1, en cours de développement.
 | Fonction | État |
 | --- | --- |
 | Découverte des consoles sur le réseau local, ajout par adresse | fait, vérifié avec une console simulée et avec une vraie PS5 présente sur le réseau (non appairée) |
-| Connexion au compte PlayStation Network (page de Sony), appairage, réveil | fait, **pas encore essayé sur une vraie console** |
+| Connexion au compte PlayStation Network (page de Sony), appairage, réveil | fait, utilisé avec une vraie PS5 (réveil depuis le mode repos compris) |
 | Session : sonde, réveil, tentatives, reconnexion automatique, chien de garde | Cas d’échec testés. Flux HEVC 1080p reçu et décodé depuis une PS5 appairée sur le réseau local. |
 | Réglages du flux dans l'interface : résolution, images par seconde, codec, débit jusqu'à 100 Mb/s, robustesse, décodeur ; profils fournis modifiables | fait ; **le débit que la console envoie vraiment quand on lui en demande autant n'a pas pu être mesuré sans console** |
 | Réception renforcée pour les hauts débits (tampon réseau, très grandes images) | fait, vérifié par un programme de contrôle (`scripts\build-core.ps1 -Check`) |
@@ -34,11 +34,13 @@ Version 0.1, en cours de développement.
 
 ## Utilisation
 
-1. Aucune version compilée n'est publiée pour l'instant : compile PSRemote (voir « Compiler » plus bas), puis lance `dist\PSRemote\PSRemote.exe` ou installe-le avec l'installeur que tu peux créer. Au premier lancement, Windows peut demander d'autoriser l'application sur le réseau : accepte pour le réseau privé, sinon la recherche des consoles ne voit rien.
+1. Télécharge l'installeur de la dernière version (`PSRemote-…-Setup.exe`) dans les [Releases](https://github.com/DJJunova/PSRemote/releases) et lance-le. Il n'est pas signé : si Windows affiche « Windows a protégé votre ordinateur », clique sur « Informations complémentaires » puis « Exécuter quand même ». Au premier lancement, Windows peut demander d'autoriser l'application sur le réseau : accepte pour le réseau privé, sinon la recherche des consoles ne voit rien.
 2. Sur la PS5 : **Paramètres > Système > Lecture à distance > Activer la Lecture à distance**. Pour pouvoir la réveiller depuis le PC, coche aussi, dans **Paramètres > Système > Gestion de l'alimentation > Fonctionnalités disponibles en mode repos**, « Rester connecté à Internet » et « Activer la mise en marche de la PS5 depuis le réseau ».
 3. Dans PSRemote, connecte-toi à ton compte PlayStation Network. La fenêtre qui s'ouvre affiche la page de Sony ; PSRemote ne voit jamais ton mot de passe, il ne garde que l'identifiant du compte et les jetons de session, chiffrés pour ton compte Windows.
 4. Appaire la console : sur la PS5, **Paramètres > Système > Lecture à distance > Associer un appareil** affiche un code à 8 chiffres, à saisir dans PSRemote.
 5. Clique sur **Se connecter**.
+
+La version publiée ne contient aucun code NVIDIA (voir « Licence et remerciements ») : RTX Video Super Resolution y passe par le pilote, à activer dans l'application NVIDIA (**Système > Vidéo > Super résolution RTX Video**), et le mode DLSS n'y est pas. Pour les avoir, compile PSRemote toi-même avec les SDK (voir « Compiler »).
 
 ### À propos de la 4K
 
@@ -196,7 +198,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 
 Le premier passage télécharge et compile les bibliothèques (FFmpeg, SDL, OpenSSL…) : compte vingt à quarante minutes. Le résultat est dans `dist\PSRemote`. Les fichiers intermédiaires vont dans `C:\PSRemoteBuild`, hors du dépôt, parce que plusieurs outils ne supportent pas les accents dans les chemins (variable `PSREMOTE_BUILD_ROOT` pour choisir un autre dossier).
 
-Les sources tierces ne sont pas dans le dépôt. `scripts\fetch-deps.ps1`, appelé par `build.ps1`, récupère chiaki-ng à la version prévue et lui applique les correctifs de `patches\chiaki-ng`, puis le SDK DLSS public de NVIDIA. Le RTX Video SDK demande un compte NVIDIA Developer : il se télécharge à la main, comme l'explique `third_party\nvidia\LISEZMOI.txt`. Sans lui, RTX Video Super Resolution passe par le pilote ; sans le SDK DLSS, le mode DLSS n'est pas compilé. Une version compilée avec l'un de ces SDK est pour ton usage personnel (voir « Licence et remerciements »).
+Les sources tierces ne sont pas dans le dépôt. `scripts\fetch-deps.ps1`, appelé par `build.ps1`, récupère chiaki-ng à la version prévue et lui applique les correctifs de `patches\chiaki-ng`, puis le SDK DLSS public de NVIDIA. Le RTX Video SDK demande un compte NVIDIA Developer : il se télécharge à la main, comme l'explique `third_party\nvidia\LISEZMOI.txt`. Sans lui, RTX Video Super Resolution passe par le pilote ; sans le SDK DLSS, le mode DLSS n'est pas compilé. Une version compilée avec l'un de ces SDK est pour ton usage personnel (voir « Licence et remerciements ») ; `build.ps1 -NoNvidia` compile une version sans aucun code NVIDIA, même quand les SDK sont dans `third_party\nvidia`.
 
 ### Créer l'installeur
 
@@ -204,6 +206,7 @@ Double-clique sur `creer_installeur.bat`. Il vérifie les outils, compile l'appl
 
 - `creer_installeur.bat --check` vérifie les outils et les fichiers sans rien compiler.
 - `creer_installeur.bat --sans-pause` n'attend aucune touche (automatisation).
+- `creer_installeur.bat --sans-nvidia` fabrique un installeur sans aucun code NVIDIA, le seul qui puisse être redistribué. Les versions des Releases sont faites ainsi, à partir d'une copie propre du dépôt au tag de la version.
 
 L'installeur est en français et en anglais. Il installe PSRemote dans `Program Files`, crée les raccourcis, propose d'ajouter la règle de pare-feu qui laisse passer les réponses de la console sur le réseau local, et retire tout à la désinstallation (tes réglages ne sont supprimés que si tu le demandes). Son contenu est décrit dans `installer\installer.iss`.
 
@@ -252,4 +255,4 @@ PSRemote est distribué sous licence GNU Affero General Public License version 3
 
 Bibliothèques : FFmpeg, SDL 3, OpenSSL, libcurl, Opus, nlohmann/json, WIL, Microsoft Edge WebView2, Preact et htm (voir `ui\vendor\NOTICE.txt`). Polices : Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
 
-Le RTX Video SDK et le SDK DLSS de NVIDIA sont facultatifs et ne sont pas fournis : une version compilée avec eux contient du code non libre et sert à un usage personnel, pas à être redistribuée.
+Le RTX Video SDK et le SDK DLSS de NVIDIA sont facultatifs et ne sont pas fournis : une version compilée avec eux contient du code non libre et sert à un usage personnel, pas à être redistribuée. Les versions publiées dans les Releases sont compilées sans eux.

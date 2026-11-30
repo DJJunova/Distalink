@@ -95,14 +95,21 @@ target_link_libraries(PSRemote PRIVATE
 #   - the experimental DLSS mode, from the DLSS SDK.
 # Neither SDK can be redistributed with the sources: each one is used when the
 # developer has put it in third_party/nvidia (see third_party/nvidia/LISEZMOI.txt).
+# A build that contains either of them cannot be redistributed under the AGPL:
+# PSR_USE_NVIDIA_SDKS=OFF leaves them out even when they are there (published
+# releases are built that way, see scripts/build.ps1 -NoNvidia).
+option(PSR_USE_NVIDIA_SDKS "Use the NVIDIA SDKs found in third_party/nvidia (the result cannot be redistributed)" ON)
 set(PSR_RTX_VIDEO_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/nvidia/RTXVideoSDK" CACHE PATH "NVIDIA RTX Video SDK folder (optional)")
 set(PSR_DLSS_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/nvidia/DLSS" CACHE PATH "NVIDIA DLSS SDK folder (optional)")
 set(_psr_have_rtx_video OFF)
 set(_psr_have_dlss OFF)
-if(EXISTS "${PSR_RTX_VIDEO_SDK_DIR}/include/nvsdk_ngx_helpers_vsr.h" AND EXISTS "${PSR_RTX_VIDEO_SDK_DIR}/lib/Windows/x64/nvsdk_ngx_d.lib")
+if(NOT PSR_USE_NVIDIA_SDKS)
+	message(STATUS "NVIDIA SDKs: not used (PSR_USE_NVIDIA_SDKS=OFF): no DLSS mode, RTX VSR through the driver only")
+endif()
+if(PSR_USE_NVIDIA_SDKS AND EXISTS "${PSR_RTX_VIDEO_SDK_DIR}/include/nvsdk_ngx_helpers_vsr.h" AND EXISTS "${PSR_RTX_VIDEO_SDK_DIR}/lib/Windows/x64/nvsdk_ngx_d.lib")
 	set(_psr_have_rtx_video ON)
 endif()
-if(EXISTS "${PSR_DLSS_SDK_DIR}/include/nvsdk_ngx_helpers.h" AND EXISTS "${PSR_DLSS_SDK_DIR}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
+if(PSR_USE_NVIDIA_SDKS AND EXISTS "${PSR_DLSS_SDK_DIR}/include/nvsdk_ngx_helpers.h" AND EXISTS "${PSR_DLSS_SDK_DIR}/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib")
 	set(_psr_have_dlss ON)
 endif()
 
@@ -134,7 +141,7 @@ if(_psr_have_dlss)
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PSR_DLSS_SDK_DIR}/lib/Windows_x86_64/rel/nvngx_dlss.dll" "$<TARGET_FILE_DIR:PSRemote>"
 			VERBATIM)
 	endif()
-else()
+elseif(PSR_USE_NVIDIA_SDKS)
 	message(STATUS "DLSS SDK: not found (DLSS mode disabled)")
 endif()
 
@@ -151,7 +158,7 @@ if(_psr_have_rtx_video)
 				VERBATIM)
 		endif()
 	endforeach()
-else()
+elseif(PSR_USE_NVIDIA_SDKS)
 	message(STATUS "RTX Video SDK: not found (RTX VSR direct control disabled)")
 endif()
 

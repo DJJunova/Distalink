@@ -10,6 +10,9 @@ import { PageHeader, Button, Stat, Notice, EmptyState } from '../components/ui.j
 import { Icon } from '../components/icon.js';
 import { LogoGlyph } from '../components/logo.js';
 
+// Where PSRemote's own sources are published (shown in the credits, as its licence asks).
+const SOURCE_URL = 'https://github.com/DJJunova/PSRemote';
+
 // Every log line gets a number as it arrives: what identifies its row, and what tells the
 // view that a new line came in once it shows as many lines as it can.
 let lineNumber = 0;
@@ -168,10 +171,18 @@ export function About() {
       <h2 class="label">${t('about.credits.title')}</h2>
       <div class="explain">
         <div class="explain-item">
+          <h3>${t('about.credits.app.title')}</h3>
+          <p class="muted pretty">${t('about.credits.app.text')}</p>
+          <div class="row row--wrap row--tight" style="margin-top:0.8rem">
+            <${Button} iconEnd="external" onClick=${() => run('app.openExternal', { url: SOURCE_URL })}>${t('about.credits.app.source')}<//>
+            <${Button} iconEnd="external" onClick=${() => run('app.openExternal', { url: `${SOURCE_URL}/issues` })}>${t('about.credits.app.issues')}<//>
+          </div>
+        </div>
+        <div class="explain-item">
           <h3>${t('about.credits.protocol.title')}</h3>
           <p class="muted pretty">${t('about.credits.protocol.text', { protocol: app.protocol })}</p>
           <div class="row row--wrap row--tight" style="margin-top:0.8rem">
-            <${Button} iconEnd="external" onClick=${() => run('app.openExternal', { url: 'https://github.com/streetpea/chiaki-ng' })}>${t('about.credits.protocol.project')}<//>
+            <${Button} iconEnd="external" onClick=${() => run('app.openExternal', { url: 'https://github.com/chiaki-ng/chiaki-ng' })}>${t('about.credits.protocol.project')}<//>
             <${Button} iconEnd="external" onClick=${() => run('app.openExternal', { url: 'https://www.gnu.org/licenses/agpl-3.0.html' })}>${t('about.credits.protocol.licence')}<//>
           </div>
         </div>
