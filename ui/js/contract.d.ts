@@ -50,7 +50,7 @@ export type SettingValue = string | number | boolean | null | Record<string, str
 
 export interface AppInfo {
   name: string;            // "PSRemote"
-  version: string;         // "0.1.0"
+  version: string;         // "0.2.0"
   protocol: string;        // "chiaki-ng 1.10.1"
   firstRun: boolean;
   /** true when the interface runs without the native host (browser preview). */
@@ -71,6 +71,10 @@ export interface SystemInfo {
     rtxPending?: boolean; // Optional NVIDIA features have not been probed yet.
     rtxHdr: boolean;
     dlss: boolean;
+    /** The optional NVIDIA module (nvidia/psremote_nvidia.dll next to the program), which
+     *  vsrSdk, rtxHdr and dlss come from: "incompatible" when it is there but made for
+     *  another version of PSRemote. */
+    nvidiaModule?: "missing" | "installed" | "incompatible";
     hevc: boolean;
     hevc10: boolean;
   };

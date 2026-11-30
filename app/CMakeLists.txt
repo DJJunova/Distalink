@@ -1,7 +1,7 @@
 # PSRemote.exe -- native host: window, WebView2 interface, Direct3D 11 video
 # pipeline, audio, controllers. Built with MSVC; dependencies come from vcpkg.
 cmake_minimum_required(VERSION 3.24)
-project(PSRemote VERSION 0.1.0 LANGUAGES CXX)
+project(PSRemote VERSION 0.2.0 LANGUAGES CXX)
 
 if(NOT MSVC)
 	message(FATAL_ERROR "PSRemote.exe is built with MSVC. Use scripts/build.ps1.")
@@ -90,21 +90,27 @@ target_link_libraries(PSRemote PRIVATE
 	d3d11 dxgi dxguid dwmapi shlwapi windowscodecs wlanapi avrt winmm iphlpapi ws2_32
 	ole32 oleaut32 uuid shell32 user32 gdi32 advapi32 crypt32 version propsys powrprof)
 
-# NVIDIA NGX features (optional):
-#   - RTX Video Super Resolution with direct control, from the RTX Video SDK;
-#   - the experimental DLSS mode, from the DLSS SDK.
-# Neither SDK can be redistributed with the sources: each one is used when the
-# developer has put it in third_party/nvidia (see third_party/nvidia/LISEZMOI.txt).
-# A build that contains either of them cannot be redistributed under the AGPL:
-# PSR_USE_NVIDIA_SDKS=OFF leaves them out even when they are there (published
-# releases are built that way, see scripts/build.ps1 -NoNvidia).
-option(PSR_USE_NVIDIA_SDKS "Use the NVIDIA SDKs found in third_party/nvidia (the result cannot be redistributed)" ON)
+# NVIDIA's AI upscalers -- RTX Video Super Resolution driven directly and RTX
+# Video HDR (RTX Video SDK), the experimental DLSS mode (DLSS SDK) -- live in a
+# separate module, psremote_nvidia.dll (sources in ../nvidia, MIT licence), that
+# PSRemote.exe loads at run time from the "nvidia" folder next to it.
+# PSRemote.exe itself contains no NVIDIA code and is the same with or without
+# the SDKs.
+#
+# The module is built when the SDKs are in third_party/nvidia (see
+# third_party/nvidia/LISEZMOI.txt) and PSR_USE_NVIDIA_SDKS is ON. It holds
+# NVIDIA's libraries, which are not free software: it is never part of the AGPL
+# installer, and scripts/build.ps1 -NoNvidia leaves it out even when the SDKs are
+# there. It is distributed on its own, under its own terms (nvidia/LICENSE.txt).
+target_include_directories(PSRemote PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/include")
+
+option(PSR_USE_NVIDIA_SDKS "Build the NVIDIA module from the SDKs found in third_party/nvidia" ON)
 set(PSR_RTX_VIDEO_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/nvidia/RTXVideoSDK" CACHE PATH "NVIDIA RTX Video SDK folder (optional)")
 set(PSR_DLSS_SDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/nvidia/DLSS" CACHE PATH "NVIDIA DLSS SDK folder (optional)")
 set(_psr_have_rtx_video OFF)
 set(_psr_have_dlss OFF)
 if(NOT PSR_USE_NVIDIA_SDKS)
-	message(STATUS "NVIDIA SDKs: not used (PSR_USE_NVIDIA_SDKS=OFF): no DLSS mode, RTX VSR through the driver only")
+	message(STATUS "NVIDIA module: not built (PSR_USE_NVIDIA_SDKS=OFF)")
 endif()
 if(PSR_USE_NVIDIA_SDKS AND EXISTS "${PSR_RTX_VIDEO_SDK_DIR}/include/nvsdk_ngx_helpers_vsr.h" AND EXISTS "${PSR_RTX_VIDEO_SDK_DIR}/lib/Windows/x64/nvsdk_ngx_d.lib")
 	set(_psr_have_rtx_video ON)
@@ -114,6 +120,23 @@ if(PSR_USE_NVIDIA_SDKS AND EXISTS "${PSR_DLSS_SDK_DIR}/include/nvsdk_ngx_helpers
 endif()
 
 if(_psr_have_dlss OR _psr_have_rtx_video)
+	# The module and NVIDIA's feature libraries go to their own folder, as they
+	# are installed: <program folder>/nvidia.
+	set(_psr_nvidia_out "${CMAKE_CURRENT_BINARY_DIR}/nvidia")
+	add_library(psremote_nvidia SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/NvidiaModule.cpp")
+	set_target_properties(psremote_nvidia PROPERTIES
+		RUNTIME_OUTPUT_DIRECTORY "${_psr_nvidia_out}"
+		PDB_OUTPUT_DIRECTORY "${_psr_nvidia_out}")
+	target_include_directories(psremote_nvidia PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/include")
+	target_compile_definitions(psremote_nvidia PRIVATE
+		UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
+		_WIN32_WINNT=0x0A00
+		PSR_VERSION="${PROJECT_VERSION}")
+	target_compile_options(psremote_nvidia PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus /EHsc
+		/wd4100   # unreferenced parameter
+		$<$<CONFIG:Release,RelWithDebInfo>:/Zi /O2 /Gy>)
+	target_link_options(psremote_nvidia PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO>)
+
 	# One NGX core library serves both features; the DLSS SDK carries the more
 	# recent one. "_d": built for the dynamic C runtime, like the rest of the
 	# application. The libraries are copied into the build folder first: the
@@ -126,19 +149,23 @@ if(_psr_have_dlss OR _psr_have_rtx_video)
 	endif()
 	file(COPY "${_psr_ngx_lib_dir}/nvsdk_ngx_d.lib" "${_psr_ngx_lib_dir}/nvsdk_ngx_d_dbg.lib"
 		DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/ngx_sdk")
-	target_link_libraries(PSRemote PRIVATE
+	target_link_libraries(psremote_nvidia PRIVATE d3d11
 		optimized "${CMAKE_CURRENT_BINARY_DIR}/ngx_sdk/nvsdk_ngx_d.lib"
 		debug "${CMAKE_CURRENT_BINARY_DIR}/ngx_sdk/nvsdk_ngx_d_dbg.lib")
+
+	# PSRemote.exe does not link the module (it loads it), but they are built together.
+	add_dependencies(PSRemote psremote_nvidia)
+	message(STATUS "NVIDIA module: psremote_nvidia.dll in ${_psr_nvidia_out}")
 endif()
 
 if(_psr_have_dlss)
 	message(STATUS "DLSS SDK: ${PSR_DLSS_SDK_DIR}")
-	target_compile_definitions(PSRemote PRIVATE PSR_HAVE_DLSS)
+	target_compile_definitions(psremote_nvidia PRIVATE PSR_HAVE_DLSS)
 	# Before the RTX Video SDK's folder: both carry the NGX headers, these are newer.
-	target_include_directories(PSRemote SYSTEM PRIVATE "${PSR_DLSS_SDK_DIR}/include")
+	target_include_directories(psremote_nvidia SYSTEM PRIVATE "${PSR_DLSS_SDK_DIR}/include")
 	if(EXISTS "${PSR_DLSS_SDK_DIR}/lib/Windows_x86_64/rel/nvngx_dlss.dll")
-		add_custom_command(TARGET PSRemote POST_BUILD
-			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PSR_DLSS_SDK_DIR}/lib/Windows_x86_64/rel/nvngx_dlss.dll" "$<TARGET_FILE_DIR:PSRemote>"
+		add_custom_command(TARGET psremote_nvidia POST_BUILD
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PSR_DLSS_SDK_DIR}/lib/Windows_x86_64/rel/nvngx_dlss.dll" "${_psr_nvidia_out}"
 			VERBATIM)
 	endif()
 elseif(PSR_USE_NVIDIA_SDKS)
@@ -147,14 +174,14 @@ endif()
 
 if(_psr_have_rtx_video)
 	message(STATUS "RTX Video SDK: ${PSR_RTX_VIDEO_SDK_DIR}")
-	target_compile_definitions(PSRemote PRIVATE PSR_HAVE_RTX_VIDEO)
-	target_include_directories(PSRemote SYSTEM PRIVATE "${PSR_RTX_VIDEO_SDK_DIR}/include")
+	target_compile_definitions(psremote_nvidia PRIVATE PSR_HAVE_RTX_VIDEO)
+	target_include_directories(psremote_nvidia SYSTEM PRIVATE "${PSR_RTX_VIDEO_SDK_DIR}/include")
 	# Only the features the application uses are shipped.
 	# (nvngx_vsr: RTX Video Super Resolution, nvngx_truehdr: RTX Video HDR)
 	foreach(feature nvngx_vsr nvngx_truehdr)
 		if(EXISTS "${PSR_RTX_VIDEO_SDK_DIR}/bin/Windows/x64/rel/${feature}.dll")
-			add_custom_command(TARGET PSRemote POST_BUILD
-				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PSR_RTX_VIDEO_SDK_DIR}/bin/Windows/x64/rel/${feature}.dll" "$<TARGET_FILE_DIR:PSRemote>"
+			add_custom_command(TARGET psremote_nvidia POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PSR_RTX_VIDEO_SDK_DIR}/bin/Windows/x64/rel/${feature}.dll" "${_psr_nvidia_out}"
 				VERBATIM)
 		endif()
 	endforeach()

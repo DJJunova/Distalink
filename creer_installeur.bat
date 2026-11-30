@@ -131,7 +131,7 @@ echo [OK] git trouve
 REM ======================================================================
 REM SOURCES ET DOSSIERS
 REM ======================================================================
-for %%F in (app\CMakeLists.txt core\CMakeLists.txt scripts\build.ps1 scripts\build-core.ps1 scripts\build-app.ps1 scripts\fetch-deps.ps1 installer\installer.iss installer\AVANT_INSTALLATION.txt installer\BEFORE_INSTALLING.txt app\res\PSRemote.ico ui\index.html ui\data\settings.schema.json LICENSE) do if not exist "%%F" (
+for %%F in (app\CMakeLists.txt core\CMakeLists.txt scripts\build.ps1 scripts\build-core.ps1 scripts\build-app.ps1 scripts\fetch-deps.ps1 installer\installer.iss installer\AVANT_INSTALLATION.txt installer\BEFORE_INSTALLING.txt installer\module_nvidia.iss installer\MODULE_AVANT_INSTALLATION.txt installer\MODULE_BEFORE_INSTALLING.txt nvidia\LICENSE.txt app\res\PSRemote.ico ui\index.html ui\data\settings.schema.json LICENSE) do if not exist "%%F" (
     echo ======================================================================
     echo   ERREUR: fichier du projet introuvable: %%F
     echo ======================================================================
@@ -239,7 +239,11 @@ if defined MISSING (
     exit /b 1
 )
 REM Pas de bloc entre parentheses ici : une parenthese dans un message le fermerait.
+set "PSR_MODULE="
+if exist "%~dp0dist\PSRemote\nvidia\psremote_nvidia.dll" set "PSR_MODULE=1"
 if not defined PSR_NO_NVIDIA goto :nvidia_check
+if defined PSR_MODULE goto :nvidia_leak
+if exist "%~dp0dist\PSRemote\nvidia" goto :nvidia_leak
 if exist "%~dp0dist\PSRemote\nvngx_*.dll" goto :nvidia_leak
 echo [OK] Version sans code NVIDIA : elle peut etre redistribuee.
 >>"%LOG%" echo Version sans code NVIDIA : redistribuable
@@ -253,18 +257,17 @@ echo ======================================================================
 call :pause_if
 exit /b 1
 :nvidia_check
-if exist "%~dp0dist\PSRemote\nvngx_vsr.dll" goto :nvidia_present
-if exist "%~dp0dist\PSRemote\nvngx_dlss.dll" goto :nvidia_present
-echo [INFO] Composants NVIDIA absents : RTX Video Super Resolution passera par
+if defined PSR_MODULE goto :nvidia_present
+echo [INFO] Module NVIDIA absent : RTX Video Super Resolution passera par
 echo        le pilote seulement, sans mode DLSS. Voir third_party\nvidia\LISEZMOI.txt
 goto :nvidia_done
 :nvidia_present
-if exist "%~dp0dist\PSRemote\nvngx_vsr.dll" echo [OK] RTX Video Super Resolution inclus : nvngx_vsr.dll
-if exist "%~dp0dist\PSRemote\nvngx_truehdr.dll" echo [OK] RTX Video HDR inclus : nvngx_truehdr.dll
-if exist "%~dp0dist\PSRemote\nvngx_dlss.dll" echo [OK] DLSS inclus : nvngx_dlss.dll
-echo      Installeur pour usage personnel, a ne pas redistribuer.
-echo      Voir third_party\nvidia\LISEZMOI.txt
->>"%LOG%" echo Composants NVIDIA inclus : usage personnel, a ne pas redistribuer
+if exist "%~dp0dist\PSRemote\nvidia\nvngx_vsr.dll" echo [OK] RTX Video Super Resolution inclus : nvidia\nvngx_vsr.dll
+if exist "%~dp0dist\PSRemote\nvidia\nvngx_truehdr.dll" echo [OK] RTX Video HDR inclus : nvidia\nvngx_truehdr.dll
+if exist "%~dp0dist\PSRemote\nvidia\nvngx_dlss.dll" echo [OK] DLSS inclus : nvidia\nvngx_dlss.dll
+echo      Installeur complet pour usage personnel, a ne pas redistribuer tel quel.
+echo      Le module NVIDIA est aussi fabrique seul, pour etre publie a part.
+>>"%LOG%" echo Module NVIDIA inclus : usage personnel. Module seul fabrique aussi.
 :nvidia_done
 echo.
 
@@ -358,6 +361,50 @@ if errorlevel 1 (
 for %%S in ("%~dp0installer_output\PSRemote_Setup.exe") do set "SETUP_SIZE=%%~zS"
 >>"%LOG%" echo [%TIME%] Installeur cree: installer_output\PSRemote_Setup.exe (%SETUP_SIZE% octets)
 
+REM ======================================================================
+REM ETAPE 3: le module NVIDIA seul. Il contient du code NVIDIA, qui n'est pas
+REM libre : il se publie a part de PSRemote, avec sa propre licence.
+REM ======================================================================
+set "MODULE_SIZE="
+if not defined PSR_MODULE goto :module_done
+echo.
+echo ======================================================================
+echo   ETAPE 3: Installeur du module NVIDIA, a publier a part
+echo ======================================================================
+echo.
+>>"%LOG%" echo [%TIME%] Etape 3: installeur du module NVIDIA
+set "MSTAGE=%STAGE%\module"
+mkdir "%MSTAGE%\installer_output"
+if errorlevel 1 goto :module_failed
+robocopy "%~dp0dist\PSRemote\nvidia" "%MSTAGE%\nvidia" /MIR /XF *.pdb /NFL /NDL /NJH /NJS /NP >nul
+if !ERRORLEVEL! GEQ 8 goto :module_failed
+REM Textes recopies en UTF-8 avec marque d'ordre des octets ; la page de licence
+REM reunit la licence du module et celle de NVIDIA.
+set "PSR_INSTALLER_DST=%MSTAGE%"
+set "PSR_MODULE_SRC=%~dp0dist\PSRemote\nvidia"
+powershell.exe -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; $bom = New-Object System.Text.UTF8Encoding $true; foreach ($name in 'module_nvidia.iss','MODULE_AVANT_INSTALLATION.txt','MODULE_BEFORE_INSTALLING.txt') { $text = [IO.File]::ReadAllText((Join-Path $env:PSR_INSTALLER_SRC $name), [Text.Encoding]::UTF8); [IO.File]::WriteAllText((Join-Path $env:PSR_INSTALLER_DST $name), $text, $bom) }; $nl = [Environment]::NewLine; $license = [IO.File]::ReadAllText((Join-Path $env:PSR_MODULE_SRC 'LICENSE.txt'), [Text.Encoding]::UTF8); $nvidia = Join-Path $env:PSR_MODULE_SRC 'NVIDIA-RTX-SDKs-LICENSE.txt'; if (Test-Path $nvidia) { $license += $nl + $nl + ('=' * 70) + $nl + $nl + [IO.File]::ReadAllText($nvidia, [Text.Encoding]::UTF8) }; [IO.File]::WriteAllText((Join-Path $env:PSR_INSTALLER_DST 'MODULE_LICENSE.txt'), $license, $bom)"
+if errorlevel 1 goto :module_failed
+copy /y "%~dp0app\res\PSRemote.ico" "%MSTAGE%\" >nul
+if errorlevel 1 goto :module_failed
+copy /y "%STAGE%\version.iss" "%MSTAGE%\" >nul
+if errorlevel 1 goto :module_failed
+echo Compilation de l'installeur du module avec Inno Setup...
+"%ISCC_PATH%" "%MSTAGE%\module_nvidia.iss"
+if errorlevel 1 goto :module_failed
+copy /y "%MSTAGE%\installer_output\PSRemote_Module_NVIDIA_Setup.exe" "%~dp0installer_output\" >nul
+if errorlevel 1 goto :module_failed
+for %%S in ("%~dp0installer_output\PSRemote_Module_NVIDIA_Setup.exe") do set "MODULE_SIZE=%%~zS"
+>>"%LOG%" echo [%TIME%] Module NVIDIA cree: installer_output\PSRemote_Module_NVIDIA_Setup.exe (%MODULE_SIZE% octets)
+goto :module_done
+:module_failed
+>>"%LOG%" echo [%TIME%] ECHEC de l'installeur du module NVIDIA
+echo ======================================================================
+echo   ERREUR: l'installeur du module NVIDIA n'a pas pu etre cree
+echo ======================================================================
+call :pause_if
+exit /b 1
+:module_done
+
 echo.
 echo ======================================================================
 echo   SUCCES : INSTALLEUR CREE
@@ -366,6 +413,7 @@ echo.
 echo Votre installeur est pret:
 echo.
 echo   installer_output\PSRemote_Setup.exe   (%SETUP_SIZE% octets, version %APP_VERSION%)
+if defined MODULE_SIZE echo   installer_output\PSRemote_Module_NVIDIA_Setup.exe   (%MODULE_SIZE% octets, module seul, a publier a part)
 echo.
 echo Journal: build_logs\creer_installeur_%STAMP%.log
 echo.

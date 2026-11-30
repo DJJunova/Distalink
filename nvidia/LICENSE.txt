@@ -1,0 +1,55 @@
+PSRemote NVIDIA module
+======================
+
+This folder holds the sources of psremote_nvidia.dll, the optional module that
+gives PSRemote DLSS, RTX Video Super Resolution driven directly and RTX Video
+HDR. PSRemote itself is distributed under the GNU Affero General Public License
+version 3 and contains no NVIDIA code; it loads this module at run time when the
+module is installed next to it, in its "nvidia" folder.
+
+1. PSRemote's own code in this folder
+
+The source files in this folder (include/psr_nvidia.h, src/NvidiaModule.cpp) are
+distributed under the MIT licence below. The GNU AGPL does not apply to them.
+
+    MIT License
+
+    Copyright (c) 2026 PSRemote contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+2. NVIDIA's components
+
+The module as built and distributed is not open-source software. It contains
+software from NVIDIA Corporation, licensed under the NVIDIA RTX SDKs License,
+which is not an open-source licence and is not affected by the licences above:
+
+  - the NGX library, compiled into psremote_nvidia.dll;
+  - nvngx_dlss.dll (DLSS), nvngx_vsr.dll (RTX Video Super Resolution) and
+    nvngx_truehdr.dll (RTX Video HDR), shipped next to it.
+
+The full text of NVIDIA's licence comes with the module
+(NVIDIA-RTX-SDKs-LICENSE.txt). NVIDIA's components may only be used as part of
+PSRemote and under NVIDIA's terms: in particular they may not be reverse
+engineered, decompiled or disassembled, modified, or distributed on their own.
+NVIDIA's SDKs are never part of PSRemote's source repository: whoever builds the
+module obtains them from NVIDIA (see third_party/nvidia/LISEZMOI.txt).
+
+PSRemote is not sponsored or endorsed by NVIDIA. NVIDIA, RTX and DLSS are
+trademarks of NVIDIA Corporation.

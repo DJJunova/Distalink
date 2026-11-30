@@ -83,10 +83,31 @@ if (-not $NoStage) {
     Copy-Item (Join-Path $buildDir 'psremote_core.dll') $dist -Force
     $pdb = Join-Path $buildDir 'PSRemote.pdb'
     if (Test-Path $pdb) { Copy-Item $pdb $dist -Force }
-    # NVIDIA feature libraries (present when the RTX Video SDK and / or the DLSS
-    # SDK were found). Those of an earlier build that no longer apply are removed.
+    # The NVIDIA module (built when the RTX Video SDK and / or the DLSS SDK were
+    # found): psremote_nvidia.dll and NVIDIA's feature libraries in their own
+    # folder, with the two licences that apply to them. What an earlier build
+    # left (NVIDIA libraries were once next to the program) is removed first.
     Get-ChildItem $dist -Filter 'nvngx_*.dll' -ErrorAction SilentlyContinue | Remove-Item -Force
-    Get-ChildItem $buildDir -Filter 'nvngx_*.dll' -ErrorAction SilentlyContinue | ForEach-Object { Copy-Item $_.FullName $dist -Force }
+    $nvidiaDist = Join-Path $dist 'nvidia'
+    if (Test-Path $nvidiaDist) { Remove-Item -Recurse -Force $nvidiaDist }
+    $nvidiaBuild = Join-Path $buildDir 'nvidia'
+    if (-not $NoNvidia -and (Test-Path (Join-Path $nvidiaBuild 'psremote_nvidia.dll'))) {
+        New-Item -ItemType Directory -Force $nvidiaDist | Out-Null
+        Get-ChildItem $nvidiaBuild -File | Where-Object { $_.Name -eq 'psremote_nvidia.dll' -or $_.Name -like 'nvngx_*.dll' } |
+            ForEach-Object { Copy-Item $_.FullName $nvidiaDist -Force }
+        Copy-Item (Join-Path $repo 'nvidia\LICENSE.txt') (Join-Path $nvidiaDist 'LICENSE.txt') -Force
+        # NVIDIA's licence: the DLSS SDK's text covers every RTX SDK; the RTX Video
+        # SDK alone only has it as a PDF.
+        $nvidiaLicense = Join-Path $repo 'third_party\nvidia\DLSS\LICENSE.txt'
+        $rtxLicense = Join-Path $repo 'third_party\nvidia\RTXVideoSDK\NVIDIA_RTX_Video_SDK_License.pdf'
+        if (Test-Path $nvidiaLicense) {
+            Copy-Item $nvidiaLicense (Join-Path $nvidiaDist 'NVIDIA-RTX-SDKs-LICENSE.txt') -Force
+        } elseif (Test-Path $rtxLicense) {
+            Copy-Item $rtxLicense (Join-Path $nvidiaDist 'NVIDIA-RTX-Video-SDK-License.pdf') -Force
+        } else {
+            throw "NVIDIA's licence text was not found next to the SDKs: the module cannot be assembled without it."
+        }
+    }
 
     # The Visual C++ runtime, next to the executable: the application then
     # starts on a PC where the redistributable was never installed.
@@ -123,10 +144,6 @@ if (-not $NoStage) {
         $text = Get-ChildItem $_.FullName -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -match '^(LICENSE|LICENCE|COPYING)' } | Select-Object -First 1
         if ($text) { Copy-Item $text.FullName (Join-Path $licenses ('chiaki-ng-' + $_.Name + '.txt')) -Force }
-    }
-    $dlssLicense = Join-Path $repo 'third_party\nvidia\DLSS\LICENSE.txt'
-    if ((Test-Path (Join-Path $dist 'nvngx_dlss.dll')) -and (Test-Path $dlssLicense)) {
-        Copy-Item $dlssLicense (Join-Path $licenses 'nvidia-dlss-sdk.txt') -Force
     }
     $ui = Join-Path $repo 'ui'
     if (Test-Path (Join-Path $ui 'index.html')) {

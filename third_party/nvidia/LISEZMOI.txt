@@ -63,8 +63,20 @@ images reçues (app\src\render\MotionEstimator.cpp). Conséquences :
 Quand les deux SDK sont présents, c'est la bibliothèque NGX du DLSS SDK (la
 plus récente) qui sert aux deux.
 
-Usage personnel
----------------
-Une version de PSRemote compilée avec l'un de ces SDK contient du code NVIDIA
-non libre : elle est faite pour ton usage personnel, pas pour être
-redistribuée.
+Le module NVIDIA
+----------------
+Ces SDK ne servent qu'au module NVIDIA, psremote_nvidia.dll (sources dans le
+dossier nvidia du dépôt, licence MIT). PSRemote.exe ne contient aucun code
+NVIDIA : il charge le module au lancement, s'il le trouve dans le dossier
+« nvidia » placé à côté de lui.
+
+Avec au moins un de ces SDK, la compilation produit ce module dans
+dist\PSRemote\nvidia, avec les fichiers nvngx_*.dll et la licence de NVIDIA.
+creer_installeur.bat fabrique alors deux installeurs :
+  - PSRemote_Setup.exe : PSRemote et le module ensemble, pour ton usage
+    personnel, à ne pas redistribuer tel quel ;
+  - PSRemote_Module_NVIDIA_Setup.exe : le module seul. Il contient du code
+    NVIDIA qui n'est pas libre, distribué selon la licence de NVIDIA : il se
+    publie à part de PSRemote, jamais dans son installeur.
+scripts\build.ps1 -NoNvidia (ou creer_installeur.bat --sans-nvidia) laisse le
+module de côté, même quand les SDK sont là.

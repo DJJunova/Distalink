@@ -4,7 +4,7 @@ Application Windows pour jouer à distance sur une PS5 (ou une PS4), dans l'espr
 
 PSRemote n'est ni affilié à Sony Interactive Entertainment ni approuvé par lui. « PlayStation », « PS5 », « PS4 » et « DualSense » sont des marques de Sony Interactive Entertainment.
 
-**In English.** PSRemote is a Windows client for PlayStation 5 and PlayStation 4 Remote Play, built on the protocol library of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng). It finds and wakes the console, decodes the stream on the graphics card, supports PlayStation controllers, keyboard and mouse, enlarges the 1080p stream to 4K (RTX Video Super Resolution, an experimental DLSS mode, Lanczos) and can show generated in-between frames (x2 to x6). Its interface is in French and English. It is free software under the GNU Affero General Public License v3. The rest of this page is in French; build instructions are under « Compiler ».
+**In English.** PSRemote is a Windows client for PlayStation 5 and PlayStation 4 Remote Play, built on the protocol library of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng). It finds and wakes the console, decodes the stream on the graphics card, supports PlayStation controllers, keyboard and mouse, enlarges the 1080p stream to 4K (RTX Video Super Resolution, an experimental DLSS mode, Lanczos) and can show generated in-between frames (x2 to x6). Its interface is in French and English. It is free software under the GNU Affero General Public License v3; the NVIDIA features (DLSS, RTX Video Super Resolution driven by the application, RTX Video HDR) come from a separate NVIDIA module, installed next to it, which contains NVIDIA's own non-free components. The rest of this page is in French; build instructions are under « Compiler ».
 
 ## État du projet
 
@@ -19,6 +19,7 @@ Version 0.1, en cours de développement.
 | Réception renforcée pour les hauts débits (tampon réseau, très grandes images) | fait, vérifié par un programme de contrôle (`scripts\build-core.ps1 -Check`) |
 | Décodage H.264 / HEVC / HEVC 10 bits sur la carte graphique, repli processeur | fait, vérifié sur flux de test jusqu'à 110 Mb/s |
 | Mise à l'échelle : RTX Video Super Resolution (SDK), super résolution du pilote, Lanczos, bicubique… | fait, vérifié (1080p → 4K à 60 i/s) |
+| Module NVIDIA séparé (DLSS, RTX VSR piloté par l'application, RTX Video HDR), chargé par PSRemote quand il est installé | fait, vérifié : les trois fonctions passent par le module, et sans lui l'application le signale dans « Image et 4K » |
 | Mode DLSS expérimental (DLSS 4.5, modèles L et M ; DLSS 4, modèle K), avec le mouvement estimé par l'application | fait, mesuré sur des séquences de test, **jamais vu sur un vrai flux de console** |
 | Génération d'images x2 à x6 : images intermédiaires calculées par l'application à partir du mouvement, cadencées à la fréquence de l'écran | fait, mesuré sur des séquences de test à mouvement connu (voir « Génération d'images ») ; **jamais vu sur un vrai flux de PS5** |
 | Réglages en deux niveaux : 30 réglages essentiels en clair, les 76 autres derrière « Réglages avancés » | fait |
@@ -40,7 +41,14 @@ Version 0.1, en cours de développement.
 4. Appaire la console : sur la PS5, **Paramètres > Système > Lecture à distance > Associer un appareil** affiche un code à 8 chiffres, à saisir dans PSRemote.
 5. Clique sur **Se connecter**.
 
-La version publiée ne contient aucun code NVIDIA (voir « Licence et remerciements ») : RTX Video Super Resolution y passe par le pilote, à activer dans l'application NVIDIA (**Système > Vidéo > Super résolution RTX Video**), et le mode DLSS n'y est pas. Pour les avoir, compile PSRemote toi-même avec les SDK (voir « Compiler »).
+Avec une carte NVIDIA RTX, installe aussi le **module NVIDIA** (`PSRemote-NVIDIA-…-Setup.exe`, publié à côté de chaque version) : il apporte DLSS, RTX Video Super Resolution piloté par l'application et RTX Video HDR. Sans lui, RTX Video Super Resolution passe par le pilote, à activer dans l'application NVIDIA (**Système > Vidéo > Super résolution RTX Video**).
+
+### Le module NVIDIA
+
+PSRemote ne contient aucun code NVIDIA. Tout ce qu'il fait avec les SDK de NVIDIA (DLSS, RTX Video Super Resolution piloté directement, RTX Video HDR) se trouve dans un module à part, `psremote_nvidia.dll`, que PSRemote charge au lancement s'il le trouve dans son dossier `nvidia`. Il y a une raison à ce découpage : la licence de NVIDIA interdit de soumettre ses SDK à une licence libre, et celle de chiaki-ng (l'AGPL) exige les sources de tout ce qui est livré avec son code dans un même programme.
+
+- **PSRemote**, sous licence GNU AGPL, s'installe avec `PSRemote-…-Setup.exe`.
+- **Le module NVIDIA** s'installe à part avec `PSRemote-NVIDIA-…-Setup.exe`, dans le dossier de PSRemote déjà installé. Ce n'est pas un logiciel libre : son propre code est sous licence MIT (`nvidia\LICENSE.txt`), mais il contient la bibliothèque NGX et les fichiers `nvngx_*.dll` de NVIDIA, distribués selon la licence de NVIDIA. Installe toujours le module de la même version que PSRemote : sinon, « Image et 4K » demande de le mettre à jour.
 
 ### À propos de la 4K
 
@@ -198,7 +206,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 
 Le premier passage télécharge et compile les bibliothèques (FFmpeg, SDL, OpenSSL…) : compte vingt à quarante minutes. Le résultat est dans `dist\PSRemote`. Les fichiers intermédiaires vont dans `C:\PSRemoteBuild`, hors du dépôt, parce que plusieurs outils ne supportent pas les accents dans les chemins (variable `PSREMOTE_BUILD_ROOT` pour choisir un autre dossier).
 
-Les sources tierces ne sont pas dans le dépôt. `scripts\fetch-deps.ps1`, appelé par `build.ps1`, récupère chiaki-ng à la version prévue et lui applique les correctifs de `patches\chiaki-ng`, puis le SDK DLSS public de NVIDIA. Le RTX Video SDK demande un compte NVIDIA Developer : il se télécharge à la main, comme l'explique `third_party\nvidia\LISEZMOI.txt`. Sans lui, RTX Video Super Resolution passe par le pilote ; sans le SDK DLSS, le mode DLSS n'est pas compilé. Une version compilée avec l'un de ces SDK est pour ton usage personnel (voir « Licence et remerciements ») ; `build.ps1 -NoNvidia` compile une version sans aucun code NVIDIA, même quand les SDK sont dans `third_party\nvidia`.
+Les sources tierces ne sont pas dans le dépôt. `scripts\fetch-deps.ps1`, appelé par `build.ps1`, récupère chiaki-ng à la version prévue et lui applique les correctifs de `patches\chiaki-ng`, puis le SDK DLSS public de NVIDIA. Le RTX Video SDK demande un compte NVIDIA Developer : il se télécharge à la main, comme l'explique `third_party\nvidia\LISEZMOI.txt`. Avec au moins un de ces SDK, la compilation produit aussi le module NVIDIA, dans `dist\PSRemote\nvidia` (sans le RTX Video SDK, le module n'a que DLSS ; sans le SDK DLSS, il n'a pas de mode DLSS). `PSRemote.exe` est le même dans tous les cas : il ne contient aucun code NVIDIA. `build.ps1 -NoNvidia` ne fabrique pas le module, même quand les SDK sont dans `third_party\nvidia`.
 
 ### Créer l'installeur
 
@@ -206,7 +214,8 @@ Double-clique sur `creer_installeur.bat`. Il vérifie les outils, compile l'appl
 
 - `creer_installeur.bat --check` vérifie les outils et les fichiers sans rien compiler.
 - `creer_installeur.bat --sans-pause` n'attend aucune touche (automatisation).
-- `creer_installeur.bat --sans-nvidia` fabrique un installeur sans aucun code NVIDIA, le seul qui puisse être redistribué. Les versions des Releases sont faites ainsi, à partir d'une copie propre du dépôt au tag de la version.
+- Avec les SDK NVIDIA, `creer_installeur.bat` fabrique deux installeurs. `PSRemote_Setup.exe` contient PSRemote et le module : il est pour ton usage personnel, à ne pas redistribuer tel quel. `PSRemote_Module_NVIDIA_Setup.exe` ne contient que le module : c'est lui qui se publie à part.
+- `creer_installeur.bat --sans-nvidia` fabrique un installeur sans aucun code NVIDIA, le seul de PSRemote lui-même qui puisse être redistribué. Les versions des Releases sont faites ainsi, à partir d'une copie propre du dépôt au tag de la version ; le module qui les accompagne est compilé à partir du même tag.
 
 L'installeur est en français et en anglais. Il installe PSRemote dans `Program Files`, crée les raccourcis, propose d'ajouter la règle de pare-feu qui laisse passer les réponses de la console sur le réseau local, et retire tout à la désinstallation (tes réglages ne sont supprimés que si tu le demandes). Son contenu est décrit dans `installer\installer.iss`.
 
@@ -230,7 +239,8 @@ Scripts utiles pendant le développement :
 core\        psremote_core.dll : le protocole (chiaki-ng) derrière une interface C stable
 app\         PSRemote.exe : fenêtre, rendu Direct3D 11, décodage, son, manettes, session
 ui\          l'interface (HTML, CSS, modules JavaScript, sans étape de compilation)
-installer\   le script Inno Setup et les textes de l'installeur
+nvidia\      psremote_nvidia.dll : le module NVIDIA (DLSS, RTX VSR, RTX Video HDR), licence MIT
+installer\   les scripts Inno Setup (PSRemote, module NVIDIA) et les textes des installeurs
 patches\     corrections appliquées aux sources tierces
 third_party\ sources tierces récupérées par fetch-deps.ps1 (non versionnées)
 ```
@@ -255,4 +265,4 @@ PSRemote est distribué sous licence GNU Affero General Public License version 3
 
 Bibliothèques : FFmpeg, SDL 3, OpenSSL, libcurl, Opus, nlohmann/json, WIL, Microsoft Edge WebView2, Preact et htm (voir `ui\vendor\NOTICE.txt`). Polices : Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
 
-Le RTX Video SDK et le SDK DLSS de NVIDIA sont facultatifs et ne sont pas fournis : une version compilée avec eux contient du code non libre et sert à un usage personnel, pas à être redistribuée. Les versions publiées dans les Releases sont compilées sans eux.
+PSRemote ne contient aucun code NVIDIA. Le module NVIDIA (dossier `nvidia`) est à part. Son propre code est sous licence MIT (`nvidia\LICENSE.txt`), mais une fois compilé, il contient la bibliothèque NGX et les fichiers `nvngx_*.dll` de NVIDIA, distribués selon la licence NVIDIA RTX SDKs, qui n'est pas une licence libre : le module n'est donc pas un logiciel libre et se publie à côté de PSRemote, jamais dedans. Les SDK de NVIDIA ne sont jamais dans ce dépôt. Un installeur qui contient à la fois PSRemote et le module sert à un usage personnel et ne se redistribue pas. NVIDIA, RTX et DLSS sont des marques de NVIDIA Corporation ; PSRemote n'est ni soutenu ni approuvé par NVIDIA.

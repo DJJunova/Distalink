@@ -76,6 +76,9 @@ Name: "firewall"; Description: "{cm:FirewallTask}"; GroupDescription: "{cm:Netwo
 ; Liste fermee : jamais les donnees de l'utilisateur (elles sont dans AppData).
 Type: filesandordirs; Name: "{app}\ui"
 Type: filesandordirs; Name: "{app}\licenses"
+; Jusqu'a la version 0.1, les bibliotheques NVIDIA etaient a cote du programme ;
+; elles sont maintenant dans le dossier nvidia, avec le module qui s'en sert.
+Type: files; Name: "{app}\nvngx_*.dll"
 
 [Files]
 ; Tout le contenu de dist\PSRemote (copie dans "app" par creer_installeur.bat),

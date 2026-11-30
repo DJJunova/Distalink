@@ -139,7 +139,7 @@ bool Renderer::Start(HWND window, D3DDevice *device, std::wstring rtxDataDir)
 	window_ = window;
 	device_ = device;
 	rtxDataDir_ = std::move(rtxDataDir);
-	rtxPending_ = device_->Info().Nvidia() && RtxVideo::Compiled() && !rtxDataDir_.empty();
+	rtxPending_ = device_->Info().Nvidia() && RtxVideo::ModuleInstalled() && !rtxDataDir_.empty();
 	rtxRequested_ = false;
 	deviceLost_ = false;
 	// Started again after a device loss, it begins like a new one: nothing decided

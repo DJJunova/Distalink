@@ -281,7 +281,7 @@ export function createCore({ schema, deliver, urlFlags }) {
 
   const useSaved = saved && !urlFlags.has('firstrun') && !firstRun;
   core.state = {
-    app: { name: 'PSRemote', version: '0.1.0', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
+    app: { name: 'PSRemote', version: '0.2.0', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
     system,
     settings,
     ui: (saved && !urlFlags.has('firstrun') && saved.ui) || {},

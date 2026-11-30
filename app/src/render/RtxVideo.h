@@ -6,8 +6,8 @@
 
 #include <string>
 
-struct NVSDK_NGX_Parameter;
-struct NVSDK_NGX_Handle;
+struct PsrNvContext;
+struct PsrNvidiaApi;
 
 namespace psr {
 
@@ -31,16 +31,15 @@ struct DlssFrame
 	float frameMs = 0;
 };
 
-/// NVIDIA's AI upscalers, driven directly through NGX:
+/// NVIDIA's AI upscalers -- RTX Video Super Resolution driven directly, RTX
+/// Video HDR and DLSS Super Resolution -- through PSRemote's optional NVIDIA
+/// module (nvidia/include/psr_nvidia.h).
 ///
-///  - RTX Video Super Resolution (RTX Video SDK), made for compressed video:
-///    the quality level is chosen here and the result does not depend on a
-///    switch in the NVIDIA app;
-///  - DLSS Super Resolution (DLSS SDK), made for games that hand it motion
-///    vectors: used here with motion estimated from the video itself.
-///
-/// Each one is built only when its SDK is present in third_party/nvidia
-/// (PSR_HAVE_RTX_VIDEO, PSR_HAVE_DLSS); otherwise it reports "not available".
+/// PSRemote itself contains no NVIDIA code: the module, psremote_nvidia.dll in
+/// the "nvidia" folder next to the program, holds it. It is there in builds made
+/// with NVIDIA's SDKs, or once it has been installed separately; without it,
+/// every feature here reports "not available" and the driver's super resolution
+/// and PSRemote's own filters remain.
 /// All calls: render thread, with the Direct3D device lock held.
 class RtxVideo
 {
@@ -50,14 +49,21 @@ public:
 	RtxVideo(const RtxVideo &) = delete;
 	RtxVideo &operator=(const RtxVideo &) = delete;
 
-	/// dataDir: writable folder for NGX's own files.
-	/// Returns true when NGX started; ask VsrAvailable / DlssAvailable for each feature.
+	/// Whether the module file is there (nothing is loaded by this).
+	static bool ModuleInstalled();
+	/// "missing", "installed", or "incompatible" (there, but not made for this
+	/// version of PSRemote, or it could not be loaded).
+	static const char *ModuleState();
+
+	/// Loads the module (once per run) and starts NVIDIA NGX on this device.
+	/// dataDir: writable folder for NGX's own files. Returns true when NGX
+	/// started; ask VsrAvailable / HdrAvailable / DlssAvailable for each feature.
 	bool Init(ID3D11Device *device, ID3D11DeviceContext *context, const std::wstring &dataDir);
 	void Shutdown();
 
 	bool VsrAvailable() const { return vsrAvailable_; }
 	/// Loads the network now (it takes a moment) so the first picture is not delayed.
-	bool PrepareVsr() { return EnsureVsrFeature(); }
+	bool PrepareVsr();
 	void ReleaseVsr();
 
 	/// input: an SDR picture, 8 or 10 bits per colour. output: a texture of the
@@ -81,47 +87,16 @@ public:
 	/// back on another method and may try again with other sizes.
 	bool Dlss(const DlssFrame &frame);
 	/// The model the current network was created with: 'K', 'L' or 'M'.
-	char DlssModel() const { return dlssModelInUse_; }
+	char DlssModel() const;
 	/// Frees the network and its video memory (the method is no longer in use).
 	void ReleaseDlss();
 
-	/// False when the application was built without the corresponding SDK.
-	static bool Compiled();
-	static bool DlssCompiled();
-
 private:
-	bool EnsureVsrFeature();
-	bool EnsureHdrFeature();
-	bool EnsureDlssFeature(const DlssFrame &frame);
-
-	ID3D11Device *device_ = nullptr;
-	ID3D11DeviceContext *context_ = nullptr;
-	NVSDK_NGX_Parameter *parameters_ = nullptr;
-	NVSDK_NGX_Handle *vsr_ = nullptr;
-	bool initialised_ = false;
+	const PsrNvidiaApi *api_ = nullptr;
+	PsrNvContext *context_ = nullptr;
 	bool vsrAvailable_ = false;
-	bool vsrCreateFailed_ = false;
-	int reportedFailures_ = 0;
-
-	NVSDK_NGX_Handle *hdr_ = nullptr;
 	bool hdrAvailable_ = false;
-	bool hdrCreateFailed_ = false;
-	int hdrReportedFailures_ = 0;
-
-	// DLSS keeps its own parameter list: both features write under the same names.
-	NVSDK_NGX_Parameter *dlssParameters_ = nullptr;
-	NVSDK_NGX_Handle *dlss_ = nullptr;
 	bool dlssAvailable_ = false;
-	int dlssInWidth_ = 0, dlssInHeight_ = 0, dlssOutWidth_ = 0, dlssOutHeight_ = 0;
-	char dlssModel_ = 0;
-	char dlssModelInUse_ = 0;
-	bool dlssFresh_ = false;
-	// The last combination that could not be created: not tried again on every frame.
-	int dlssFailedIn_[2] = { 0, 0 };
-	int dlssFailedOut_[2] = { 0, 0 };
-	char dlssFailedModel_ = 0;
-	bool dlssFailedSet_ = false;
-	int dlssReportedFailures_ = 0;
 };
 
 } // namespace psr

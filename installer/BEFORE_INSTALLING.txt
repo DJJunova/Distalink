@@ -7,7 +7,7 @@ PSRemote is neither affiliated with nor endorsed by Sony Interactive Entertainme
 
 Free software
 PSRemote is distributed under the GNU Affero General Public License version 3: the full text is installed with the application (LICENSE.txt). It uses the protocol library of the chiaki-ng project. The licences of the other components are in the "licenses" folder. Its source code is published at https://github.com/DJJunova/PSRemote.
-If this build contains NVIDIA components (files nvngx_vsr.dll for RTX Video Super Resolution, nvngx_truehdr.dll for RTX Video HDR, nvngx_dlss.dll for DLSS), it is meant for personal use and must not be redistributed.
+PSRemote contains no NVIDIA code. DLSS, RTX Video Super Resolution driven by the application and RTX Video HDR come from the NVIDIA module, which is not free software and is installed separately. If this build already contains that module ("nvidia" folder), it is meant for personal use and must not be redistributed as it is.
 
 Your PlayStation Network account
 You sign in on Sony's own page. PSRemote never sees your password. It keeps the account id and the session tokens on this PC, encrypted for your Windows account.

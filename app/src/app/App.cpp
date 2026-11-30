@@ -1146,6 +1146,7 @@ json App::SystemJson()
 									{ "rtxPending", renderer_.RtxPending() },
 									{ "rtxHdr", renderer_.RtxHdrAvailable() },
 									{ "dlss", renderer_.DlssAvailable() },
+									{ "nvidiaModule", RtxVideo::ModuleState() },
 									{ "hevc", device_.CanDecodeHevc() },
 									{ "hevc10", device_.CanDecodeHevc10() } } },
 		{ "display", DisplayInfoJson(window_.Handle(), display_.State()) },

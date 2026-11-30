@@ -10,10 +10,12 @@ function at(daysAgo, hour, minute) {
 }
 
 export const GPU_PRESETS = {
-  nvidia: { name: 'NVIDIA GeForce RTX 4070', vendor: 'nvidia', vsrDriver: true, vsrSdk: false, rtxHdr: true, dlss: true, hevc: true, hevc10: true },
-  'nvidia-sdk': { name: 'NVIDIA GeForce RTX 5080', vendor: 'nvidia', vsrDriver: true, vsrSdk: true, rtxHdr: true, dlss: true, hevc: true, hevc10: true },
-  amd: { name: 'AMD Radeon RX 7800 XT', vendor: 'amd', vsrDriver: false, vsrSdk: false, rtxHdr: false, dlss: false, hevc: true, hevc10: true },
-  intel: { name: 'Intel UHD Graphics 770', vendor: 'intel', vsrDriver: false, vsrSdk: false, rtxHdr: false, dlss: false, hevc: true, hevc10: false },
+  // An RTX card without the NVIDIA module (the published installer alone): the driver's super resolution only.
+  nvidia: { name: 'NVIDIA GeForce RTX 4070', vendor: 'nvidia', vsrDriver: true, vsrSdk: false, rtxHdr: false, dlss: false, nvidiaModule: 'missing', hevc: true, hevc10: true },
+  // With the NVIDIA module: RTX VSR driven directly, RTX Video HDR, DLSS.
+  'nvidia-sdk': { name: 'NVIDIA GeForce RTX 5080', vendor: 'nvidia', vsrDriver: true, vsrSdk: true, rtxHdr: true, dlss: true, nvidiaModule: 'installed', hevc: true, hevc10: true },
+  amd: { name: 'AMD Radeon RX 7800 XT', vendor: 'amd', vsrDriver: false, vsrSdk: false, rtxHdr: false, dlss: false, nvidiaModule: 'missing', hevc: true, hevc10: true },
+  intel: { name: 'Intel UHD Graphics 770', vendor: 'intel', vsrDriver: false, vsrSdk: false, rtxHdr: false, dlss: false, nvidiaModule: 'missing', hevc: true, hevc10: false },
 };
 
 export function seedSystem(gpu = 'nvidia') {

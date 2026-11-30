@@ -14,6 +14,10 @@ import { Icon } from '../components/icon.js';
 import { SettingsGroup } from '../components/setting-item.js';
 import { AdvancedSwitch } from './settings.js';
 
+// DLSS, RTX Video Super Resolution driven directly and RTX Video HDR come from the
+// optional NVIDIA module, distributed on its own next to each release.
+const NVIDIA_MODULE_URL = 'https://github.com/DJJunova/PSRemote/releases/latest';
+
 const CAPS = [
   ['vsrDriver', 'cap.gpu.vsrDriver'],
   ['vsrSdk', 'cap.gpu.vsrSdk'],
@@ -120,6 +124,15 @@ export function ImageScreen({ route }) {
 
     ${info.inactive
       ? html`<${Notice} tone="warn" title=${t('image.inactive.title', { method: info.method })}>${t('image.inactive.text')}<//>`
+      : null}
+
+    ${gpu.vendor === 'nvidia' && gpu.nvidiaModule && gpu.nvidiaModule !== 'installed'
+      ? html`<${Notice} icon="info" title=${t(`image.nvidiaModule.${gpu.nvidiaModule}.title`)}>
+          ${t(`image.nvidiaModule.${gpu.nvidiaModule}.text`)}
+          <div class="row row--wrap row--tight" style="margin-top:0.8rem">
+            <${Button} iconEnd="external" onClick=${() => run('app.openExternal', { url: NVIDIA_MODULE_URL })}>${t('image.nvidiaModule.download')}<//>
+          </div>
+        <//>`
       : null}
 
     <section aria-label=${pick(upscaler.label)} class="stack">
