@@ -78,15 +78,9 @@ Name: "firewall"; Description: "{cm:FirewallTask}"; GroupDescription: "{cm:Netwo
 ; L'interface et les licences sont remplacees en bloc : un fichier retire d'une
 ; version a l'autre ne doit pas rester ([Files] ne fait qu'ajouter ou remplacer).
 ; Liste fermee : jamais les donnees de l'utilisateur (elles sont dans AppData).
-; Dossier par dossier, sans ui\assets\home : la photo de manette qui s'y trouve
-; ne fait pas partie de la version publique ; une mise a jour la laisse en place.
-Type: filesandordirs; Name: "{app}\ui\js"
-Type: filesandordirs; Name: "{app}\ui\css"
-Type: filesandordirs; Name: "{app}\ui\i18n"
-Type: filesandordirs; Name: "{app}\ui\data"
-Type: filesandordirs; Name: "{app}\ui\vendor"
-Type: filesandordirs; Name: "{app}\ui\assets\fonts"
-Type: files; Name: "{app}\ui\*.html"
+; (Jusqu'a la version 0.4, ui\assets\home tenait une photo de manette, retiree
+; depuis : elle part avec le reste.)
+Type: filesandordirs; Name: "{app}\ui"
 Type: filesandordirs; Name: "{app}\licenses"
 ; Jusqu'a la version 0.1, les bibliotheques NVIDIA etaient a cote du programme ;
 ; elles sont maintenant dans le dossier nvidia, avec le module qui s'en sert.
