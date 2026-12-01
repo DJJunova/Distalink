@@ -113,8 +113,6 @@
   box-shadow: 0 1.2rem 3.6rem var(--shadow-color);
   pointer-events: auto;
   animation: rise-in var(--dur-2) var(--ease) both;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
 }
 :root[data-motion="none"] .toast { animation: none; }
 .toast > .icon { margin-top: 0.3rem; }

@@ -1,4 +1,13 @@
-/* Buttons, chips, inputs, switches, sliders, segmented controls, selects, popovers. */
+/* Buttons, chips, inputs, switches, sliders, segmented controls, selects, popovers.
+
+   No control here says `app-region: no-drag`. Only what lies inside a strip that moves the
+   window (top bar, title strip, stream window bar, quick menu strip, boot screen) needs it,
+   and those strips say so for their own buttons (shell.css, stream.css); so do the layers
+   that can open over such a strip (popovers here, dialogs in overlays.css).
+   WebView2 shapes the title bar with windows of the program's main thread and rebuilds all
+   of them whenever a region moves (some 6 ms each time): a no-drag on the controls of a
+   scrolling page had them rebuilt on every frame of a scroll, which froze the program's main
+   thread for up to two seconds and made scrolling stutter. */
 
 :root {
   --ctl-off: light-dark(#858E9B, #5D6673);
@@ -25,8 +34,6 @@
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
   transition: background-color var(--dur-1), color var(--dur-1), border-color var(--dur-1), scale var(--dur-1), opacity var(--dur-1);
 }
 .btn:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in oklab, var(--btn-bg) 88%, var(--btn-fg)); }
@@ -149,8 +156,6 @@ button.chip:hover, a.chip:hover { filter: brightness(0.96); }
   border-radius: var(--r-md);
   background: var(--surface-2);
   color: var(--ink);
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
   transition: background-color var(--dur-1), border-color var(--dur-1);
 }
 textarea.input { padding-block: 1rem; line-height: 1.45; resize: vertical; min-height: 9rem; }
@@ -183,8 +188,6 @@ textarea.input { padding-block: 1rem; line-height: 1.45; resize: vertical; min-h
   border-radius: max(var(--r-pill), 0.4rem);
   background: var(--ctl-off);
   transition: background-color var(--dur-1);
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
 }
 .switch::before {            /* larger hit area */
   content: "";
@@ -216,8 +219,6 @@ textarea.input { padding-block: 1rem; line-height: 1.45; resize: vertical; min-h
   height: var(--hit);
   margin: 0;
   background: transparent;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
 }
 .slider::-webkit-slider-runnable-track {
   height: 0.6rem;
@@ -248,8 +249,6 @@ textarea.input { padding-block: 1rem; line-height: 1.45; resize: vertical; min-h
   gap: 0.2rem;
   border-radius: var(--r-md);
   background: var(--surface-2);
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
 }
 .seg--block { display: flex; }
 .seg--block > label { flex: 1 1 0; }
@@ -300,8 +299,6 @@ textarea.input { padding-block: 1rem; line-height: 1.45; resize: vertical; min-h
   color: var(--ink);
   font-weight: 600;
   text-align: left;
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
   transition: background-color var(--dur-1);
 }
 .select:hover:not(:disabled) { background: var(--surface-3); }
@@ -330,15 +327,16 @@ textarea.input { padding-block: 1rem; line-height: 1.45; resize: vertical; min-h
   font-size: var(--fs);
   font-weight: 400;
   text-align: left;
+  /* A popover can open over the top bar, so it keeps a region of its own; it fades in and
+     out without sliding, since a region that moves is rebuilt on every frame (see above). */
   opacity: 0;
-  translate: 0 calc(var(--shift) * -0.5);
-  transition: opacity var(--dur-1), translate var(--dur-1) var(--ease), display var(--dur-1) allow-discrete, overlay var(--dur-1) allow-discrete;
+  transition: opacity var(--dur-1), display var(--dur-1) allow-discrete, overlay var(--dur-1) allow-discrete;
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
-.pop:popover-open { opacity: 1; translate: 0 0; }
+.pop:popover-open { opacity: 1; }
 @starting-style {
-  .pop:popover-open { opacity: 0; translate: 0 calc(var(--shift) * -0.5); }
+  .pop:popover-open { opacity: 0; }
 }
 .pop[data-place="bottom-end"] { position-area: block-end span-inline-start; }
 .pop[data-place="top-start"] { position-area: block-start span-inline-end; }

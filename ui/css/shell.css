@@ -71,6 +71,14 @@
 }
 .topbar a, .topbar button, .topbar input, .topbar .chip { -webkit-app-region: no-drag; app-region: no-drag; }
 :root[data-fullscreen] .topbar, :root[data-fullscreen] .titlestrip, :root[data-fullscreen] .boot { -webkit-app-region: no-drag; app-region: no-drag; }
+/* An element with a region of its own must not move or change size: every change of the
+   regions makes WebView2 rebuild its title-bar windows (some 6 ms of the program's main
+   thread), so an animation would do it on every frame and freeze the window meanwhile.
+   Pressed, the buttons of these strips darken instead of shrinking. */
+:is(.topbar, .titlestrip, .boot) .btn:active:not(:disabled, [aria-disabled="true"]) {
+  scale: none;
+  background: color-mix(in oklab, var(--btn-bg) 78%, var(--btn-fg));
+}
 
 .brand { display: flex; align-items: center; gap: 1rem; flex: none; }
 .brand-mark {
