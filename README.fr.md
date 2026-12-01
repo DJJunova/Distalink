@@ -2,7 +2,7 @@
 
 **[English](README.md)** · **[Télécharger la dernière version](https://github.com/DJJunova/Distalink/releases/latest)**
 
-Application Windows pour jouer à distance sur une PS5 (ou une PS4), dans l'esprit de chiaki et de PXPlay : découverte et réveil de la console, flux vidéo et audio, manette DualSense, et mise à l'échelle 4K par RTX Video Super Resolution.
+Application Windows pour jouer à distance sur une PS5, une PS4 ou une Xbox (One, Series X|S), dans l'esprit de chiaki et de PXPlay : découverte et réveil des consoles, flux vidéo et audio, manette DualSense, et mise à l'échelle 4K par RTX Video Super Resolution. Une PlayStation passe par le réseau local avec le protocole de chiaki-ng ; une Xbox, chez toi comme ailleurs, par les serveurs de Microsoft.
 
 ![L'accueil de Distalink](docs/images/home.png)
 
@@ -42,10 +42,12 @@ Version 0.5, en cours de développement.
 ## Utilisation
 
 1. Télécharge l'installeur de la dernière version (`Distalink-…-Setup.exe`) dans les [Releases](https://github.com/DJJunova/Distalink/releases) et lance-le. Il n'est pas signé : si Windows affiche « Windows a protégé votre ordinateur », clique sur « Informations complémentaires » puis « Exécuter quand même ». Au premier lancement, Windows peut demander d'autoriser l'application sur le réseau : accepte pour le réseau privé, sinon la recherche des consoles ne voit rien.
-2. Sur la PS5 : **Paramètres > Système > Lecture à distance > Activer la Lecture à distance**. Pour pouvoir la réveiller depuis le PC, coche aussi, dans **Paramètres > Système > Gestion de l'alimentation > Fonctionnalités disponibles en mode repos**, « Rester connecté à Internet » et « Activer la mise en marche de la PS5 depuis le réseau ».
+2. Pour une PlayStation, sur la PS5 : **Paramètres > Système > Lecture à distance > Activer la Lecture à distance**. Pour pouvoir la réveiller depuis le PC, coche aussi, dans **Paramètres > Système > Gestion de l'alimentation > Fonctionnalités disponibles en mode repos**, « Rester connecté à Internet » et « Activer la mise en marche de la PS5 depuis le réseau ».
 3. Dans Distalink, connecte-toi à ton compte PlayStation Network. La fenêtre qui s'ouvre affiche la page de Sony ; Distalink ne voit jamais ton mot de passe, il ne garde que l'identifiant du compte et les jetons de session, chiffrés pour ton compte Windows.
 4. Appaire la console : sur la PS5, **Paramètres > Système > Lecture à distance > Associer un appareil** affiche un code à 8 chiffres, à saisir dans Distalink.
 5. Clique sur **Se connecter**.
+
+Une Xbox ne s'appaire pas : connecte ton compte Microsoft, ses consoles arrivent dans la liste (voir [Xbox](#xbox) plus bas).
 
 Avec une carte NVIDIA RTX, installe aussi le **module NVIDIA** (`Distalink-NVIDIA-…-Setup.exe`, publié à côté de chaque version) : il apporte DLSS, RTX Video Super Resolution piloté par l'application et RTX Video HDR. Sans lui, RTX Video Super Resolution passe par le pilote, à activer dans l'application NVIDIA (**Système > Vidéo > Super résolution RTX Video**).
 
@@ -80,7 +82,7 @@ Une installation ne démarre jamais pendant un flux, ni quand Windows s'éteint.
 
 ### À propos de la 4K
 
-La PS5 n'envoie jamais plus que du 1080p en Lecture à distance, quelle que soit l'application. Distalink demande donc du 1080p au débit le plus élevé et l'agrandit sur le PC. Les profils « 1440p (essai) » et « 2160p (essai) » demandent quand même ces résolutions à la console ; si elle refuse, l'application le dit, et dans tous les cas elle affiche la résolution réellement reçue.
+Ni une PS5 ni une Xbox n'envoient plus que du 1080p en lecture à distance, quelle que soit l'application. Distalink demande donc du 1080p au débit le plus élevé et l'agrandit sur le PC. Les profils « 1440p (essai) » et « 2160p (essai) » demandent quand même ces résolutions à la console ; si elle refuse, l'application le dit, et dans tous les cas elle affiche la résolution réellement reçue.
 
 La cadence **Latence minimale** est activée par défaut. Distalink choisit la dernière image décodée lorsque l’écran est prêt et, si la mise à l’échelle est sur **Automatique**, utilise le filtre **Lanczos** : une image nette pour un coût presque nul. Avec les cadences **Équilibrée** et **Fluide**, Automatique privilégie **RTX Video Super Resolution** sur les cartes compatibles. Les filtres choisis manuellement s’appliquent dans les trois modes : RTX VSR et DLSS restent disponibles par leur nom avec la cadence Latence minimale.
 
@@ -284,15 +286,15 @@ third_party\ sources tierces récupérées par fetch-deps.ps1 (non versionnées)
 
 Les rapports de bugs et les idées sont les bienvenus dans les [issues](https://github.com/DJJunova/Distalink/issues), les questions dans les [discussions](https://github.com/DJJunova/Distalink/discussions), les corrections dans des pull requests : voir [CONTRIBUTING.md](CONTRIBUTING.md). Une faille de sécurité se signale en privé, comme l'explique [SECURITY.md](SECURITY.md). Si Distalink te sert, une ⭐ sur GitHub aide d'autres joueurs à le trouver.
 
-- Pour un problème pendant un flux, joins le journal `%LOCALAPPDATA%\Distalink\logs\distalink.log`. Le réglage « Retirer les informations sensibles du journal », actif par défaut, y remplace les adresses IP, les identifiants des consoles et du compte PSN, et le nom de ton compte Windows. Ne publie jamais les fichiers de `%APPDATA%\Distalink` (`consoles.json`, `psn.json`) : ils contiennent les clés d'appairage de tes consoles et ta connexion PlayStation Network.
+- Pour un problème pendant un flux, joins le journal `%LOCALAPPDATA%\Distalink\logs\distalink.log`. Le réglage « Retirer les informations sensibles du journal », actif par défaut, y remplace les adresses IP, les identifiants des consoles et du compte PSN, et le nom de ton compte Windows. Ne publie jamais les fichiers de `%APPDATA%\Distalink` (`consoles.json`, `psn.json`, `xbox.json`) : ils contiennent les clés d'appairage de tes consoles, ta connexion PlayStation Network et celle de ton compte Microsoft.
 - Les scripts `.ps1` et `.bat` restent en ASCII : Windows PowerShell 5.1 lit un fichier sans BOM comme de l'ANSI. Les `.bat` sont en CRLF, ce que `.gitattributes` garantit.
 - Une modification de chiaki-ng prend la forme d'un correctif dans `patches\chiaki-ng`, appliqué par `scripts\fetch-deps.ps1` ; le dossier `third_party` n'est jamais versionné.
 - Un nouveau réglage s'ajoute dans `ui\data\settings.schema.json`, et un nouvel échange entre l'interface et le programme dans `ui\js\contract.d.ts`.
 
 ## Licence et remerciements
 
-Distalink est distribué sous licence GNU Affero General Public License version 3 (voir `LICENSE`), comme chiaki-ng dont il utilise la bibliothèque de protocole. Merci à Florian Märkl (Chiaki) et à l'équipe de chiaki-ng.
+Distalink est distribué sous licence GNU Affero General Public License version 3 (voir `LICENSE`), comme chiaki-ng dont il utilise la bibliothèque de protocole. Merci à Florian Märkl (Chiaki) et à l'équipe de chiaki-ng. La lecture à distance Xbox suit ce qu'en ont décrit les projets publics Greenlight, xbox-xcloud-player et xal-node (UnknownSKL), XStreaming (Geocld) et Better xCloud (redphx).
 
-Bibliothèques : FFmpeg, SDL 3, OpenSSL, libcurl, Opus, nlohmann/json, WIL, Microsoft Edge WebView2, Preact et htm (voir `ui\vendor\NOTICE.txt`). Polices : Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
+Bibliothèques : FFmpeg, SDL 3, OpenSSL, libcurl, Opus, libdatachannel et libjuice (MPL 2.0), nlohmann/json, WIL, Microsoft Edge WebView2, Preact et htm (voir `ui\vendor\NOTICE.txt`). Polices : Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
 
 Distalink ne contient aucun code NVIDIA. Le module NVIDIA (dossier `nvidia`) est à part. Son propre code est sous licence MIT (`nvidia\LICENSE.txt`), mais une fois compilé, il contient la bibliothèque NGX et les fichiers `nvngx_*.dll` de NVIDIA, distribués selon la licence NVIDIA RTX SDKs, qui n'est pas une licence libre : le module n'est donc pas un logiciel libre et se publie à côté de Distalink, jamais dedans. Les SDK de NVIDIA ne sont jamais dans ce dépôt. Un installeur qui contient à la fois Distalink et le module sert à un usage personnel et ne se redistribue pas. NVIDIA, RTX et DLSS sont des marques de NVIDIA Corporation ; Distalink n'est ni soutenu ni approuvé par NVIDIA.

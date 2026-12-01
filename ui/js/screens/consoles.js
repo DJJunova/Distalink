@@ -25,6 +25,7 @@ export const isValidHost = (value) => IPV4.test(value) || HOSTNAME.test(value);
 
 // ------------------------------------------------------------------ dialogs
 export function AddConsoleDialog({ onClose, onAdded }) {
+  const xbox = useApp((s) => s.xbox);
   const [host, setHost] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -55,6 +56,12 @@ export function AddConsoleDialog({ onClose, onAdded }) {
   return html`<${Modal} title=${t('consoles.addDialog.title')} icon="plus" onClose=${onClose} dismissible=${!busy}>
     <form class="stack stack--loose" onSubmit=${submit} novalidate>
       <p class="muted pretty">${t('consoles.addDialog.text')}</p>
+      <div class="row row--wrap row--tight">
+        <span class="muted small pretty grow">${t('consoles.addDialog.xbox')}</span>
+        ${xbox.signedIn
+          ? null
+          : html`<${Button} icon="globe" disabled=${busy} onClick=${() => { onClose(); xboxLogin(); }}>${t('xbox.login')}<//>`}
+      </div>
       <div class="field">
         <label for="add-host">${t('consoles.addDialog.label')}</label>
         <input

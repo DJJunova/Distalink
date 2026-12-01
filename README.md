@@ -5,8 +5,8 @@
 <h1 align="center">Distalink</h1>
 
 <p align="center">
-  <b>Play your PS5 or PS4 on your Windows PC, enlarged to 4K.</b><br>
-  A free and open-source Remote Play client with GPU decoding, RTX Video Super Resolution, an experimental DLSS mode, frame generation and a modern interface.
+  <b>Play your PS5, PS4 or Xbox on your Windows PC, enlarged to 4K.</b><br>
+  A free and open-source remote play client with GPU decoding, RTX Video Super Resolution, an experimental DLSS mode, frame generation and a modern interface.
 </p>
 
 <p align="center">
@@ -28,19 +28,19 @@
 
 ![The Distalink home screen](docs/images/home.png)
 
-Distalink streams your PlayStation 5 or PlayStation 4 to a Windows PC over your local network, with the Remote Play protocol of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng). It is built for large, high-refresh-rate displays: the picture is decoded on the graphics card, enlarged to 4K with the best method your PC offers, and shown with as little delay as possible.
+Distalink streams your PlayStation 5, PlayStation 4 or Xbox (One, Series X|S) to a Windows PC: a PlayStation over your local network with the Remote Play protocol of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng), an Xbox at home or away through Microsoft's servers, over WebRTC. It is built for large, high-refresh-rate displays: the picture is decoded on the graphics card, enlarged to 4K with the best method your PC offers, and shown with as little delay as possible.
 
 Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps your settings, paired consoles and PlayStation Network sign-in.
 
 ## Features
 
-- **Finds and wakes your console** on the local network, or adds it by address; playing away from home through PSN is in (not yet tried on a real console).
-- **Xbox too** (One, Series X|S), at home or away, through Microsoft's servers: sign in with a code on microsoft.com/link, your consoles are listed and woken from here, the picture (H.264, 1080p or 720p at 60 fps) goes through the same 4K upscaling and frame generation as a PS5's. Checked end to end against a pretend console; not tried on a real Xbox yet.
+- **Finds and wakes your PlayStation** on the local network, or adds it by address; playing away from home through PSN is in (not yet tried on a real console).
+- **Xbox too** (One, Series X|S), at home or away, through Microsoft's servers: sign in with a code on microsoft.com/link, your consoles are listed and woken from here, the picture (H.264, 1080p or 720p at 60 fps) goes through the same 4K upscaling and frame generation as a PS5's, with sound, controller and rumble. Checked end to end against a pretend console; not tried on a real Xbox yet.
 - **Up to 1080p at 60 frames per second**, H.264 or HEVC, HDR 10-bit included, bitrate up to 100 Mb/s, decoded on the GPU (D3D11VA), with a receive path hardened for high bitrates.
 - **4K upscaling**: RTX Video Super Resolution (driven by Distalink with four quality levels, or by the driver), an experimental **DLSS** mode fed with motion estimated from the video, Lanczos, bicubic.
 - **Frame generation x2 to x6**, computed by Distalink on the GPU from the stream's motion and paced to your display's refresh rate.
 - **HDR10 output** for HDR streams, **RTX Video HDR** for SDR ones, and a 10-bit colour path.
-- **Controllers, keyboard and mouse**: DualSense (touchpad, gyroscope, rumble, adaptive triggers) and DualShock 4, remappable keys and buttons, controller shortcuts.
+- **Controllers, keyboard and mouse**: DualSense (touchpad, gyroscope, rumble, adaptive triggers), DualShock 4 and other controllers, remappable keys and buttons, controller shortcuts; on an Xbox, your controller acts as an Xbox controller.
 - **Low latency**: priority threads, "latest frame" pacing, an on-screen HUD with latency, bitrate and losses, and a network diagnostic.
 - **A modern interface** in English and French: simple settings with an "Advanced settings" switch, each setting in a single place, stream profiles, screenshots, shortcuts, themes.
 - **Automatic updates** from the releases published here: checked at start-up and every 12 hours (or with **About > Check for updates**), downloaded outside streams, verified against GitHub's SHA-256, installed when you close Distalink (Windows asks for consent); the NVIDIA module is updated with it.
@@ -55,19 +55,25 @@ Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps yo
 
 1. Download **`Distalink-…-Setup.exe`** from the [latest release](https://github.com/DJJunova/Distalink/releases/latest) and run it. It is not signed yet: if Windows says "Windows protected your PC", choose "More info", then "Run anyway".
 2. With an NVIDIA RTX graphics card, also install the **NVIDIA module**, **`Distalink-NVIDIA-…-Setup.exe`**, from the same release: it adds DLSS, RTX Video Super Resolution driven by Distalink and RTX Video HDR (see below why it is separate).
-3. On the console, enable **Settings > System > Remote Play > Enable Remote Play**. To wake it from the PC, also enable, in **Settings > System > Power Saving > Features Available in Rest Mode**, "Stay Connected to the Internet" and "Enable Turning On PS5 from Network".
-4. In Distalink, sign in to PlayStation Network. The sign-in happens on Sony's own page: Distalink never sees your password.
-5. Pair the console with the 8-digit code shown in **Settings > System > Remote Play > Pair Device**, then click **Connect**.
+**PlayStation (PS5, PS4)**
 
-For an Xbox: on the console, enable **Settings > Devices & connections > Remote features**; in Distalink, **Sign in with Microsoft (Xbox)** shows a code to enter on microsoft.com/link; your consoles then appear in the list.
+1. On the console, enable **Settings > System > Remote Play > Enable Remote Play**. To wake it from the PC, also enable, in **Settings > System > Power Saving > Features Available in Rest Mode**, "Stay Connected to the Internet" and "Enable Turning On PS5 from Network".
+2. In Distalink, sign in to PlayStation Network. The sign-in happens on Sony's own page: Distalink never sees your password.
+3. Pair the console with the 8-digit code shown in **Settings > System > Remote Play > Pair Device**, then click **Connect**.
+
+**Xbox (One, Series X|S)**
+
+1. On the console, open **Settings > Devices & connections > Remote features** and check "Enable remote features". To wake it from the PC, choose the "Sleep" power mode.
+2. In Distalink, **Sign in with Microsoft (Xbox)** (on the Consoles page, or with the Xbox button at the top) shows a code to enter on microsoft.com/link. The sign-in happens on Microsoft's own page: Distalink never sees your password.
+3. Your consoles appear in the list, with their state: click **Connect**, or **Wake and play** for one in Sleep mode. Away from home, if the connection fails, forward ports 9002 and 3074 to the console on your router.
 
 Later versions install themselves (see **About > Updates**), the NVIDIA module included.
 
-Requirements: 64-bit Windows 10 (1809 or later) or Windows 11, the Microsoft Edge WebView2 component (part of Windows 11), and a PS5 or PS4 with Remote Play enabled. A graphics card that decodes HEVC is recommended; RTX Video Super Resolution and DLSS need an NVIDIA RTX card.
+Requirements: 64-bit Windows 10 (1809 or later) or Windows 11, the Microsoft Edge WebView2 component (part of Windows 11), and a PS5 or PS4 with Remote Play enabled, or an Xbox One or Series X|S with remote features enabled and its Microsoft account. A graphics card that decodes HEVC is recommended; RTX Video Super Resolution and DLSS need an NVIDIA RTX card.
 
 ## About 4K
 
-The console never sends more than 1080p over Remote Play, whatever the application. Distalink asks for 1080p at the highest bitrate and enlarges it on your PC; it always shows the resolution it really receives. What each method costs per picture, from 1080p to 4K on an RTX 5080: Lanczos 0.11 ms, DLSS (model L) 2.5 to 3.5 ms, RTX Video Super Resolution (quality 4) 3.4 ms. Measurements and their limits, method by method, are in the [French README](README.fr.md#à-propos-de-la-4k).
+Neither a PlayStation nor an Xbox sends more than 1080p over remote play, whatever the application. Distalink asks for 1080p at the highest bitrate and enlarges it on your PC; it always shows the resolution it really receives. What each method costs per picture, from 1080p to 4K on an RTX 5080: Lanczos 0.11 ms, DLSS (model L) 2.5 to 3.5 ms, RTX Video Super Resolution (quality 4) 3.4 ms. Measurements and their limits, method by method, are in the [French README](README.fr.md#à-propos-de-la-4k).
 
 ## The NVIDIA module
 
@@ -109,6 +115,6 @@ If Distalink is useful to you, a ⭐ on GitHub helps other players find it.
 
 ## License and credits
 
-Distalink is distributed under the GNU Affero General Public License version 3 ([LICENSE](LICENSE)), like chiaki-ng, whose protocol library it uses. Thanks to Florian Märkl (Chiaki) and to the chiaki-ng team. Libraries: FFmpeg, SDL 3, OpenSSL, libcurl, Opus, nlohmann/json, WIL, Microsoft Edge WebView2, Preact and htm. Fonts: Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
+Distalink is distributed under the GNU Affero General Public License version 3 ([LICENSE](LICENSE)), like chiaki-ng, whose protocol library it uses. Thanks to Florian Märkl (Chiaki) and to the chiaki-ng team. Xbox remote play follows what the public projects Greenlight, xbox-xcloud-player and xal-node (UnknownSKL), XStreaming (Geocld) and Better xCloud (redphx) described of it. Libraries: FFmpeg, SDL 3, OpenSSL, libcurl, Opus, [libdatachannel](https://github.com/paullouisageneau/libdatachannel) and [libjuice](https://github.com/paullouisageneau/libjuice) (MPL 2.0), nlohmann/json, WIL, Microsoft Edge WebView2, Preact and htm. Fonts: Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
 
 Distalink is affiliated with neither Sony Interactive Entertainment nor Microsoft, nor endorsed by them. "PlayStation", "PS5", "PS4" and "DualSense" are trademarks of Sony Interactive Entertainment; "Xbox" is a trademark of Microsoft. Distalink is neither sponsored nor endorsed by NVIDIA; NVIDIA, RTX and DLSS are trademarks of NVIDIA Corporation.

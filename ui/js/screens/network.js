@@ -114,6 +114,7 @@ export function Network() {
         <h2 class="label">${t('network.diag.title')}</h2>
       </div>
       <p class="muted pretty">${t('network.diag.text')}</p>
+      ${allConsoles.some(isXbox) ? html`<p class="muted small pretty">${t('network.diag.xbox')}</p>` : null}
       <div class=${cx('row', 'row--wrap', 'diag-run')}>
         ${options.length
           ? html`<${Select} value=${target} options=${options} onChange=${setTarget} label=${t('network.diag.target')} disabled=${running} />`

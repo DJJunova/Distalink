@@ -7,6 +7,8 @@
 // reports, sends one rumble, and writes what it saw to a JSON file.
 //
 //   xbox_fake_console --port 47990 --clip clip.h264 --seconds 30 --report report.json
+//                     [--drop N] (every Nth video packet left out the first time)
+//                     [--name "Living room Xbox"] (the console's name in the list)
 //
 // The clip must be H.264 Annex-B with an access unit delimiter before each
 // picture (ffmpeg -bsf:v h264_metadata=aud=insert).
@@ -44,6 +46,8 @@ std::string gReportPath;
 // Every Nth video packet is not sent the first time (0: none), to exercise the
 // receiver's requests for missing packets.
 int gDropEvery = 0;
+// The name the console gives itself in the list of the account's consoles.
+std::string gConsoleName = "Xbox de test";
 std::atomic<int> gDropped{ 0 };
 
 /// Leaves out every Nth packet on its way to the network (after the
@@ -486,7 +490,7 @@ void Handle(SOCKET socket)
 	if(request.method == "GET" && request.path.rfind("/v6/servers/home", 0) == 0)
 	{
 		Respond(socket, 200, json({ { "totalItems", 1 },
-										 { "results", json::array({ { { "deviceName", "Xbox de test" }, { "serverId", "FAKE0001" }, { "powerState", "On" },
+										 { "results", json::array({ { { "deviceName", gConsoleName }, { "serverId", "FAKE0001" }, { "powerState", "On" },
 															  { "consoleType", "XboxSeriesX" }, { "playPath", "" }, { "outOfHomeWarning", false },
 															  { "wirelessWarning", false }, { "isDevKit", false } } }) },
 										 { "continuationToken", nullptr } })
@@ -632,6 +636,8 @@ int main(int argc, char **argv)
 			gReportPath = argv[i + 1];
 		else if(name == "--drop")
 			gDropEvery = std::atoi(argv[i + 1]);
+		else if(name == "--name")
+			gConsoleName = argv[i + 1];
 	}
 	rtc::InitLogger(rtc::LogLevel::Warning);
 	WSADATA wsa{};

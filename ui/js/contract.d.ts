@@ -67,7 +67,7 @@ export interface XboxState {
 
 export interface AppInfo {
   name: string;            // "Distalink"
-  version: string;         // "0.5.0"
+  version: string;         // "0.5.1"
   protocol: string;        // "chiaki-ng 1.10.1"
   firstRun: boolean;
   /** true when the interface runs without the native host (browser preview). */

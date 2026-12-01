@@ -4,7 +4,7 @@ import { useApp } from '../store.js';
 import { isMock } from '../bridge.js';
 import { t, tn } from '../lib/i18n.js';
 import { fmtPct } from '../lib/format.js';
-import { controllerFeatures, connectionLabel, batteryTone } from '../lib/domain.js';
+import { controllerFeatures, connectionLabel, batteryTone, isXbox } from '../lib/domain.js';
 import { run } from '../lib/actions.js';
 import { href, navigate } from '../lib/router.js';
 import { pushToast } from '../lib/toasts.js';
@@ -75,6 +75,7 @@ function TestPanel({ pad, onStop }) {
 
 export function Controllers({ route }) {
   const controllers = useApp((s) => s.controllers);
+  const hasXbox = useApp((s) => s.consoles.some(isXbox));
   const [testId, setTestId] = useState(route.query.test === '1' && controllers[0] ? controllers[0].id : null);
   const testPad = controllers.find((p) => p.id === testId) || null;
   // "Test the controller" asked while this page is already shown (command palette), or
@@ -112,6 +113,7 @@ export function Controllers({ route }) {
         <li>${t('controllers.tips.usb')}</li>
         <li>${t('controllers.tips.bluetooth')}</li>
         <li>${t('controllers.tips.keyboard')}</li>
+        ${hasXbox ? html`<li>${t('controllers.tips.xbox')}</li>` : null}
       </ul>
     <//>
   </div>`;

@@ -67,8 +67,8 @@ french.FirewallStatus=Ajout de la règle de pare-feu...
 english.FirewallStatus=Adding the firewall rule...
 french.WebView2Missing=Distalink a besoin du composant Microsoft Edge WebView2 pour afficher son interface, et il n'a pas été trouvé sur ce PC.%n%nOuvrir la page de téléchargement de Microsoft ?
 english.WebView2Missing=Distalink needs the Microsoft Edge WebView2 component to show its interface, and it was not found on this PC.%n%nOpen Microsoft's download page?
-french.RemoveData=Supprimer aussi tes réglages, tes consoles appairées et ta connexion PlayStation Network ?%n%nChoisis Non pour les retrouver si tu réinstalles Distalink.
-english.RemoveData=Also delete your settings, paired consoles and PlayStation Network sign-in?%n%nChoose No to find them again if you reinstall Distalink.
+french.RemoveData=Supprimer aussi tes réglages, tes consoles appairées, ta connexion PlayStation Network et ton compte Microsoft (Xbox) ?%n%nChoisis Non pour les retrouver si tu réinstalles Distalink.
+english.RemoveData=Also delete your settings, paired consoles, PlayStation Network sign-in and Microsoft (Xbox) account?%n%nChoose No to find them again if you reinstall Distalink.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkablealone

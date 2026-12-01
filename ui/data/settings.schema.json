@@ -18,7 +18,7 @@
               "help": { "fr": "Qualité utilisée au prochain lancement, sauf si la console a son propre profil.", "en": "Quality used for the next session, unless the console has a profile of its own." } },
             { "key": "session.internetProfile", "type": "profile", "default": "", "advanced": true,
               "label": { "fr": "Profil utilisé hors domicile", "en": "Profile used away from home" },
-              "help": { "fr": "Quand la connexion passe par PlayStation Network, ce profil remplace celui de la console. Un débit modéré convient mieux à une connexion extérieure.", "en": "When the connection goes through PlayStation Network, this profile replaces the console's one. A moderate bitrate suits an outside connection better." } }
+              "help": { "fr": "Quand la connexion à une PlayStation passe par PlayStation Network, ce profil remplace celui de la console. Un débit modéré convient mieux à une connexion extérieure. Une Xbox garde le profil de la console.", "en": "When the connection to a PlayStation goes through PlayStation Network, this profile replaces the console's one. A moderate bitrate suits an outside connection better. An Xbox keeps the console's profile." } }
           ]
         },
         {
@@ -27,7 +27,7 @@
           "items": [
             { "key": "video.resolution", "scope": "profile", "type": "enum", "default": 1080,
               "label": { "fr": "Résolution", "en": "Resolution" },
-              "help": { "fr": "La taille de l'image que la console envoie. La PS5 envoie au maximum du 1080p ; ton PC l'agrandit ensuite jusqu'à la 4K (voir Image et 4K).", "en": "The size of the picture the console sends. The PS5 sends 1080p at most; your PC then enlarges it up to 4K (see Picture and 4K)." },
+              "help": { "fr": "La taille de l'image que la console envoie. Une PS5 envoie au maximum du 1080p ; une Xbox du 1080p, ou du 720p si tu choisis 720p ou moins. Ton PC l'agrandit ensuite jusqu'à la 4K (voir Image et 4K).", "en": "The size of the picture the console sends. A PS5 sends 1080p at most; an Xbox 1080p, or 720p if you choose 720p or less. Your PC then enlarges it up to 4K (see Picture and 4K)." },
               "options": [
                 { "value": 360, "label": { "fr": "360p", "en": "360p" } },
                 { "value": 540, "label": { "fr": "540p", "en": "540p" } },
@@ -38,14 +38,14 @@
               ] },
             { "key": "video.fps", "scope": "profile", "type": "enum", "default": 60,
               "label": { "fr": "Images par seconde", "en": "Frames per second" },
-              "help": { "fr": "60 pour un mouvement fluide ; 30 demande deux fois moins de débit, pour un réseau lent.", "en": "60 for smooth motion; 30 needs half the bitrate, for a slow network." },
+              "help": { "fr": "60 pour un mouvement fluide ; 30 demande deux fois moins de débit, pour un réseau lent. Une Xbox envoie toujours 60 images par seconde.", "en": "60 for smooth motion; 30 needs half the bitrate, for a slow network. An Xbox always sends 60 frames per second." },
               "options": [
                 { "value": 30, "label": { "fr": "30 i/s", "en": "30 fps" } },
                 { "value": 60, "label": { "fr": "60 i/s", "en": "60 fps" } }
               ] },
             { "key": "video.codec", "scope": "profile", "type": "enum", "default": "hevc", "advanced": true,
               "label": { "fr": "Codec vidéo", "en": "Video codec" },
-              "help": { "fr": "La façon dont l'image est compressée. HEVC donne une image plus propre à débit égal ; HEVC HDR demande un écran HDR activé dans Windows ; H.264 est le seul que la PS4 envoie.", "en": "How the picture is compressed. HEVC gives a cleaner picture at the same bitrate; HEVC HDR needs an HDR display enabled in Windows; H.264 is the only one the PS4 sends." },
+              "help": { "fr": "La façon dont l'image est compressée. HEVC donne une image plus propre à débit égal ; HEVC HDR demande un écran HDR activé dans Windows ; H.264 est le seul que la PS4 et la Xbox envoient.", "en": "How the picture is compressed. HEVC gives a cleaner picture at the same bitrate; HEVC HDR needs an HDR display enabled in Windows; H.264 is the only one the PS4 and the Xbox send." },
               "options": [
                 { "value": "h264", "label": { "fr": "H.264", "en": "H.264" } },
                 { "value": "hevc", "label": { "fr": "HEVC", "en": "HEVC" } },
@@ -53,7 +53,7 @@
               ] },
             { "key": "video.bitrate", "scope": "profile", "type": "int", "default": 0, "min": 0, "max": 100000, "step": 500, "minNonZero": 2000, "unit": "kb/s", "entry": true, "zeroLabel": { "fr": "Automatique", "en": "Automatic" },
               "label": { "fr": "Débit", "en": "Bitrate" },
-              "help": { "fr": "La quantité de données demandée à la console, de 2 à 100 Mb/s. Plus de débit donne une image plus propre, si le réseau suit : au-delà de 30 Mb/s, relie la console et le PC par câble. Automatique : 15 Mb/s en 1080p, 10 en 720p. La console peut envoyer moins ; le débit reçu s'affiche dans le HUD.", "en": "The amount of data asked of the console, from 2 to 100 Mb/s. More bitrate gives a cleaner picture if the network keeps up: above 30 Mb/s, connect the console and the PC by cable. Automatic: 15 Mb/s at 1080p, 10 at 720p. The console may send less; the bitrate received is shown in the HUD." } }
+              "help": { "fr": "La quantité de données demandée à la console, de 2 à 100 Mb/s. Plus de débit donne une image plus propre, si le réseau suit : au-delà de 30 Mb/s, relie la console et le PC par câble. Automatique : 15 Mb/s en 1080p, 10 en 720p. La console peut envoyer moins ; le débit reçu s'affiche dans le HUD. Pour une Xbox, c'est un plafond : elle choisit son débit en dessous (automatique : jusqu'à 30 Mb/s).", "en": "The amount of data asked of the console, from 2 to 100 Mb/s. More bitrate gives a cleaner picture if the network keeps up: above 30 Mb/s, connect the console and the PC by cable. Automatic: 15 Mb/s at 1080p, 10 at 720p. The console may send less; the bitrate received is shown in the HUD. For an Xbox it is a ceiling: the console picks its bitrate below it (automatic: up to 30 Mb/s)." } }
           ]
         },
         {
@@ -63,13 +63,13 @@
           "items": [
             { "key": "stream.packetLossMax", "scope": "profile", "type": "float", "default": 0.05, "min": 0, "max": 1, "step": 0.01, "format": "percent",
               "label": { "fr": "Pertes signalées à la console (plafond)", "en": "Loss reported to the console (cap)" },
-              "help": { "fr": "La console baisse sa qualité quand on lui signale des pertes. Un plafond bas garde l'image nette sur un réseau qui perd un peu ; un plafond haut privilégie la fluidité.", "en": "The console lowers quality when loss is reported. A low cap keeps the picture sharp on a slightly lossy network; a high cap favours smoothness." } },
+              "help": { "fr": "La console baisse sa qualité quand on lui signale des pertes. Un plafond bas garde l'image nette sur un réseau qui perd un peu ; un plafond haut privilégie la fluidité. Sans effet sur une Xbox.", "en": "The console lowers quality when loss is reported. A low cap keeps the picture sharp on a slightly lossy network; a high cap favours smoothness. No effect on an Xbox." } },
             { "key": "stream.idrOnFecFailure", "scope": "profile", "type": "bool", "default": true,
               "label": { "fr": "Image clé immédiate après une image irrécupérable", "en": "Immediate keyframe after an unrecoverable frame" },
               "help": { "fr": "Répare l'image plus vite après une grosse perte, au prix d'un bref pic de débit.", "en": "Repairs the picture faster after a large loss, at the cost of a brief bitrate spike." } },
             { "key": "stream.dualsense", "scope": "profile", "type": "bool", "default": true,
               "label": { "fr": "Fonctions DualSense", "en": "DualSense features" },
-              "help": { "fr": "Retour haptique et gâchettes adaptatives. La console se comporte alors comme avec une DualSense branchée.", "en": "Haptic feedback and adaptive triggers. The console then behaves as if a DualSense were plugged in." } }
+              "help": { "fr": "Retour haptique et gâchettes adaptatives. La console se comporte alors comme avec une DualSense branchée. Sans effet sur une Xbox.", "en": "Haptic feedback and adaptive triggers. The console then behaves as if a DualSense were plugged in. No effect on an Xbox." } }
           ]
         }
       ]
@@ -334,7 +334,7 @@
               "help": { "fr": "Les touches sont repérées par leur position sur le clavier : la disposition reste la même en AZERTY et en QWERTY. Entrée et Retour arrière valident et annulent tant qu'elles ne sont pas affectées à autre chose.", "en": "Keys are identified by their position on the keyboard: the layout stays the same on AZERTY and QWERTY. Enter and Backspace confirm and cancel as long as they are not assigned to something else." } },
             { "key": "input.consoleKeyboard", "type": "bool", "default": false, "experimental": true, "advanced": true,
               "label": { "fr": "Saisir le texte de la console au clavier du PC", "en": "Type the console's text on the PC keyboard" },
-              "help": { "fr": "Quand un champ de texte s'ouvre sur la PS5, une fenêtre de saisie apparaît ici à la place du clavier de la console. Jamais essayé sur une vraie console : désactive-le si un champ de texte ne s'ouvre plus. Pris en compte au prochain flux.", "en": "When a text field opens on the PS5, an entry window appears here instead of the console's keyboard. Never tried on a real console: turn it off if a text field no longer opens. Applied to the next stream." } }
+              "help": { "fr": "Quand un champ de texte s'ouvre sur la console, une fenêtre de saisie apparaît ici à la place du clavier de la console. Jamais essayé sur une vraie console : désactive-le si un champ de texte ne s'ouvre plus. Pris en compte au prochain flux.", "en": "When a text field opens on the console, an entry window appears here instead of the console's keyboard. Never tried on a real console: turn it off if a text field no longer opens. Applied to the next stream." } }
           ]
         },
         {
@@ -385,7 +385,7 @@
               ] },
             { "key": "input.dpadTouch", "type": "bool", "default": false, "live": true,
               "label": { "fr": "Glissements tactiles avec les flèches", "en": "Touch swipes with the D-pad" },
-              "help": { "fr": "Les flèches de la manette font glisser un doigt sur le pavé tactile de la console, dans la direction pressée. Pour les manettes sans pavé tactile.", "en": "The D-pad slides a finger across the console's touchpad in the direction pressed. For controllers without a touchpad." } },
+              "help": { "fr": "Les flèches de la manette font glisser un doigt sur le pavé tactile de la console, dans la direction pressée. Pour les manettes sans pavé tactile. Une Xbox n'a pas de pavé tactile : laisse-le désactivé pour elle.", "en": "The D-pad slides a finger across the console's touchpad in the direction pressed. For controllers without a touchpad. An Xbox has no touchpad: leave it off for one." } },
             { "key": "input.dpadTouchChord", "type": "enum", "default": "l1r1", "live": true, "requires": { "input.dpadTouch": [true] },
               "label": { "fr": "Basculer entre flèches et glissements", "en": "Switch between D-pad and swipes" },
               "help": { "fr": "Maintiens la combinaison un instant : les flèches passent du mode normal aux glissements, et inversement.", "en": "Hold the combination for a moment: the D-pad switches from its normal role to swipes, and back." },
@@ -464,7 +464,7 @@
           "label": { "fr": "Recherche et réveil des consoles", "en": "Finding and waking consoles" },
           "advanced": true,
           "items": [
-            { "key": "net.discovery", "type": "bool", "default": true, "label": { "fr": "Rechercher les consoles sur le réseau local", "en": "Look for consoles on the local network" } },
+            { "key": "net.discovery", "type": "bool", "default": true, "label": { "fr": "Rechercher les consoles sur le réseau local", "en": "Look for consoles on the local network" }, "help": { "fr": "Les PlayStation se trouvent sur le réseau local. Une Xbox arrive par ton compte Microsoft, sans recherche.", "en": "PlayStation consoles are found on the local network. An Xbox comes through your Microsoft account, without a search." } },
             { "key": "net.wakeTimeoutSec", "type": "int", "default": 30, "min": 10, "max": 90, "step": 5, "unit": "s", "requires": { "session.wakeOnConnect": [true] }, "label": { "fr": "Attente maximale au réveil", "en": "Longest wait when waking" } }
           ]
         },
@@ -489,7 +489,7 @@
           "items": [
             { "key": "session.media", "type": "enum", "default": "all",
               "label": { "fr": "Ce que la console envoie", "en": "What the console sends" },
-              "help": { "fr": "Sans image, le PC sert de manette et de haut-parleur pendant que tu regardes la télévision. Sans son, l'audio reste sur la télévision. Pris en compte au prochain flux.", "en": "Without picture the PC acts as a controller and a speaker while you watch the television. Without sound the audio stays on the television. Applied to the next stream." },
+              "help": { "fr": "Sans image, le PC sert de manette et de haut-parleur pendant que tu regardes la télévision. Sans son, l'audio reste sur la télévision. Une Xbox envoie toujours l'image. Pris en compte au prochain flux.", "en": "Without picture the PC acts as a controller and a speaker while you watch the television. Without sound the audio stays on the television. An Xbox always sends the picture. Applied to the next stream." },
               "options": [
                 { "value": "all", "label": { "fr": "Image et son", "en": "Picture and sound" } },
                 { "value": "noAudio", "label": { "fr": "Image seule", "en": "Picture only" } },

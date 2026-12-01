@@ -17,6 +17,7 @@ import { Icon } from '../components/icon.js';
 import { Menu } from '../components/popover.js';
 import { BarStrip } from '../components/charts.js';
 import { ConsoleAvatar } from '../components/console-avatar.js';
+import { xboxLogin } from '../components/xbox.js';
 
 // ------------------------------------------------------------------ profile picker
 export function ProfilePicker({ console: cons, small = false, place = 'top-start' }) {
@@ -69,7 +70,7 @@ function HeroArt() {
 }
 
 export function HeroTile({ console: cons }) {
-  const psn = useApp((s) => s.psn);
+  const [psn, xbox] = useApp((s) => [s.psn, s.xbox]);
   const scanning = useSession((s) => s.scanning);
   const hide = useStreamerMode();
   const [busy, setBusy] = useState(false);
@@ -83,6 +84,7 @@ export function HeroTile({ console: cons }) {
       <div class="hero-actions">
         <${Button} variant="primary" size="lg" icon="search" busy=${scanning} disabled=${scanning} onClick=${scanConsoles}>${t('home.hero.find')}<//>
         <${ButtonLink} variant="outline" href=${href('consoles', { add: '1' })}>${t('consoles.addByAddress')}<//>
+        ${xbox.signedIn ? null : html`<${Button} variant="outline" icon="globe" onClick=${xboxLogin}>${t('xbox.login')}<//>`}
       </div>`;
   }
 
@@ -149,7 +151,11 @@ function TileHeading({ icon, title, children }) {
 }
 
 // ------------------------------------------------------------------ network
-export function NetworkTile({ console: cons }) {
+export function NetworkTile({ console: shown }) {
+  // An Xbox is reached through Microsoft's servers: the diagnostic measures the local
+  // path to a PlayStation, so for an Xbox the tile only shows this PC's link.
+  const xbox = Boolean(shown && isXbox(shown));
+  const cons = xbox ? null : shown;
   const system = useApp((s) => s.system);
   const [diag, target] = useSession((s) => [s.diag, s.diagTarget]);
   const saved = usePref('lastDiag', null);
@@ -167,6 +173,7 @@ export function NetworkTile({ console: cons }) {
     <//>
     <div class="home-readout display">${ok ? fmtMs(last.latencyMs, last.latencyMs < 10 && !Number.isInteger(last.latencyMs) ? 1 : 0) : adapterLabel(adapter)}</div>
     <p class="muted pretty">${caption}</p>
+    ${xbox ? html`<p class="small muted pretty">${t('home.network.xbox')}</p>` : null}
     ${ok ? html`<div class="home-net-metrics">
       <span>${t('metric.jitter')} <strong>${fmtMs(last.jitterMs, 1)}</strong></span>
       <span>${t('metric.loss')} <strong>${fmtPct(last.lossPct, 1)}</strong></span>

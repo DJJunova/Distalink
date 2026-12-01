@@ -8,9 +8,9 @@ Open an [issue](https://github.com/DJJunova/Distalink/issues/new/choose) with th
 
 - the log is `%LOCALAPPDATA%\Distalink\logs\distalink.log` (**About > Log folder** opens it);
 - the setting **Remove sensitive information from the log** (on by default) replaces IP addresses, console and PSN account identifiers and your Windows account name before anything is written;
-- **never** attach the files of `%APPDATA%\Distalink` (`consoles.json`, `psn.json`): they hold your consoles' pairing keys and your PlayStation Network sign-in.
+- **never** attach the files of `%APPDATA%\Distalink` (`consoles.json`, `psn.json`, `xbox.json`): they hold your consoles' pairing keys, your PlayStation Network sign-in and your Microsoft (Xbox) sign-in.
 
-Say which version you use, your Windows version, graphics card and console, whether the NVIDIA module is installed, and what you did right before the problem.
+Say which version you use, your Windows version, graphics card and console (PS5, PS4, Xbox Series X|S or Xbox One), whether the NVIDIA module is installed, and what you did right before the problem.
 
 ## Suggesting a feature
 

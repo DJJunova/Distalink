@@ -6,7 +6,7 @@ import { t, getLang } from '../lib/i18n.js';
 import { setPref } from '../lib/prefs.js';
 import { scanConsoles, setSetting } from '../lib/actions.js';
 import { navigate, href } from '../lib/router.js';
-import { STATUS_TONE, statusLabel, mask } from '../lib/domain.js';
+import { STATUS_TONE, statusLabel, mask, isXbox } from '../lib/domain.js';
 import { TitleStrip } from '../components/chrome.js';
 import { Button, Chip, Spinner, Notice } from '../components/ui.js';
 import { Icon } from '../components/icon.js';
@@ -15,11 +15,12 @@ import { Segmented } from '../components/form.js';
 import { ConsoleAvatar } from '../components/console-avatar.js';
 import { AddConsoleDialog } from './consoles.js';
 import { PairingFlow } from './pairing.js';
+import { xboxLogin } from '../components/xbox.js';
 
 const STEPS = ['welcome', 'find', 'pair'];
 
 export function FirstRun() {
-  const [consoles, settings] = useApp((s) => [s.consoles, s.settings]);
+  const [consoles, settings, xbox] = useApp((s) => [s.consoles, s.settings, s.xbox]);
   const scanning = useSession((s) => s.scanning);
   const hide = useStreamerMode();
   const [step, setStep] = useState('welcome');
@@ -94,7 +95,7 @@ export function FirstRun() {
                   <span class="muted small" style="display:block">${c.model}${c.host ? ` · ${mask(c.host, hide)}` : ''}</span>
                 </span>
                 <${Chip} small tone=${STATUS_TONE[c.status]} hollow=${c.status === 'offline' || c.status === 'unknown'}>${statusLabel(c.status)}<//>
-                ${c.registered ? html`<${Chip} small tone="ok" dot=${false}>${t('firstrun.find.paired')}<//>` : null}
+                ${isXbox(c) ? html`<${Chip} small dot=${false}>${t('consoles.viaXbox')}<//>` : c.registered ? html`<${Chip} small tone="ok" dot=${false}>${t('firstrun.find.paired')}<//>` : null}
                 <span class="pick-check"><${Icon} name="check" size=${16} /></span>
               </button>`,
             )}
@@ -113,6 +114,7 @@ export function FirstRun() {
       <div class="row row--wrap">
         <${Button} icon="refresh" busy=${scanning} onClick=${scanConsoles}>${scanning ? t('conn.scanning') : t('firstrun.find.again')}<//>
         <${Button} icon="plus" onClick=${() => setAdding(true)}>${t('consoles.addByAddress')}<//>
+        ${xbox.signedIn ? null : html`<${Button} icon="globe" onClick=${xboxLogin}>${t('xbox.login')}<//>`}
       </div>
       <div class="row row--wrap row--between">
         <${Button} variant="ghost" icon="arrow-left" onClick=${() => setStep('welcome')}>${t('common.back')}<//>
