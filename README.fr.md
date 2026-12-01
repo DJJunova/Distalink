@@ -12,7 +12,7 @@ Distalink s’appelait PSRemote jusqu’à la version 0.2. La mise à jour depui
 
 ## État du projet
 
-Version 0.3, en cours de développement.
+Version 0.4, en cours de développement.
 
 | Fonction | État |
 | --- | --- |

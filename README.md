@@ -75,7 +75,7 @@ Distalink itself contains no NVIDIA code. Everything it does with NVIDIA's SDKs 
 
 ## Status
 
-Version 0.3. Distalink is used every day on a PS5: sign-in, pairing, waking from rest mode, 1080p HEVC stream, controller and keyboard. Not tried on a real console yet: playing away from home through PSN, DualSense effects in games, HDR output on an HDR display. The [French README](README.fr.md#état-du-projet) lists what was verified, and how.
+Version 0.4. Distalink is used every day on a PS5: sign-in, pairing, waking from rest mode, 1080p HEVC stream, controller and keyboard. Not tried on a real console yet: playing away from home through PSN, DualSense effects in games, HDR output on an HDR display. The [French README](README.fr.md#état-du-projet) lists what was verified, and how.
 
 ## Building from source
 
