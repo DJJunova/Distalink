@@ -94,6 +94,10 @@ psr::LaunchOptions ParseArguments()
 			options.bridgeTest = true;
 		else if(arg == L"--check-update")
 			options.checkUpdate = true;
+		else if(arg == L"--dev-xbox" && hasValue)
+			options.devXbox = psr::Narrow(args[++i]);
+		else if(arg == L"--dev-press" && hasValue)
+			options.devPress = psr::Narrow(args[++i]);
 		else if(arg == L"--ui-route" && hasValue)
 			options.uiRoute = psr::Narrow(args[++i]);
 		else if(arg == L"--size" && hasValue)

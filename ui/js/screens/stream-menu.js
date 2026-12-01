@@ -6,7 +6,7 @@ import { useApp } from '../store.js';
 import { t, pick } from '../lib/i18n.js';
 import { fmtClock, fmtPct } from '../lib/format.js';
 import { getItem, optionBlock, formatValue } from '../lib/schema.js';
-import { pictureInfo, profileOf } from '../lib/domain.js';
+import { pictureInfo, profileOf, isXbox } from '../lib/domain.js';
 import { run, setSetting, stopStream, restartStream, windowAction } from '../lib/actions.js';
 import { askDialog, confirmDialog } from '../lib/dialogs.js';
 import { pushToast } from '../lib/toasts.js';
@@ -249,13 +249,20 @@ export function QuickMenu({ onClose, compare, onOpenKeyboard, lowerProfile, trou
       if (!profile || p.id !== profile.id) switchProfile(p);
     },
   }));
-  const padItems = [
-    { label: t('qm.pad.home'), icon: 'pshome', onSelect: () => run('stream.goHome') },
-    { label: t('qm.pad.ps'), onSelect: () => run('stream.button', { button: 'ps', action: 'tap' }) },
-    { label: t('qm.pad.create'), onSelect: () => run('stream.button', { button: 'share', action: 'tap' }) },
-    { label: t('qm.pad.options'), onSelect: () => run('stream.button', { button: 'options', action: 'tap' }) },
-    { label: t('qm.pad.touchpad'), onSelect: () => run('stream.button', { button: 'touchpad', action: 'tap' }) },
-  ];
+  const xbox = isXbox(cons);
+  const padItems = xbox
+    ? [
+        { label: t('qm.pad.xbox'), icon: 'pshome', onSelect: () => run('stream.button', { button: 'ps', action: 'tap' }) },
+        { label: t('qm.pad.view'), onSelect: () => run('stream.button', { button: 'share', action: 'tap' }) },
+        { label: t('qm.pad.menu'), onSelect: () => run('stream.button', { button: 'options', action: 'tap' }) },
+      ]
+    : [
+        { label: t('qm.pad.home'), icon: 'pshome', onSelect: () => run('stream.goHome') },
+        { label: t('qm.pad.ps'), onSelect: () => run('stream.button', { button: 'ps', action: 'tap' }) },
+        { label: t('qm.pad.create'), onSelect: () => run('stream.button', { button: 'share', action: 'tap' }) },
+        { label: t('qm.pad.options'), onSelect: () => run('stream.button', { button: 'options', action: 'tap' }) },
+        { label: t('qm.pad.touchpad'), onSelect: () => run('stream.button', { button: 'touchpad', action: 'tap' }) },
+      ];
 
   const pickerTile = (icon, label, value, items, { span, accent } = {}) =>
     html`<${Menu}
@@ -405,7 +412,7 @@ export function QuickMenu({ onClose, compare, onOpenKeyboard, lowerProfile, trou
           if (res.ok) onClose();
         }}
       />
-      ${pickerTile('gamepad', t('qm.pad'), t('qm.padSub'), padItems)}
+      ${pickerTile('gamepad', t('qm.pad'), xbox ? t('qm.padSubXbox') : t('qm.padSub'), padItems)}
       <${Tile} icon="moon" label=${t('qm.sleep')} onClick=${sleepFlow} />
       <${Tile} icon="logout" tone="exit" label=${t('qm.disconnect')} hint=${hk('disconnect')} onClick=${() => disconnectFlow(settings)} />
     </div>

@@ -6,13 +6,13 @@ Application Windows pour jouer à distance sur une PS5 (ou une PS4), dans l'espr
 
 ![L'accueil de Distalink](docs/images/home.png)
 
-Distalink n'est ni affilié à Sony Interactive Entertainment ni approuvé par lui. « PlayStation », « PS5 », « PS4 » et « DualSense » sont des marques de Sony Interactive Entertainment.
+Distalink n'est affilié ni à Sony Interactive Entertainment ni à Microsoft, ni approuvé par eux. « PlayStation », « PS5 », « PS4 » et « DualSense » sont des marques de Sony Interactive Entertainment ; « Xbox » est une marque de Microsoft.
 
 Distalink s’appelait PSRemote jusqu’à la version 0.2. La mise à jour depuis PSRemote garde tes réglages, tes consoles appairées et ta connexion PlayStation Network.
 
 ## État du projet
 
-Version 0.4, en cours de développement.
+Version 0.5, en cours de développement.
 
 | Fonction | État |
 | --- | --- |
@@ -32,6 +32,7 @@ Version 0.4, en cours de développement.
 | Manettes (DualSense : gâchettes adaptatives, pavé tactile, gyroscope, vibration), clavier, souris | Appuis brefs, relâchements et rebranchement vérifiés avec une manette virtuelle. Navigation à la croix directionnelle vérifiée sur l’accueil d’une PS5 en streaming. Les effets DualSense en jeu restent à vérifier. |
 | Touches du clavier et boutons de la manette réaffectables, raccourcis à la manette, glissements tactiles avec les flèches | fait, la logique n'a pas encore été essayée en jeu |
 | Captures d'écran, profils, raccourcis | fait |
+| Xbox (One, Series X et S) : connexion au compte Microsoft avec un code (microsoft.com/link), liste et réveil des consoles par Xbox Live, lecture à distance en WebRTC (H.264 1080p ou 720p à 60 i/s, son Opus, manette et vibrations, clavier de la console), image passée par la même chaîne que la PS5 (RTX VSR, DLSS, génération d'images, HUD, captures) | fait, vérifié de bout en bout contre une Xbox simulée (`tests/xbox_fake_console.cpp` : session, connexion chiffrée, 60 i/s affichées en 4K, paquets perdus redemandés et récupérés, bouton et vibration) ; **jamais essayé sur une vraie Xbox ni avec un vrai compte Microsoft** |
 | Mises à jour automatiques depuis les versions publiées sur GitHub, bouton « Rechercher les mises à jour », module NVIDIA mis à jour avec le programme | fait ; recherche, téléchargement et vérification SHA-256 essayés contre la version 0.3.0 publiée, **l'installation silencieuse elle-même sera vue à la première mise à jour réelle** |
 | Diagnostic réseau (latence, gigue et pertes par ping, vérification que la Lecture à distance répond) | fait, vérifié face à une vraie PS5 : 2,8 ms mesurés en Ethernet |
 | Flux sans image ou sans son, action à la mise en veille du PC, consoles masquées, mode diffusion, journal nettoyé | fait |
@@ -54,6 +55,18 @@ Distalink ne contient aucun code NVIDIA. Tout ce qu'il fait avec les SDK de NVID
 
 - **Distalink**, sous licence GNU AGPL, s'installe avec `Distalink-…-Setup.exe`.
 - **Le module NVIDIA** s'installe à part avec `Distalink-NVIDIA-…-Setup.exe`, dans le dossier de Distalink déjà installé. Ce n'est pas un logiciel libre : son propre code est sous licence MIT (`nvidia\LICENSE.txt`), mais il contient la bibliothèque NGX et les fichiers `nvngx_*.dll` de NVIDIA, distribués selon la licence de NVIDIA. Installe toujours le module de la même version que Distalink : sinon, « Image et 4K » demande de le mettre à jour.
+
+### Xbox
+
+Distalink joue aussi sur une Xbox One ou Series X|S, chez toi comme ailleurs, par les serveurs de Microsoft (la même lecture à distance que l'application Xbox).
+
+1. Sur la console : **Paramètres > Appareils et connexions > Fonctionnalités à distance**, coche « Activer les fonctionnalités à distance ». Pour pouvoir l'allumer depuis le PC, choisis le mode d'alimentation « Veille » (mise en route instantanée).
+2. Dans Distalink, **Se connecter avec Microsoft (Xbox)** (sur la page Consoles ou par le bouton « Xbox » en haut) affiche un code : ouvre microsoft.com/link, entre le code et connecte-toi avec le compte de ta Xbox. Distalink ne voit jamais ton mot de passe ; il garde, chiffré pour ton compte Windows, le jeton qui renouvelle la connexion.
+3. Tes Xbox apparaissent dans la liste des consoles, avec leur état (allumée, en veille, éteinte). **Se connecter**, ou **Réveiller et jouer** pour une console en veille.
+
+Ce que la console envoie : du H.264 en 1080p ou 720p à 60 images par seconde, selon le profil (Flux) ; le débit du profil est un plafond. L'image passe ensuite par les mêmes réglages que celle d'une PS5 (mise à l'échelle 4K, génération d'images, HUD). La manette est vue comme une manette Xbox : croix A, rond B, carré X, triangle Y, Options Menu, Create (ou le clic du pavé tactile) Affichage, PS le bouton Xbox. Hors de chez toi, si la connexion échoue, ouvre les ports 9002 et 3074 vers la console sur ta box.
+
+Distalink suit ce que les projets publics Greenlight, xbox-xcloud-player et xal-node (UnknownSKL), XStreaming (Geocld) et Better xCloud (redphx) ont décrit de ce protocole ; la connexion WebRTC passe par [libdatachannel](https://github.com/paullouisageneau/libdatachannel) et [libjuice](https://github.com/paullouisageneau/libjuice) (licence MPL 2.0).
 
 ### Mises à jour
 

@@ -141,6 +141,64 @@ export function registerAppCommands(core) {
     core.toast('info', core.tr('toast.preview.quit'));
   };
 
+  // Xbox: the preview shows a code, "signs in" a few seconds later and lists one console.
+  const XBOX_CONSOLE = {
+    id: 'xbox-F4000PREVIEW',
+    name: 'Xbox du salon',
+    platform: 'xbox',
+    kind: 'Xbox',
+    model: 'Xbox Series X',
+    registered: true,
+    status: 'standby',
+    host: '',
+    manual: false,
+    firmware: '',
+    lastSeen: Date.now(),
+    pinned: false,
+    hidden: false,
+    internetPlay: false,
+    runningApp: null,
+    defaultProfileId: null,
+    lastSession: null,
+    streamingOff: false,
+  };
+  const setXbox = (patch) => {
+    core.state.xbox = { ...core.state.xbox, ...patch };
+    core.emitState('xbox');
+  };
+  const listXbox = (on) => {
+    const others = core.state.consoles.filter((x) => x.platform !== 'xbox');
+    core.state.consoles = on ? [...others, { ...XBOX_CONSOLE }] : others;
+    core.emitState('consoles');
+  };
+  let xboxTimers = [];
+  c['xbox.login'] = () => {
+    xboxTimers.forEach(clearTimeout);
+    setXbox({ login: { phase: 'starting' } });
+    xboxTimers = [
+      setTimeout(() => setXbox({ login: { phase: 'code', userCode: 'DLNK4K24', verificationUri: 'https://www.microsoft.com/link', expiresAt: Date.now() + 900000 } }), 700),
+      setTimeout(() => setXbox({ login: { phase: 'signingIn' } }), 7000),
+      setTimeout(() => {
+        setXbox({ signedIn: true, gamertag: 'Joueur Distalink', login: { phase: 'done' } });
+        listXbox(true);
+        core.persist();
+        core.toast('success', core.tr('toast.preview.xbox'));
+      }, 8200),
+    ];
+  };
+  c['xbox.loginCancel'] = () => {
+    xboxTimers.forEach(clearTimeout);
+    setXbox({ login: { phase: 'idle' } });
+  };
+  c['xbox.logout'] = () => {
+    setXbox({ signedIn: false, gamertag: '', login: { phase: 'idle' } });
+    listXbox(false);
+    core.persist();
+  };
+  c['xbox.refresh'] = () => {
+    if (core.state.xbox.signedIn) listXbox(true);
+  };
+
   // Updates: the preview pretends that a newer version is published.
   const setUpdate = (update) => {
     core.state.app = { ...core.state.app, update: { current: core.state.app.version, ...update } };

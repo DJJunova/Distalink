@@ -1,16 +1,16 @@
 Distalink: read before installing
 
-Distalink lets you play remotely on your PS5 (or PS4) from this PC.
+Distalink lets you play remotely on your PS5, PS4 or Xbox from this PC.
 
 Independent software
-Distalink is neither affiliated with nor endorsed by Sony Interactive Entertainment. "PlayStation", "PS5", "PS4" and "DualSense" are trademarks of Sony Interactive Entertainment.
+Distalink is affiliated with neither Sony Interactive Entertainment nor Microsoft, nor endorsed by them. "PlayStation", "PS5", "PS4" and "DualSense" are trademarks of Sony Interactive Entertainment; "Xbox" is a trademark of Microsoft.
 
 Free software
 Distalink is distributed under the GNU Affero General Public License version 3: the full text is installed with the application (LICENSE.txt). It uses the protocol library of the chiaki-ng project. The licences of the other components are in the "licenses" folder. Its source code is published at https://github.com/DJJunova/Distalink.
 Distalink contains no NVIDIA code. DLSS, RTX Video Super Resolution driven by the application and RTX Video HDR come from the NVIDIA module, which is not free software and is installed separately. If this build already contains that module ("nvidia" folder), it is meant for personal use and must not be redistributed as it is.
 
 Your PlayStation Network account
-You sign in on Sony's own page. Distalink never sees your password. It keeps the account id and the session tokens on this PC, encrypted for your Windows account.
+You sign in on Sony's own page, or on Microsoft's with a code to type. Distalink never sees your password. It keeps the account id and the session tokens on this PC, encrypted for your Windows account.
 
 Windows Firewall
 On the next step, a checkbox offers to add a firewall rule: it lets the answers the console sends from your local network reach Distalink, and nothing else. Without it, the automatic console search may stay empty. The rule is removed when you uninstall.

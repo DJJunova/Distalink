@@ -163,6 +163,7 @@ bool App::Init(int showCommand)
 		consoles_.All().push_back(console);
 	}
 	psn_.Load(Paths::ConfigDir() / L"psn.json");
+	InitXbox();
 
 	// The protocol library is built by another compiler: check that both sides
 	// agree on every structure before exchanging any.
@@ -294,8 +295,10 @@ bool App::Init(int showCommand)
 	input_.SetAudioOutputsChanged([this] { audioOutputsChanged_ = true; });
 	input_.Start(false);
 
-	stream_ = std::make_unique<StreamSession>(&device_, &renderer_, &audio_, &input_);
-	StreamSession::Callbacks callbacks;
+	psSession_ = std::make_unique<StreamSession>(&device_, &renderer_, &audio_, &input_);
+	xboxSession_ = std::make_unique<XboxSession>(&device_, &renderer_, &audio_, &input_);
+	stream_ = psSession_.get();
+	RemoteSession::Callbacks callbacks;
 	callbacks.changed = [this] { OnStreamChanged(); };
 	callbacks.stats = [this](const json &stats) { Emit("stream.stats", stats); };
 	callbacks.toast = [this](const char *level, const std::string &message) { Toast(level, message); };
@@ -326,7 +329,8 @@ bool App::Init(int showCommand)
 		}
 	};
 	callbacks.psnToken = [this] { return PsnTokenForStream(); };
-	stream_->SetCallbacks(std::move(callbacks));
+	xboxSession_->SetCallbacks(callbacks);
+	psSession_->SetCallbacks(std::move(callbacks));
 
 	shield_.Create(instance_, window_.Handle(), [this](float x, float y) { input_.MousePosition(x, y); });
 	input_.SetMenuChord([this] {
@@ -529,8 +533,10 @@ void App::Shutdown()
 	psnLogin_.Close();
 	if(devPlayback_)
 		devPlayback_->Stop();
-	if(stream_)
-		stream_->Shutdown();
+	if(psSession_)
+		psSession_->Shutdown();
+	if(xboxSession_)
+		xboxSession_->Shutdown();
 	boost_.End();
 	ClipCursor(nullptr);
 	shield_.Destroy();
@@ -579,8 +585,10 @@ void App::UpdateTickRate()
 void App::OnTick()
 {
 	const int64_t now = SteadyMs();
-	if(stream_)
-		stream_->Tick();
+	if(psSession_)
+		psSession_->Tick();
+	if(xboxSession_)
+		xboxSession_->Tick();
 	ReconcileHeldKeys();
 	DrainLogs();
 	if(uiRouteAtMs_ > 0 && now >= uiRouteAtMs_)
@@ -634,6 +642,7 @@ void App::OnTick()
 void App::OnSlowTick(int64_t now)
 {
 	OnUpdateTick(now);
+	OnXboxTick(now);
 
 	// Settings forced from the command line are for that run only.
 	if(options_.overrides.empty())
@@ -752,7 +761,7 @@ void App::OnSlowTick(int64_t now)
 		resumeConsoleId_.clear();
 	}
 
-	if(options_.devConnect && !devConnectDone_ && discoveryStartedMs_ != 0 && now - discoveryStartedMs_ > 2000)
+	if(options_.devConnect && options_.devXbox.empty() && !devConnectDone_ && discoveryStartedMs_ != 0 && now - discoveryStartedMs_ > 2000)
 	{
 		devConnectDone_ = true;
 		std::string code, message;
@@ -1106,6 +1115,8 @@ json App::SliceJson(std::string_view slice)
 		return consoles_.ToJson();
 	if(slice == "psn")
 		return psn_.ToJson();
+	if(slice == "xbox")
+		return XboxJson();
 	if(slice == "controllers")
 		return ControllersJson();
 	if(slice == "stream")

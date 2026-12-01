@@ -23,7 +23,7 @@ constexpr int64_t kCheckEveryMs = 12LL * 60 * 60 * 1000;
 bool App::AutomatedRun() const
 {
 	return options_.exitAfterSec > 0 || options_.bridgeTest || options_.checkUpdate || !options_.playFile.empty() || !options_.shotFile.empty()
-		|| !options_.uiShotFile.empty() || !options_.devConsoleHost.empty();
+		|| !options_.uiShotFile.empty() || !options_.devConsoleHost.empty() || !options_.devXbox.empty();
 }
 
 bool App::AutomaticUpdates() const

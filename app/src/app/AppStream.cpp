@@ -200,6 +200,24 @@ bool App::StartStream(const std::string &consoleId, const std::string &profileId
 		return false;
 	}
 
+	// An Xbox: through Microsoft's streaming servers, with the profile chosen as below.
+	if(console->xbox)
+	{
+		const StreamProfile *chosen = profileId.empty() ? nullptr : settings_.FindProfile(profileId);
+		if(!chosen && !console->defaultProfileId.empty())
+			chosen = settings_.FindProfile(console->defaultProfileId);
+		if(!chosen)
+			chosen = &settings_.DefaultProfile();
+		return StartXboxStream(*console, *chosen, errorCode, errorMessage);
+	}
+	if(xboxSession_->Active())
+	{
+		errorCode = "busy";
+		errorMessage = Tr("Quitte d'abord le flux en cours.", "Leave the current stream first.");
+		return false;
+	}
+	stream_ = psSession_.get();
+
 	// Through PlayStation Network when asked, or when the console is not on this
 	// network but is one of the account's.
 	const bool onLan = console->status == ConsoleStatus::Ready || console->status == ConsoleStatus::Standby;
@@ -278,9 +296,9 @@ bool App::StartStream(const std::string &consoleId, const std::string &profileId
 	if(!request.hardwareDecode && request.bitrateKbps > 50000 && !request.disableVideo)
 	{
 		Toast("warning", Tr("Décodeur logiciel et débit élevé : au-delà d'environ 50 Mb/s, le processeur peut ne plus suivre et l'image saccader. "
-								 "Le décodeur matériel (Réglages > Flux > Décodage) n'a pas cette limite.",
+								 "Le décodeur matériel (Réglages > Image et 4K > Décodage) n'a pas cette limite.",
 								 "Software decoder and high bitrate: above about 50 Mb/s the processor may fall behind and the picture stutter. "
-								 "The hardware decoder (Settings > Stream > Decoding) has no such limit."));
+								 "The hardware decoder (Settings > Picture and 4K > Decoding) has no such limit."));
 	}
 
 	if(!internet && console->host.empty())

@@ -3,6 +3,7 @@
 #include "util/Files.h"
 #include "util/Log.h"
 #include "util/Strings.h"
+#include "util/Text.h"
 
 #include <algorithm>
 #include <cctype>
@@ -130,6 +131,15 @@ void ConsoleStore::Load(const std::filesystem::path &file)
 		console.hidden = JsonValue<bool>(item, "hidden", false);
 		console.lastSeenMs = JsonValue<int64_t>(item, "lastSeen", 0);
 		console.psnDeviceUid = JsonString(item, "psnDeviceUid");
+		console.xbox = JsonValue<bool>(item, "xbox", false);
+		if(console.xbox)
+		{
+			console.xboxServerId = JsonString(item, "xboxServerId");
+			console.xboxType = JsonString(item, "xboxType");
+			// (no keys: the account is the pairing)
+			console.registered = true;
+			console.ps5 = false;
+		}
 
 		const std::string auth = JsonString(item, "auth");
 		if(!auth.empty())
@@ -174,7 +184,8 @@ bool ConsoleStore::MarkUnseenOffline()
 	bool changed = false;
 	for(auto &console : consoles_)
 	{
-		if(console.status == ConsoleStatus::Unknown && !console.seenOnLan && !console.seenByHost && !console.Placeholder())
+		// (an Xbox's state comes from Xbox Live, not from the local network)
+		if(console.status == ConsoleStatus::Unknown && !console.seenOnLan && !console.seenByHost && !console.Placeholder() && !console.xbox)
 		{
 			console.status = ConsoleStatus::Offline;
 			changed = true;
@@ -197,7 +208,13 @@ void ConsoleStore::Flush()
 			{ "target", console.target }, { "host", console.host }, { "manual", console.manual }, { "firmware", console.firmware },
 			{ "defaultProfileId", console.defaultProfileId }, { "pinned", console.pinned }, { "hidden", console.hidden },
 			{ "lastSeen", console.lastSeenMs }, { "psnDeviceUid", console.psnDeviceUid } };
-		if(console.registered)
+		if(console.xbox)
+		{
+			item["xbox"] = true;
+			item["xboxServerId"] = console.xboxServerId;
+			item["xboxType"] = console.xboxType;
+		}
+		else if(console.registered)
 		{
 			uint8_t secret[32];
 			std::memcpy(secret, console.registKey.data(), 16);
@@ -495,6 +512,73 @@ std::string ConsoleStore::ApplyRegistration(const psr_registered_host &registere
 	return console->id;
 }
 
+bool ConsoleStore::ApplyXboxConsoles(const std::vector<XboxConsoleInfo> &list)
+{
+	bool changed = false;
+	for(const XboxConsoleInfo &info : list)
+	{
+		const std::string id = "xbox-" + info.serverId;
+		ConsoleEntry *console = Find(id);
+		if(!console)
+		{
+			ConsoleEntry entry;
+			entry.id = id;
+			entry.xbox = true;
+			entry.registered = true;
+			entry.ps5 = false;
+			entry.xboxServerId = info.serverId;
+			consoles_.push_back(std::move(entry));
+			console = &consoles_.back();
+			dirty_ = true;
+			changed = true;
+		}
+		const ConsoleStatus status = info.powerState == "On" ? ConsoleStatus::Ready
+				: info.powerState == "ConnectedStandby"     ? ConsoleStatus::Standby
+				: info.powerState == "Off"                  ? ConsoleStatus::Offline
+															: ConsoleStatus::Unknown;
+		const std::string name = info.name.empty() ? XboxApi::ModelName(info.consoleType) : info.name;
+		if(console->status != status || console->xboxType != info.consoleType || console->xboxStreamingOff != !info.streamingEnabled
+				|| (!console->customName && console->name != name))
+		{
+			changed = true;
+			if(console->xboxType != info.consoleType || (!console->customName && console->name != name))
+				dirty_ = true;
+		}
+		console->status = status;
+		console->xboxType = info.consoleType;
+		console->xboxStreamingOff = !info.streamingEnabled;
+		console->hostName = name;
+		if(!console->customName)
+			console->name = name;
+		if(status == ConsoleStatus::Ready || status == ConsoleStatus::Standby)
+			console->lastSeenMs = EpochMs();
+	}
+	// The account no longer has these.
+	const size_t before = consoles_.size();
+	consoles_.erase(std::remove_if(consoles_.begin(), consoles_.end(),
+							[&](const ConsoleEntry &entry) {
+								return entry.xbox
+									&& std::none_of(list.begin(), list.end(), [&](const XboxConsoleInfo &info) { return "xbox-" + info.serverId == entry.id; });
+							}),
+			consoles_.end());
+	if(consoles_.size() != before)
+	{
+		dirty_ = true;
+		changed = true;
+	}
+	return changed;
+}
+
+bool ConsoleStore::RemoveXboxConsoles()
+{
+	const size_t before = consoles_.size();
+	consoles_.erase(std::remove_if(consoles_.begin(), consoles_.end(), [](const ConsoleEntry &entry) { return entry.xbox; }), consoles_.end());
+	if(consoles_.size() == before)
+		return false;
+	dirty_ = true;
+	return true;
+}
+
 void ConsoleStore::DropStale()
 {
 	// Consoles that were only seen on the network and are gone leave the list.
@@ -510,8 +594,9 @@ json ConsoleStore::ToJson() const
 	{
 		json item = { { "id", console.id },
 			{ "name", console.name },
-			{ "kind", console.ps5 ? "PS5" : "PS4" },
-			{ "model", console.ps5 ? "PlayStation 5" : "PlayStation 4" },
+			{ "platform", console.xbox ? "xbox" : "playstation" },
+			{ "kind", console.xbox ? "Xbox" : console.ps5 ? "PS5" : "PS4" },
+			{ "model", console.xbox ? XboxApi::ModelName(console.xboxType) : console.ps5 ? "PlayStation 5" : "PlayStation 4" },
 			{ "registered", console.registered },
 			{ "status", ConsoleStatusName(console.status) },
 			{ "host", console.host },
@@ -521,6 +606,8 @@ json ConsoleStore::ToJson() const
 			{ "pinned", console.pinned },
 			{ "hidden", console.hidden },
 			{ "internetPlay", !console.psnDeviceUid.empty() } };
+		if(console.xbox)
+			item["streamingOff"] = console.xboxStreamingOff;
 		if(console.runningAppName.empty() && console.runningAppTitleId.empty())
 			item["runningApp"] = nullptr;
 		else

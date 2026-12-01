@@ -2,6 +2,7 @@
 
 #include "psr_core.h"
 #include "util/Json.h"
+#include "xbox/XboxApi.h"
 
 #include <array>
 #include <cstdint>
@@ -55,6 +56,14 @@ struct ConsoleEntry
 	/// The passcode the console asks for when its user signs in, when the user gave
 	/// it at pairing: it answers the console's first request by itself.
 	std::string loginPin;
+	/// An Xbox of the signed-in Microsoft account (id "xbox-<serverId>"): reached
+	/// through Microsoft's streaming servers, no pairing, no address.
+	bool xbox = false;
+	std::string xboxServerId;
+	/// "XboxSeriesX", "XboxOne"...
+	std::string xboxType;
+	/// Remote play is turned off in the console's settings.
+	bool xboxStreamingOff = false;
 
 	// ---- not saved
 	ConsoleStatus status = ConsoleStatus::Unknown;
@@ -64,7 +73,7 @@ struct ConsoleEntry
 	bool seenByHost = false;
 
 	bool Placeholder() const { return id.rfind("manual-", 0) == 0; }
-	bool Persistent() const { return registered || manual || hidden; }
+	bool Persistent() const { return registered || manual || hidden || xbox; }
 	std::string RegistKeyText() const;
 };
 
@@ -95,6 +104,11 @@ public:
 	/// Adds (or returns) the entry for an address typed by the user.
 	ConsoleEntry &AddManual(const std::string &host);
 	bool Remove(const std::string &id);
+	/// The Xbox consoles of the signed-in account, as Xbox Live lists them now (the
+	/// ones it no longer lists leave). Returns true when something shown changed.
+	bool ApplyXboxConsoles(const std::vector<XboxConsoleInfo> &list);
+	/// Signed out of the Microsoft account: its consoles leave the list.
+	bool RemoveXboxConsoles();
 	/// Stores the result of a successful pairing. Returns the console's id.
 	std::string ApplyRegistration(const psr_registered_host &registered, const std::string &host, bool ps5);
 

@@ -4,7 +4,8 @@ import { html, cx, useState } from '../lib/preact.js';
 import { useApp, useSession, useStreamerMode } from '../store.js';
 import { t, tn, typo } from '../lib/i18n.js';
 import { fmtAgo, fmtDateTime, fmtDuration } from '../lib/format.js';
-import { STATUS_TONE, statusLabel, primaryAction, mask } from '../lib/domain.js';
+import { STATUS_TONE, statusLabel, primaryAction, mask, isXbox } from '../lib/domain.js';
+import { xboxLogin } from '../components/xbox.js';
 import { href, navigate } from '../lib/router.js';
 import { run, scanConsoles, startStream, wakeConsole, updateConsole, removeConsole } from '../lib/actions.js';
 import { confirmDialog } from '../lib/dialogs.js';
@@ -221,12 +222,13 @@ function ConsoleRow({ cons, onDialog }) {
     if (ok) removeConsole(cons.id);
   };
 
+  const xbox = isXbox(cons);
   const menu = [
     { label: t('common.rename'), icon: 'edit', onSelect: () => onDialog({ kind: 'rename', cons }) },
     { label: t('consoles.customize.action'), icon: 'palette', onSelect: () => onDialog({ kind: 'customize', cons }) },
-    { label: t('consoles.changeAddress'), icon: 'link', onSelect: () => onDialog({ kind: 'address', cons }) },
-    cons.registered ? { separator: true } : null,
-    cons.registered ? { label: t('consoles.pairAgain'), icon: 'refresh', onSelect: () => navigate(href('pair', cons.id)) } : null,
+    xbox ? null : { label: t('consoles.changeAddress'), icon: 'link', onSelect: () => onDialog({ kind: 'address', cons }) },
+    cons.registered && !xbox ? { separator: true } : null,
+    cons.registered && !xbox ? { label: t('consoles.pairAgain'), icon: 'refresh', onSelect: () => navigate(href('pair', cons.id)) } : null,
     { separator: true },
     // A console that is not yours keeps answering on the network: removing it would
     // only last a second, hiding it is remembered.
@@ -238,11 +240,13 @@ function ConsoleRow({ cons, onDialog }) {
         if (res.ok) pushToast({ level: 'info', message: t('consoles.hide.done', { name: cons.name }) });
       },
     },
-    cons.registered || cons.manual ? { label: t('consoles.remove.action'), icon: 'trash', danger: true, onSelect: remove } : null,
+    (cons.registered || cons.manual) && !xbox ? { label: t('consoles.remove.action'), icon: 'trash', danger: true, onSelect: remove } : null,
   ];
 
   const facts = [];
-  facts.push(cons.host ? html`<span class=${cx('mono', !hide && 'selectable')} key="h">${mask(cons.host, hide)}</span>` : html`<span key="h">${t('consoles.noAddress')}</span>`);
+  if (xbox) facts.push(html`<span key="x">${t('consoles.viaXbox')}</span>`);
+  else facts.push(cons.host ? html`<span class=${cx('mono', !hide && 'selectable')} key="h">${mask(cons.host, hide)}</span>` : html`<span key="h">${t('consoles.noAddress')}</span>`);
+  if (xbox && cons.streamingOff) facts.push(html`<span key="o">${t('consoles.xboxStreamingOff')}</span>`);
   if (cons.manual) facts.push(html`<span key="m">${t('consoles.manual')}</span>`);
   if (cons.firmware) facts.push(html`<span key="f">${t('consoles.firmware', { v: cons.firmware })}</span>`);
   if (cons.internetPlay) facts.push(html`<span key="i">${t('consoles.internetPlay')}</span>`);
@@ -307,6 +311,25 @@ function HiddenConsoles({ list }) {
   </section>`;
 }
 
+/** Xbox consoles come from the Microsoft account: the way in when it is not signed in yet. */
+function XboxAccountTile() {
+  const [xbox, consoles] = useApp((s) => [s.xbox, s.consoles]);
+  const count = consoles.filter(isXbox).length;
+  if (xbox.signedIn && count > 0) return null;
+  return html`<section class="tile xbox-tile" aria-label=${t('consoles.xbox.title')}>
+    <div class="row row--wrap">
+      <span class="pad-card-icon"><${Icon} name="gamepad" size=${24} /></span>
+      <div class="grow">
+        <h2 class="label">${t('consoles.xbox.title')}</h2>
+        <p class="muted pretty">${xbox.signedIn ? t('consoles.xbox.none') : t('consoles.xbox.text')}</p>
+      </div>
+      ${xbox.signedIn
+        ? html`<${Button} icon="refresh" onClick=${() => run('xbox.refresh')}>${t('consoles.xbox.refresh')}<//>`
+        : html`<${Button} variant="primary" icon="globe" onClick=${xboxLogin}>${t('xbox.login')}<//>`}
+    </div>
+  </section>`;
+}
+
 export function Consoles({ route }) {
   const [consoles, hidden] = useApp((s) => [s.consoles, s.hiddenConsoles]);
   const scanning = useSession((s) => s.scanning);
@@ -331,15 +354,19 @@ export function Consoles({ route }) {
           <${EmptyState} icon="console" title=${scanning ? t('consoles.empty.scanning') : t('consoles.empty.title')} text=${t('consoles.empty.text')} />
         </div>`}
 
+    <${XboxAccountTile} />
+
     ${hidden && hidden.length ? html`<${HiddenConsoles} list=${hidden} />` : null}
 
-    <${Notice} icon="info" title=${t('consoles.tips.title')}>
-      <ul class="bullets" style="padding-left:1.8rem">
-        <li>${t('consoles.tips.enable')}</li>
-        <li>${t('consoles.tips.rest')}</li>
-        <li>${t('consoles.tips.network')}</li>
-      </ul>
-    <//>
+    ${consoles.length && consoles.every(isXbox)
+      ? null
+      : html`<${Notice} icon="info" title=${t('consoles.tips.title')}>
+          <ul class="bullets" style="padding-left:1.8rem">
+            <li>${t('consoles.tips.enable')}</li>
+            <li>${t('consoles.tips.rest')}</li>
+            <li>${t('consoles.tips.network')}</li>
+          </ul>
+        <//>`}
 
     ${adding ? html`<${AddConsoleDialog} onClose=${() => navigate(href('consoles'), { replace: true })} />` : null}
     ${dialog && dialog.kind === 'rename'

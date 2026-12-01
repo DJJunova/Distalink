@@ -35,6 +35,7 @@ Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps yo
 ## Features
 
 - **Finds and wakes your console** on the local network, or adds it by address; playing away from home through PSN is in (not yet tried on a real console).
+- **Xbox too** (One, Series X|S), at home or away, through Microsoft's servers: sign in with a code on microsoft.com/link, your consoles are listed and woken from here, the picture (H.264, 1080p or 720p at 60 fps) goes through the same 4K upscaling and frame generation as a PS5's. Checked end to end against a pretend console; not tried on a real Xbox yet.
 - **Up to 1080p at 60 frames per second**, H.264 or HEVC, HDR 10-bit included, bitrate up to 100 Mb/s, decoded on the GPU (D3D11VA), with a receive path hardened for high bitrates.
 - **4K upscaling**: RTX Video Super Resolution (driven by Distalink with four quality levels, or by the driver), an experimental **DLSS** mode fed with motion estimated from the video, Lanczos, bicubic.
 - **Frame generation x2 to x6**, computed by Distalink on the GPU from the stream's motion and paced to your display's refresh rate.
@@ -58,6 +59,8 @@ Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps yo
 4. In Distalink, sign in to PlayStation Network. The sign-in happens on Sony's own page: Distalink never sees your password.
 5. Pair the console with the 8-digit code shown in **Settings > System > Remote Play > Pair Device**, then click **Connect**.
 
+For an Xbox: on the console, enable **Settings > Devices & connections > Remote features**; in Distalink, **Sign in with Microsoft (Xbox)** shows a code to enter on microsoft.com/link; your consoles then appear in the list.
+
 Later versions install themselves (see **About > Updates**), the NVIDIA module included.
 
 Requirements: 64-bit Windows 10 (1809 or later) or Windows 11, the Microsoft Edge WebView2 component (part of Windows 11), and a PS5 or PS4 with Remote Play enabled. A graphics card that decodes HEVC is recommended; RTX Video Super Resolution and DLSS need an NVIDIA RTX card.
@@ -75,7 +78,7 @@ Distalink itself contains no NVIDIA code. Everything it does with NVIDIA's SDKs 
 
 ## Status
 
-Version 0.4. Distalink is used every day on a PS5: sign-in, pairing, waking from rest mode, 1080p HEVC stream, controller and keyboard. Not tried on a real console yet: playing away from home through PSN, DualSense effects in games, HDR output on an HDR display. The [French README](README.fr.md#état-du-projet) lists what was verified, and how.
+Version 0.5. Distalink is used every day on a PS5: sign-in, pairing, waking from rest mode, 1080p HEVC stream, controller and keyboard. Not tried on a real console yet: playing away from home through PSN, DualSense effects in games, HDR output on an HDR display, and Xbox remote play (new in 0.5, checked end to end against a pretend console only). The [French README](README.fr.md#état-du-projet) lists what was verified, and how.
 
 ## Building from source
 
@@ -108,4 +111,4 @@ If Distalink is useful to you, a ⭐ on GitHub helps other players find it.
 
 Distalink is distributed under the GNU Affero General Public License version 3 ([LICENSE](LICENSE)), like chiaki-ng, whose protocol library it uses. Thanks to Florian Märkl (Chiaki) and to the chiaki-ng team. Libraries: FFmpeg, SDL 3, OpenSSL, libcurl, Opus, nlohmann/json, WIL, Microsoft Edge WebView2, Preact and htm. Fonts: Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
 
-Distalink is neither affiliated with nor endorsed by Sony Interactive Entertainment. "PlayStation", "PS5", "PS4" and "DualSense" are trademarks of Sony Interactive Entertainment. Distalink is neither sponsored nor endorsed by NVIDIA; NVIDIA, RTX and DLSS are trademarks of NVIDIA Corporation.
+Distalink is affiliated with neither Sony Interactive Entertainment nor Microsoft, nor endorsed by them. "PlayStation", "PS5", "PS4" and "DualSense" are trademarks of Sony Interactive Entertainment; "Xbox" is a trademark of Microsoft. Distalink is neither sponsored nor endorsed by NVIDIA; NVIDIA, RTX and DLSS are trademarks of NVIDIA Corporation.

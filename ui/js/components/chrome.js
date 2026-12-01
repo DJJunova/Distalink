@@ -6,6 +6,7 @@ import { LogoGlyph } from './logo.js';
 import { IconButton } from './ui.js';
 import { Menu } from './popover.js';
 import { ConnectionChip, PsnChip } from './status.js';
+import { XboxChip } from './xbox.js';
 import { t } from '../lib/i18n.js';
 import { href, navigate, useRoute } from '../lib/router.js';
 import { windowAction } from '../lib/actions.js';
@@ -171,6 +172,7 @@ export function TopBar({ side }) {
       <div class="topbar-status">
         <${ConnectionChip} />
         <${PsnChip} />
+        <${XboxChip} />
       </div>
       ${side
         ? null

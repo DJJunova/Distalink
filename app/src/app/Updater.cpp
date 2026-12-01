@@ -1,6 +1,7 @@
 #include "app/Updater.h"
 
 #include "app/MainThread.h"
+#include "util/Https.h"
 #include "util/Log.h"
 #include "util/Paths.h"
 #include "util/Strings.h"
@@ -9,7 +10,6 @@
 #include <windows.h>
 #include <bcrypt.h>
 #include <shellapi.h>
-#include <winhttp.h>
 
 #include <algorithm>
 #include <array>
@@ -27,138 +27,9 @@ namespace {
 
 // The releases of the application. Only what GitHub serves over HTTPS is trusted:
 // the version, the files and their SHA-256 come from the same answer.
-constexpr const wchar_t *kLatestReleaseUrl = L"https://api.github.com/repos/DJJunova/Distalink/releases/latest";
+constexpr const char *kLatestReleaseUrl = "https://api.github.com/repos/DJJunova/Distalink/releases/latest";
 constexpr size_t kMaxNotes = 6000;
 constexpr int64_t kProgressEveryMs = 200;
-
-class InternetHandle
-{
-public:
-	explicit InternetHandle(HINTERNET handle = nullptr) : handle_(handle) {}
-	~InternetHandle()
-	{
-		if(handle_)
-			WinHttpCloseHandle(handle_);
-	}
-	InternetHandle(const InternetHandle &) = delete;
-	InternetHandle &operator=(const InternetHandle &) = delete;
-	HINTERNET Get() const { return handle_; }
-	explicit operator bool() const { return handle_ != nullptr; }
-
-private:
-	HINTERNET handle_;
-};
-
-std::string WinError(const char *what)
-{
-	return std::format("{} failed ({})", what, GetLastError());
-}
-
-/// One HTTPS GET. The body goes to sink as it arrives (false from sink stops it).
-/// Redirections are followed, never towards plain HTTP. Returns false when the
-/// exchange itself failed (error says why); status is the HTTP status otherwise.
-bool HttpsGet(const std::wstring &url, const std::wstring &headers, const std::function<bool(const uint8_t *, size_t)> &sink,
-		int &status, int64_t &length, std::string &error, const std::atomic<bool> *cancel)
-{
-	status = 0;
-	length = -1;
-	std::array<wchar_t, 256> host{};
-	std::array<wchar_t, 4096> path{};
-	std::array<wchar_t, 4096> extra{};
-	URL_COMPONENTS parts{};
-	parts.dwStructSize = sizeof(parts);
-	parts.lpszHostName = host.data();
-	parts.dwHostNameLength = static_cast<DWORD>(host.size());
-	parts.lpszUrlPath = path.data();
-	parts.dwUrlPathLength = static_cast<DWORD>(path.size());
-	parts.lpszExtraInfo = extra.data();
-	parts.dwExtraInfoLength = static_cast<DWORD>(extra.size());
-	if(!WinHttpCrackUrl(url.c_str(), 0, 0, &parts) || parts.nScheme != INTERNET_SCHEME_HTTPS)
-	{
-		error = "not an https address";
-		return false;
-	}
-	const std::wstring target = std::wstring(path.data(), parts.dwUrlPathLength) + std::wstring(extra.data(), parts.dwExtraInfoLength);
-
-	// The proxy of the system, as the browsers use it.
-	InternetHandle session(WinHttpOpen(L"Distalink", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
-	if(!session)
-	{
-		error = WinError("WinHttpOpen");
-		return false;
-	}
-	WinHttpSetTimeouts(session.Get(), 15000, 15000, 30000, 30000);
-	DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
-#ifdef WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3
-	DWORD withTls13 = protocols | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3;
-	if(!WinHttpSetOption(session.Get(), WINHTTP_OPTION_SECURE_PROTOCOLS, &withTls13, sizeof(withTls13)))
-#endif
-		WinHttpSetOption(session.Get(), WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols));
-
-	InternetHandle connection(WinHttpConnect(session.Get(), std::wstring(host.data(), parts.dwHostNameLength).c_str(), parts.nPort, 0));
-	if(!connection)
-	{
-		error = WinError("WinHttpConnect");
-		return false;
-	}
-	InternetHandle request(WinHttpOpenRequest(connection.Get(), L"GET", target.c_str(), nullptr, WINHTTP_NO_REFERER,
-			WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE));
-	if(!request)
-	{
-		error = WinError("WinHttpOpenRequest");
-		return false;
-	}
-	DWORD policy = WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP;
-	WinHttpSetOption(request.Get(), WINHTTP_OPTION_REDIRECT_POLICY, &policy, sizeof(policy));
-
-	const wchar_t *extraHeaders = headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str();
-	const DWORD extraLength = headers.empty() ? 0 : static_cast<DWORD>(-1L);
-	if(!WinHttpSendRequest(request.Get(), extraHeaders, extraLength, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
-	{
-		error = WinError("WinHttpSendRequest");
-		return false;
-	}
-	if(!WinHttpReceiveResponse(request.Get(), nullptr))
-	{
-		error = WinError("WinHttpReceiveResponse");
-		return false;
-	}
-	DWORD code = 0;
-	DWORD size = sizeof(code);
-	WinHttpQueryHeaders(request.Get(), WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &size,
-			WINHTTP_NO_HEADER_INDEX);
-	status = static_cast<int>(code);
-	std::array<wchar_t, 32> lengthText{};
-	DWORD lengthSize = static_cast<DWORD>(lengthText.size() * sizeof(wchar_t));
-	if(WinHttpQueryHeaders(request.Get(), WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_HEADER_NAME_BY_INDEX, lengthText.data(), &lengthSize,
-			   WINHTTP_NO_HEADER_INDEX))
-		length = _wtoi64(lengthText.data());
-	if(status != 200)
-		return true;
-
-	std::vector<uint8_t> buffer(64 * 1024);
-	for(;;)
-	{
-		if(cancel && cancel->load())
-		{
-			error = "cancelled";
-			return false;
-		}
-		DWORD read = 0;
-		if(!WinHttpReadData(request.Get(), buffer.data(), static_cast<DWORD>(buffer.size()), &read))
-		{
-			error = WinError("WinHttpReadData");
-			return false;
-		}
-		if(read == 0)
-			return true;
-		if(!sink(buffer.data(), read))
-		{
-			error = "the file could not be written";
-			return false;
-		}
-	}
-}
 
 class Sha256
 {
@@ -426,28 +297,20 @@ void Updater::Check(bool manual)
 Updater::CheckResult Updater::FetchLatest(const std::string &currentVersion, const std::atomic<bool> *cancel)
 {
 	CheckResult result;
-	std::string body;
-	int status = 0;
-	int64_t length = 0;
-	const std::wstring headers = Widen(std::format("Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n"
-												   "User-Agent: Distalink/{}\r\n",
-			currentVersion));
-	const bool done = HttpsGet(
-			kLatestReleaseUrl, headers,
-			[&body](const uint8_t *data, size_t size) {
-				if(body.size() + size > 4u * 1024u * 1024u)
-					return false;
-				body.append(reinterpret_cast<const char *>(data), size);
-				return true;
-			},
-			status, length, result.message, cancel);
-	if(!done || status != 200)
+	HttpsRequest request;
+	request.url = kLatestReleaseUrl;
+	request.headers = { { "Accept", "application/vnd.github+json" }, { "X-GitHub-Api-Version", "2022-11-28" },
+		{ "User-Agent", "Distalink/" + currentVersion } };
+	request.maxBody = 4u * 1024u * 1024u;
+	request.cancel = cancel;
+	const HttpsResponse answer = HttpsSend(request);
+	if(!answer.error.empty() || answer.status != 200)
 	{
 		result.error = "network";
-		if(done)
-			result.message = std::format("HTTP {}", status);
+		result.message = answer.error.empty() ? std::format("HTTP {}", answer.status) : answer.error;
 		return result;
 	}
+	const std::string &body = answer.body;
 	const json release = json::parse(body, nullptr, false);
 	if(!release.is_object())
 	{
@@ -620,32 +483,33 @@ Updater::DownloadResult Updater::Fetch(const std::vector<Asset> &assets, const s
 			}
 			Sha256 hash;
 			int64_t received = 0;
-			int status = 0;
-			int64_t length = 0;
-			const bool done = HttpsGet(
-					Widen(asset.url), Widen(std::format("User-Agent: Distalink/{}\r\n", PSR_VERSION)),
-					[&](const uint8_t *data, size_t size) {
-						out.write(reinterpret_cast<const char *>(data), static_cast<std::streamsize>(size));
-						if(!out)
-							return false;
-						hash.Add(data, size);
-						received += static_cast<int64_t>(size);
-						const int64_t now = SteadyMs();
-						if(now - lastReportMs >= kProgressEveryMs)
-						{
-							lastReportMs = now;
-							progress(before + received);
-						}
-						return true;
-					},
-					status, length, result.message, cancel.get());
+			HttpsRequest request;
+			request.url = asset.url;
+			request.headers = { { "User-Agent", std::string("Distalink/") + PSR_VERSION } };
+			request.timeoutMs = 60000;
+			request.cancel = cancel.get();
+			request.sink = [&](const uint8_t *data, size_t size) {
+				out.write(reinterpret_cast<const char *>(data), static_cast<std::streamsize>(size));
+				if(!out)
+					return false;
+				hash.Add(data, size);
+				received += static_cast<int64_t>(size);
+				const int64_t now = SteadyMs();
+				if(now - lastReportMs >= kProgressEveryMs)
+				{
+					lastReportMs = now;
+					progress(before + received);
+				}
+				return true;
+			};
+			const HttpsResponse answer = HttpsSend(request);
 			out.close();
-			if(!done || status != 200 || !out)
+			if(!answer.error.empty() || answer.status != 200 || !out)
 			{
 				std::filesystem::remove(part, ec);
-				result.error = cancel->load() ? "cancelled" : (done && status == 200) ? "disk" : "network";
-				if(done && status != 200)
-					result.message = std::format("HTTP {} for {}", status, asset.name);
+				const bool cancelled = cancel->load();
+				result.error = cancelled ? "cancelled" : (answer.error.empty() && answer.status == 200) ? "disk" : "network";
+				result.message = answer.error.empty() ? std::format("HTTP {} for {}", answer.status, asset.name) : answer.error;
 				return result;
 			}
 			const std::string digest = hash.Hex();

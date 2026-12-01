@@ -17,6 +17,8 @@
 #include "util/Json.h"
 #include "util/Log.h"
 #include "util/Worker.h"
+#include "xbox/XboxAccount.h"
+#include "xbox/XboxSession.h"
 
 #include <atomic>
 #include <filesystem>
@@ -82,6 +84,12 @@ struct LaunchOptions
 	/// Looks for a new version right away, even in an automated run (which never
 	/// installs anything).
 	bool checkUpdate = false;
+	/// A pretend Xbox account whose streaming servers are this test server
+	/// (http://127.0.0.1:port, tests/xbox_fake_console.cpp); with devConnect, a
+	/// stream to its console starts by itself.
+	std::string devXbox;
+	/// Presses this button once the stream is live ("cross"), to check the controls.
+	std::string devPress;
 	int width = 0;
 	int height = 0;
 };
@@ -197,6 +205,10 @@ private:
 	void CmdLogsTail(int64_t id, const json &args);
 	void CmdUpdateCheck(int64_t id, const json &args);
 	void CmdUpdateInstall(int64_t id, const json &args);
+	void CmdXboxLogin(int64_t id, const json &args);
+	void CmdXboxLoginCancel(int64_t id, const json &args);
+	void CmdXboxLogout(int64_t id, const json &args);
+	void CmdXboxRefresh(int64_t id, const json &args);
 	void CmdDevReport(int64_t id, const json &args);
 	void CmdDevSanitize(int64_t id, const json &args);
 
@@ -247,6 +259,16 @@ private:
 	void RunHotkey(const std::string &action);
 	void DrainLogs();
 
+	// ---- Xbox (AppXbox.cpp)
+	void InitXbox();
+	json XboxJson() const;
+	/// Valid tokens for the account (renewed first when they are old), or null and why.
+	void WithXboxAuthorization(std::function<void(const XboxAuthorization *, const std::string &)> done);
+	void RefreshXboxConsoles();
+	void OnXboxTick(int64_t now);
+	void WakeXbox(const ConsoleEntry &console);
+	bool StartXboxStream(const ConsoleEntry &console, const StreamProfile &profile, std::string &errorCode, std::string &errorMessage);
+
 	// ---- updates (AppUpdates.cpp)
 	void InitUpdates();
 	/// A run started by a script (checks, captures, the bridge test): no automatic
@@ -280,7 +302,32 @@ private:
 	PsnLoginWindow psnLogin_;
 	InputHub input_;
 	AudioOutput audio_;
-	std::unique_ptr<StreamSession> stream_;
+	std::unique_ptr<StreamSession> psSession_;
+	std::unique_ptr<XboxSession> xboxSession_;
+	/// The session the application drives: the PlayStation one, or the Xbox one
+	/// from the moment a stream to an Xbox is asked for.
+	RemoteSession *stream_ = nullptr;
+
+	// Xbox: the Microsoft account, its sign-in in progress, its consoles' list.
+	XboxAccount xbox_;
+	struct XboxLoginState
+	{
+		/// idle, starting, code (shown to the user), signingIn, done, error
+		std::string phase = "idle";
+		std::string userCode;
+		std::string verificationUri;
+		int64_t expiresAtMs = 0;
+		std::string error;
+	} xboxLogin_;
+	/// Each sign-in attempt has its number; its thread stops when it is no longer the last.
+	std::shared_ptr<std::atomic<uint64_t>> xboxLoginEpoch_ = std::make_shared<std::atomic<uint64_t>>(0);
+	std::string xboxError_;
+	bool xboxAuthorizing_ = false;
+	bool xboxListing_ = false;
+	int64_t xboxListDueMs_ = 0;
+	bool devPressDone_ = false;
+	int64_t devStreamingSinceMs_ = 0;
+	std::vector<std::function<void(const XboxAuthorization *, const std::string &)>> xboxWaiters_;
 	StreamBoost boost_;
 	std::unique_ptr<DevPlayback> devPlayback_;
 	/// Blocking calls that must not freeze the window (discovery start / stop,

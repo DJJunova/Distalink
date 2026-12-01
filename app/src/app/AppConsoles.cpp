@@ -176,6 +176,8 @@ void App::CmdConsolesScan(int64_t id, const json &)
 	}
 	adapters_ = ListNetworkAdapters();
 	lastNetworkRefreshMs_ = SteadyMs();
+	// (the Xbox consoles' states come from Xbox Live: asked again too)
+	RefreshXboxConsoles();
 	Reply(id);
 	PushState({ "system" });
 }
@@ -282,6 +284,12 @@ void App::CmdConsolesWake(int64_t id, const json &args)
 	if(!console)
 	{
 		ReplyError(id, "not_found", Tr("Console inconnue.", "Unknown console."));
+		return;
+	}
+	if(console->xbox)
+	{
+		WakeXbox(*console);
+		Reply(id);
 		return;
 	}
 	if(!console->registered || console->host.empty())

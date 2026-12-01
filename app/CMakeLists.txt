@@ -1,7 +1,7 @@
 # Distalink.exe -- native host: window, WebView2 interface, Direct3D 11 video
 # pipeline, audio, controllers. Built with MSVC; dependencies come from vcpkg.
 cmake_minimum_required(VERSION 3.24)
-project(Distalink VERSION 0.4.0 LANGUAGES CXX)
+project(Distalink VERSION 0.5.0 LANGUAGES CXX)
 
 if(NOT MSVC)
 	message(FATAL_ERROR "Distalink.exe is built with MSVC. Use scripts/build.ps1.")
@@ -21,6 +21,14 @@ find_package(wil CONFIG REQUIRED)
 find_package(unofficial-webview2 CONFIG REQUIRED)
 find_package(SDL3 CONFIG REQUIRED)
 find_package(FFMPEG REQUIRED)
+# Xbox remote play: WebRTC (ICE, DTLS, SRTP, SCTP data channels) and the console's Opus sound.
+find_package(LibDataChannel CONFIG REQUIRED)
+find_package(Opus CONFIG REQUIRED)
+if(TARGET LibDataChannel::LibDataChannelStatic)
+	set(PSR_DATACHANNEL LibDataChannel::LibDataChannelStatic)
+else()
+	set(PSR_DATACHANNEL LibDataChannel::LibDataChannel)
+endif()
 
 file(GLOB_RECURSE PSR_SOURCES CONFIGURE_DEPENDS
 	"${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
@@ -86,6 +94,8 @@ target_link_libraries(Distalink PRIVATE
 	unofficial::webview2::webview2
 	SDL3::SDL3
 	${FFMPEG_LIBRARIES}
+	${PSR_DATACHANNEL}
+	Opus::opus
 	"${PSR_CORE_DIR}/distalink_core.lib"
 	d3d11 dxgi dxguid dwmapi shlwapi windowscodecs wlanapi avrt winmm iphlpapi ws2_32
 	ole32 oleaut32 uuid shell32 user32 gdi32 advapi32 crypt32 version propsys powrprof winhttp bcrypt)
@@ -194,6 +204,12 @@ target_compile_options(Distalink PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:/Zi 
 target_link_options(Distalink PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO>)
 
 # Exercise the streaming input path with an SDL virtual controller on demand.
+# A pretend Xbox (streaming servers and console) for testing Xbox remote play
+# without a console or an account: tests/xbox_fake_console.cpp.
+add_executable(xbox_fake_console EXCLUDE_FROM_ALL ../tests/xbox_fake_console.cpp)
+target_compile_options(xbox_fake_console PRIVATE /utf-8 /EHsc /permissive- /Zc:__cplusplus)
+target_link_libraries(xbox_fake_console PRIVATE ${PSR_DATACHANNEL} Opus::opus nlohmann_json::nlohmann_json ws2_32)
+
 add_executable(psr_input_check EXCLUDE_FROM_ALL
 	../tests/input_check.cpp src/input/InputHub.cpp src/util/Log.cpp src/util/Strings.cpp)
 target_include_directories(psr_input_check PRIVATE src "${CMAKE_CURRENT_SOURCE_DIR}/../core/include")

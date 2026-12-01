@@ -39,6 +39,8 @@ export interface AppState {
   profiles: Profile[];
   consoles: Console[];
   psn: PsnState;
+  /** The Microsoft account that reaches the user's Xbox consoles. */
+  xbox: XboxState;
   controllers: Controller[];
   stream: StreamState;
 }
@@ -48,9 +50,24 @@ export interface AppState {
  *  and "input.remap" { button: what it sends } (only the buttons that were changed). */
 export type SettingValue = string | number | boolean | null | Record<string, string>;
 
+export interface XboxState {
+  signedIn: boolean;
+  gamertag: string;
+  /** A sign-in in progress (device code: the user types userCode on verificationUri). */
+  login: {
+    phase: "idle" | "starting" | "code" | "signingIn" | "done" | "error";
+    userCode?: string;
+    verificationUri?: string;
+    expiresAt?: number;
+    error?: string;
+  };
+  /** Why Xbox Live last refused the account ("" when it did not). */
+  error: string;
+}
+
 export interface AppInfo {
   name: string;            // "Distalink"
-  version: string;         // "0.4.0"
+  version: string;         // "0.5.0"
   protocol: string;        // "chiaki-ng 1.10.1"
   firstRun: boolean;
   /** true when the interface runs without the native host (browser preview). */
@@ -152,11 +169,16 @@ export interface Profile {
 export type ConsoleStatus = "ready" | "standby" | "offline" | "unknown";
 
 export interface Console {
-  /** Stable id: the MAC address as 12 hex digits. */
+  /** Stable id: the MAC address as 12 hex digits; "xbox-<serverId>" for an Xbox. */
   id: string;
   name: string;
-  kind: "PS5" | "PS4";
-  model: string;                 // "PlayStation 5", "PlayStation 4 Pro"...
+  /** "xbox": a console of the Microsoft account, reached through Xbox Live (no pairing,
+   *  no address; registered is always true, status comes from Xbox Live). */
+  platform: "playstation" | "xbox";
+  kind: "PS5" | "PS4" | "Xbox";
+  model: string;                 // "PlayStation 5", "Xbox Series X"...
+  /** Xbox only: remote play is turned off in the console's settings. */
+  streamingOff?: boolean;
   /** Paired with this PC: required before streaming. */
   registered: boolean;
   status: ConsoleStatus;
@@ -285,6 +307,13 @@ export interface Commands {
   /** Shows the system's folder picker. `path` is null when the user cancelled. */
   "app.pickFolder": { args: { title?: string; initial?: string }; result: { path: string | null } };
   "app.quit": { args: void; result: void };
+  /** Starts a sign-in to the Microsoft account (the code arrives in xbox.login). */
+  "xbox.login": { args: void; result: void };
+  "xbox.loginCancel": { args: void; result: void };
+  /** Forgets the account; its consoles leave the list. Error: busy (an Xbox stream is on). */
+  "xbox.logout": { args: void; result: void };
+  /** Asks Xbox Live for the consoles' states again. */
+  "xbox.refresh": { args: void; result: void };
   /** Asks GitHub now (the answer arrives in app.update). With "system.updates" on "install",
    *  a version found starts downloading. */
   "app.update.check": { args: void; result: void };

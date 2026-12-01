@@ -6,7 +6,7 @@ import { getItem } from '../lib/schema.js';
 import { fmtDateTime, fmtDuration, fmtLink, fmtMs, fmtPct, fmtAgo, fmtFps } from '../lib/format.js';
 import {
   STATUS_TONE, statusLabel, primaryAction, profileOf, defaultProfile, hasOwnProfile, lastSessionLine, pictureInfo, primaryAdapter,
-  adapterLabel, VERDICT_TONE, controllerFeatures, connectionLabel, batteryTone, mask,
+  adapterLabel, VERDICT_TONE, controllerFeatures, connectionLabel, batteryTone, mask, isXbox,
 } from '../lib/domain.js';
 import { href, navigate } from '../lib/router.js';
 import { startStream, scanConsoles, wakeConsole, updateConsole, runDiagnostic } from '../lib/actions.js';
@@ -90,7 +90,7 @@ export function HeroTile({ console: cons }) {
   }
 
   const action = primaryAction(cons);
-  const meta = [cons.model || cons.kind, mask(cons.host, hide) || t('consoles.noAddress')].filter(Boolean);
+  const meta = [cons.model || cons.kind, isXbox(cons) ? t('consoles.viaXbox') : mask(cons.host, hide) || t('consoles.noAddress')].filter(Boolean);
 
   const onPrimary = async () => {
     if (action.kind === 'pair') {

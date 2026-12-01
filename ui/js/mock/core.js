@@ -220,6 +220,7 @@ export function createCore({ schema, deliver, urlFlags }) {
             builtinProfiles: core.builtinOverrides,
             consoles: core.state.consoles.map((c) => ({ ...c, status: 'unknown', runningApp: null })),
             psn: core.state.psn,
+            xbox: { signedIn: core.state.xbox.signedIn, gamertag: core.state.xbox.gamertag },
             dev: core.dev,
           }),
         );
@@ -281,7 +282,7 @@ export function createCore({ schema, deliver, urlFlags }) {
 
   const useSaved = saved && !urlFlags.has('firstrun') && !firstRun;
   core.state = {
-    app: { name: 'Distalink', version: '0.4.0', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
+    app: { name: 'Distalink', version: '0.5.0', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
     system,
     settings,
     ui: (saved && !urlFlags.has('firstrun') && saved.ui) || {},
@@ -291,6 +292,7 @@ export function createCore({ schema, deliver, urlFlags }) {
       ? { signedIn: false, hasAccountId: false, tokenExpiresAt: 0 }
       : (useSaved && saved.psn) || { signedIn: true, hasAccountId: true, tokenExpiresAt: Date.now() + 52 * 24 * 3600 * 1000 },
     controllers: seedControllers(),
+    xbox: { signedIn: false, gamertag: '', login: { phase: 'idle' }, error: '', ...((useSaved && saved.xbox) || {}) },
     stream: null,
   };
   core.state.stream = core.idleStream();

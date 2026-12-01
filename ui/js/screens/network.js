@@ -4,7 +4,7 @@ import { html, cx, useState } from '../lib/preact.js';
 import { useApp, useSession, useStreamerMode } from '../store.js';
 import { t, typo } from '../lib/i18n.js';
 import { fmtMs, fmtPct, fmtLink, fmtAgo, fmtNumber } from '../lib/format.js';
-import { primaryAdapter, mainConsole, VERDICT_TONE, adapterLabel, mask } from '../lib/domain.js';
+import { primaryAdapter, mainConsole, VERDICT_TONE, adapterLabel, mask, isXbox } from '../lib/domain.js';
 import { runDiagnostic } from '../lib/actions.js';
 import { href } from '../lib/router.js';
 import { usePref } from '../lib/prefs.js';
@@ -79,7 +79,8 @@ function DiagResult({ result, at }) {
 }
 
 export function Network() {
-  const [system, consoles] = useApp((s) => [s.system, s.consoles]);
+  const [system, allConsoles] = useApp((s) => [s.system, s.consoles]);
+  const consoles = allConsoles.filter((c) => !isXbox(c));
   const hide = useStreamerMode();
   const [diag, diagTarget, selectedId] = useSession((s) => [s.diag, s.diagTarget, s.selectedConsoleId]);
   const last = usePref('lastDiag', null);

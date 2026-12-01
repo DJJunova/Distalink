@@ -45,6 +45,12 @@ const wchar_t kBridgeTestScript[] = LR"JS(
   await step('update state', 'app.ready', undefined, 'ok', (s) =>
     must(s.app.update && s.app.update.state === 'idle' && s.app.update.canInstall === false, 'idle, cannot install itself'));
   await step('refuse to install without an installer', 'app.update.install', undefined, 'unsupported');
+  // Xbox: no account in a test run; cancelling and signing out are harmless.
+  await step('xbox state', 'app.ready', undefined, 'ok', (s) =>
+    must(s.xbox && s.xbox.signedIn === false && s.xbox.login && s.xbox.login.phase === 'idle', 'signed out, no sign-in running'));
+  await step('cancel a sign-in that is not running', 'xbox.loginCancel', undefined, 'ok');
+  await step('sign out without an account', 'xbox.logout', undefined, 'ok');
+  await step('refresh the Xbox list without an account', 'xbox.refresh', undefined, 'ok');
   await step('automatic updates setting', 'settings.set', { key: 'system.updates', value: 'notify' }, 'ok');
   await step('automatic updates back', 'settings.reset', { key: 'system.updates' }, 'ok');
   await step('set a setting', 'settings.set', { key: 'image.sharpen', value: 25 }, 'ok');
@@ -205,8 +211,9 @@ LR"JS(
   await step('pairing without an account', 'consoles.register', { host: '127.0.0.1', pin: '12345678' }, 'no_account');
   await step('set an account id', 'psn.setAccountId', { accountId: 'AQIDBAUGBwg=' }, 'ok');
   await step('refuse a short pairing code', 'consoles.register', { host: '127.0.0.1', pin: '1234' }, 'invalid');
-  await step('start a pairing nothing will answer', 'consoles.register', { host: '127.0.0.1', pin: '12345678' }, 'ok');
-  await step('refuse a second pairing meanwhile', 'consoles.register', { host: '127.0.0.1', pin: '12345678' }, 'busy');
+  // (a documentation address: nothing answers, not even "port closed" as 127.0.0.1 does at once)
+  await step('start a pairing nothing will answer', 'consoles.register', { host: '192.0.2.1', pin: '12345678' }, 'ok');
+  await step('refuse a second pairing meanwhile', 'consoles.register', { host: '192.0.2.1', pin: '12345678' }, 'busy');
   await sleep(1500);
   await step('cancel the pairing', 'consoles.registerCancel', undefined, 'ok');
   await step('sign out', 'psn.logout', undefined, 'ok');

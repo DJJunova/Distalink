@@ -234,6 +234,14 @@ export function About({ route }) {
           </div>
         </div>
         <div class="explain-item">
+          <h3>${t('about.credits.xbox.title')}</h3>
+          <p class="muted pretty">${t('about.credits.xbox.text')}</p>
+          <div class="row row--wrap row--tight" style="margin-top:0.8rem">
+            <${Button} iconEnd="external" onClick=${() => run('app.openExternal', { url: 'https://github.com/unknownskl/greenlight' })}>${t('about.credits.xbox.project')}<//>
+            <${Button} iconEnd="external" onClick=${() => run('app.openExternal', { url: 'https://github.com/paullouisageneau/libdatachannel' })}>${t('about.credits.xbox.webrtc')}<//>
+          </div>
+        </div>
+        <div class="explain-item">
           <h3>${t('about.credits.sony.title')}</h3>
           <p class="muted pretty">${t('about.credits.sony.text')}</p>
         </div>

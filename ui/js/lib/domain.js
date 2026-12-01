@@ -54,6 +54,9 @@ export function hasOwnProfile(console, profiles) {
  * What the main button does for a console.
  * kind: "pair" | "connect" | "wake" | "retry"
  */
+/** An Xbox of the Microsoft account (reached through Xbox Live: no pairing, no address). */
+export const isXbox = (console) => !!console && console.platform === 'xbox';
+
 export function primaryAction(console) {
   if (!console.registered) return { kind: 'pair', label: t('action.pair'), icon: 'link' };
   if (console.status === 'ready') return { kind: 'connect', label: t('action.connect'), icon: 'play' };

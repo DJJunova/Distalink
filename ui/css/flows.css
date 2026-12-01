@@ -164,3 +164,17 @@ li[data-state="done"] > .stepper-num { background: var(--ok-bg); color: var(--ok
   color: transparent;
 }
 .pick-row[aria-checked="true"] > .pick-check { background: var(--accent-fill); color: var(--on-accent-fill); box-shadow: none; }
+
+/* Microsoft sign-in (Xbox): the code to type on Microsoft's page. */
+.xbox-login ol.xbox-steps, .xbox-login .steps { display: grid; gap: 0.6rem; padding-left: 2rem; list-style: decimal; }
+.device-code {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.8rem;
+  padding: 1.6rem;
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+}
+.device-code-value { font-size: 3.2rem; font-weight: 700; letter-spacing: 0.18em; }
+.xbox-login .spinner { display: inline-block; vertical-align: middle; margin-right: 0.6rem; }

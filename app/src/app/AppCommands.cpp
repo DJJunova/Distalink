@@ -244,6 +244,10 @@ void App::RegisterCommands()
 		{ "logs.tail", &App::CmdLogsTail },
 		{ "app.update.check", &App::CmdUpdateCheck },
 		{ "app.update.install", &App::CmdUpdateInstall },
+		{ "xbox.login", &App::CmdXboxLogin },
+		{ "xbox.loginCancel", &App::CmdXboxLoginCancel },
+		{ "xbox.logout", &App::CmdXboxLogout },
+		{ "xbox.refresh", &App::CmdXboxRefresh },
 	};
 	if(options_.bridgeTest)
 	{
@@ -260,7 +264,7 @@ void App::CmdAppReady(int64_t id, const json &)
 	overlayInteractive_ = false;
 	LogInfo("bridge", "Interface ready");
 	json state = json::object();
-	for(const char *slice : { "app", "system", "settings", "ui", "profiles", "consoles", "psn", "controllers", "stream" })
+	for(const char *slice : { "app", "system", "settings", "ui", "profiles", "consoles", "psn", "xbox", "controllers", "stream" })
 		state[slice] = SliceJson(slice);
 	Reply(id, state);
 	UpdateInputRouting();

@@ -12,6 +12,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace psr {
 
@@ -64,6 +65,28 @@ struct StreamRequest
 	bool portGuessing = false;
 	int portGuessCount = 75;
 	int portGuessSockets = 250;
+
+	// Xbox remote play ("xHome"): the console is reached through Microsoft's
+	// streaming servers, with the account's tokens.
+	bool isXbox = false;
+	struct XboxTarget
+	{
+		std::string serverId;
+		/// The streaming servers' region hosts, the default one first.
+		std::vector<std::string> baseUris;
+		std::string gsToken;
+		/// "XBL3.0 x=...;..." for Xbox Live's commands (wake, turn off).
+		std::string webToken;
+		/// For the transfer token a server may ask for (state ReadyToConnect).
+		std::string refreshToken;
+		/// "windows": 1080p, "android": 720p.
+		std::string osName = "windows";
+		/// The console was in standby: wake it first.
+		bool wake = false;
+		std::string locale = "en-US";
+		/// The console's text fields are typed on this PC (its own keyboard is not shown).
+		bool keyboard = false;
+	} xbox;
 };
 
 /// What the interface shows about the stream (see StreamState in contract.d.ts).
@@ -92,14 +115,10 @@ struct StreamSnapshot
 	int requestedBitrateKbps = 0;
 };
 
-/// Runs a Remote Play session from the first packet to the last: probing and
-/// waking the console, connecting (with the retries a console needs right
-/// after waking), feeding the decoder, the sound and the controller feedback,
-/// watching the connection and reconnecting when it drops.
-///
-/// Public methods: main thread only. The protocol's callbacks arrive on its own
-/// threads; anything that changes state is handed over to the main thread.
-class StreamSession
+/// What the application asks of a stream, whatever the console: a PlayStation
+/// through Remote Play (StreamSession) or an Xbox through its streaming servers
+/// (XboxSession). Main thread only.
+class RemoteSession
 {
 public:
 	struct Callbacks
@@ -122,39 +141,72 @@ public:
 		std::function<std::string()> psnToken;
 	};
 
+	virtual ~RemoteSession() = default;
+
+	virtual void SetCallbacks(Callbacks callbacks) = 0;
+	virtual void Start(StreamRequest request) = 0;
+	/// sleepConsole: put the console in rest mode before leaving.
+	virtual void Stop(bool sleepConsole) = 0;
+	/// Drops the session at once, without the polite ending (the display is being rebuilt).
+	virtual void Abort() = 0;
+	/// Ends everything and waits for it. Application exit.
+	virtual void Shutdown() = 0;
+	/// About ten times per second.
+	virtual void Tick() = 0;
+	/// Leaves the error phase (the user dismissed the message).
+	virtual void ClearError() = 0;
+	/// What discovery currently says about a console.
+	virtual void OnConsoleStatus(const std::string &consoleId, ConsoleStatus status) = 0;
+	virtual void SendPin(const std::string &pin) = 0;
+	virtual bool GoHome() = 0;
+	virtual bool KeyboardSetText(const std::string &text) = 0;
+	virtual bool KeyboardAccept() = 0;
+	virtual bool KeyboardReject() = 0;
+
+	virtual StreamPhase Phase() const = 0;
+	/// A session is running or being established.
+	bool Active() const { return Phase() != StreamPhase::Idle && Phase() != StreamPhase::Error; }
+	bool Streaming() const { return Phase() == StreamPhase::Streaming; }
+	virtual const StreamRequest &Request() const = 0;
+	virtual StreamSnapshot Snapshot() const = 0;
+};
+
+/// Runs a Remote Play session from the first packet to the last: probing and
+/// waking the console, connecting (with the retries a console needs right
+/// after waking), feeding the decoder, the sound and the controller feedback,
+/// watching the connection and reconnecting when it drops.
+///
+/// Public methods: main thread only. The protocol's callbacks arrive on its own
+/// threads; anything that changes state is handed over to the main thread.
+class StreamSession final : public RemoteSession
+{
+public:
+	using Callbacks = RemoteSession::Callbacks;
+
 	StreamSession(D3DDevice *device, Renderer *renderer, AudioOutput *audio, InputHub *input);
-	~StreamSession();
+	~StreamSession() override;
 	StreamSession(const StreamSession &) = delete;
 	StreamSession &operator=(const StreamSession &) = delete;
 
-	void SetCallbacks(Callbacks callbacks) { callbacks_ = std::move(callbacks); }
+	void SetCallbacks(Callbacks callbacks) override { callbacks_ = std::move(callbacks); }
 
-	void Start(StreamRequest request);
-	/// sleepConsole: put the console in rest mode before leaving.
-	void Stop(bool sleepConsole);
-	/// Drops the session at once, without the polite ending (the display is being rebuilt).
-	void Abort();
-	/// Ends everything and waits for it. Application exit.
-	void Shutdown();
-	/// About ten times per second.
-	void Tick();
-	/// Leaves the error phase (the user dismissed the message).
-	void ClearError();
-	/// What discovery currently says about a console.
-	void OnConsoleStatus(const std::string &consoleId, ConsoleStatus status);
+	void Start(StreamRequest request) override;
+	void Stop(bool sleepConsole) override;
+	void Abort() override;
+	void Shutdown() override;
+	void Tick() override;
+	void ClearError() override;
+	void OnConsoleStatus(const std::string &consoleId, ConsoleStatus status) override;
 
-	void SendPin(const std::string &pin);
-	bool GoHome();
-	bool KeyboardSetText(const std::string &text);
-	bool KeyboardAccept();
-	bool KeyboardReject();
+	void SendPin(const std::string &pin) override;
+	bool GoHome() override;
+	bool KeyboardSetText(const std::string &text) override;
+	bool KeyboardAccept() override;
+	bool KeyboardReject() override;
 
-	StreamPhase Phase() const { return phase_; }
-	/// A session is running or being established.
-	bool Active() const { return phase_ != StreamPhase::Idle && phase_ != StreamPhase::Error; }
-	bool Streaming() const { return phase_ == StreamPhase::Streaming; }
-	const StreamRequest &Request() const { return request_; }
-	StreamSnapshot Snapshot() const;
+	StreamPhase Phase() const override { return phase_; }
+	const StreamRequest &Request() const override { return request_; }
+	StreamSnapshot Snapshot() const override;
 
 private:
 	struct Attempt;
