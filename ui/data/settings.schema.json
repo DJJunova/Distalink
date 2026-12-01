@@ -143,6 +143,9 @@
                 { "value": "x5", "label": { "fr": "x5", "en": "x5" } },
                 { "value": "x6", "label": { "fr": "x6", "en": "x6" } }
               ] },
+            { "key": "image.frameGenCadence", "type": "bool", "default": true, "live": true, "requires": { "image.frameGen": ["x2", "x3", "x4", "x5", "x6"] },
+              "label": { "fr": "Suivre la cadence du jeu", "en": "Follow the game's own frame rate" },
+              "help": { "fr": "Un jeu à 30 images par seconde dans un flux à 60 arrive en double : la console envoie chaque image deux fois, et les images calculées entre une image et sa copie ne servent à rien. Distalink reconnaît cette cadence et répartit alors les images calculées entre deux vraies images du jeu : le mouvement devient régulier. Coût : une image du flux de retard en plus (17 ms), seulement tant que le jeu tourne ainsi. Sans effet sur un jeu à 60 images par seconde.", "en": "A game running at 30 frames per second inside a 60 stream arrives doubled: the console sends every picture twice, and the pictures computed between a picture and its copy are of no use. Distalink recognises that rate and then spreads the computed pictures between two real pictures of the game: the motion becomes even. Cost: one more stream picture of delay (17 ms), only while the game runs that way. No effect on a game running at 60 frames per second." } },
             { "key": "display.vsync", "type": "bool", "default": true, "live": true, "advanced": true,
               "label": { "fr": "Synchronisation verticale (V-Sync)", "en": "Vertical sync (V-Sync)" },
               "help": { "fr": "Affiche chaque image entière, au rythme de l'écran. Désactivée, l'image peut se déchirer, sauf avec un écran G-Sync ou FreeSync en plein écran.", "en": "Shows every picture whole, in step with the display. When off the picture may tear, unless a G-Sync or FreeSync display is used in fullscreen." } },
@@ -291,6 +294,16 @@
             { "key": "input.rumble", "type": "int", "default": 100, "min": 0, "max": 200, "step": 5, "unit": "%", "live": true,
               "label": { "fr": "Vibrations", "en": "Rumble" },
               "help": { "fr": "La force des vibrations de la manette. À 0, elles sont coupées.", "en": "How strongly the controller rumbles. At 0 it is off." } },
+            { "key": "input.visualRumble", "type": "enum", "default": "auto", "live": true,
+              "label": { "fr": "Vibrations à l'écran", "en": "Rumble on screen" },
+              "help": { "fr": "Un halo sur les bords de l'image montre les vibrations que le jeu envoie : à gauche les secousses fortes, à droite les secousses fines. Automatique : seulement quand tu joues au clavier ou à la souris, ou quand aucune manette branchée ne vibre.", "en": "A glow on the edges of the picture shows the rumble the game sends: strong shakes on the left, fine ones on the right. Automatic: only while you play with the keyboard or the mouse, or when no connected controller can rumble." },
+              "options": [
+                { "value": "off", "label": { "fr": "Désactivées", "en": "Off" } },
+                { "value": "auto", "label": { "fr": "Automatique (sans manette qui vibre)", "en": "Automatic (without a rumbling controller)" } },
+                { "value": "always", "label": { "fr": "Toujours", "en": "Always" } }
+              ] },
+            { "key": "input.visualRumbleStrength", "type": "int", "default": 100, "min": 25, "max": 200, "step": 5, "unit": "%", "live": true, "requires": { "input.visualRumble": ["auto", "always"] }, "advanced": true,
+              "label": { "fr": "Force du halo", "en": "Strength of the glow" } },
             { "key": "input.triggerEffects", "type": "bool", "default": true, "live": true,
               "label": { "fr": "Gâchettes adaptatives", "en": "Adaptive triggers" },
               "help": { "fr": "La résistance des gâchettes d'une DualSense, comme sur la console.", "en": "The resistance of a DualSense's triggers, as on the console." } },
@@ -320,13 +333,22 @@
               "help": { "fr": "Sans manette, le clavier la remplace : Z, Q, S, D (W, A, S, D sur un clavier QWERTY) pour le stick gauche, Espace pour Croix. Chaque touche se change dans les réglages avancés.", "en": "Without a controller the keyboard replaces it: W, A, S, D (Z, Q, S, D on an AZERTY keyboard) for the left stick, Space for Cross. Every key can be changed in the advanced settings." } },
             { "key": "mouse.mode", "type": "enum", "default": "off", "live": true,
               "label": { "fr": "Rôle de la souris", "en": "Role of the mouse" },
-              "help": { "fr": "La souris peut viser à la place du stick droit, ou servir de pavé tactile. Le jeu la capture depuis le menu rapide ou avec le raccourci « Capturer ou libérer la souris ».", "en": "The mouse can aim in place of the right stick, or act as the touchpad. The game captures it from the quick menu or with the \"Capture or release the mouse\" shortcut." },
+              "help": { "fr": "La souris peut viser à la place du stick droit, ou servir de pavé tactile. Gyroscope : dans un jeu PlayStation qui accepte la visée au gyroscope (à activer dans les options du jeu), la souris est envoyée comme le mouvement de la manette ; la visée suit alors ta main, sans la zone morte ni l'accélération d'un stick. Le jeu capture la souris depuis le menu rapide ou avec le raccourci « Capturer ou libérer la souris ».", "en": "The mouse can aim in place of the right stick, or act as the touchpad. Gyro: in a PlayStation game that supports gyro aiming (to be turned on in the game's options), the mouse is sent as the motion of the controller; the aim then follows your hand, without a stick's dead zone or acceleration. The game captures the mouse from the quick menu or with the \"Capture or release the mouse\" shortcut." },
               "options": [
                 { "value": "off", "label": { "fr": "Non utilisée", "en": "Not used" } },
                 { "value": "rightStick", "label": { "fr": "Stick droit (visée)", "en": "Right stick (aim)" } },
+                { "value": "gyro", "label": { "fr": "Gyroscope (visée directe)", "en": "Gyro (direct aim)" }, "experimental": true },
                 { "value": "touchpad", "label": { "fr": "Pavé tactile", "en": "Touchpad" } }
               ] },
-            { "key": "mouse.sensitivity", "type": "int", "default": 100, "min": 10, "max": 400, "step": 5, "unit": "%", "live": true, "requires": { "mouse.mode": ["rightStick"] }, "label": { "fr": "Sensibilité de la visée", "en": "Aim sensitivity" } },
+            { "key": "mouse.sensitivity", "type": "int", "default": 100, "min": 10, "max": 400, "step": 5, "unit": "%", "live": true, "requires": { "mouse.mode": ["rightStick", "gyro"] }, "label": { "fr": "Sensibilité de la visée", "en": "Aim sensitivity" } },
+            { "key": "mouse.gyroWindow", "type": "enum", "default": 17, "live": true, "requires": { "mouse.mode": ["gyro"] }, "advanced": true,
+              "label": { "fr": "Visée au gyroscope : cadence du jeu", "en": "Gyro aim: the game's frame rate" },
+              "help": { "fr": "Le jeu lit la manette une fois par image. Le mouvement de la souris est réparti sur la durée d'une image du jeu, pour qu'aucun geste ne lui échappe : choisis la cadence du jeu auquel tu joues.", "en": "The game reads the controller once per picture. The mouse's movement is spread over one picture of the game, so that no gesture escapes it: choose the frame rate of the game you play." },
+              "options": [
+                { "value": 8, "label": { "fr": "120 images par seconde (8 ms)", "en": "120 frames per second (8 ms)" } },
+                { "value": 17, "label": { "fr": "60 images par seconde (17 ms)", "en": "60 frames per second (17 ms)" } },
+                { "value": 33, "label": { "fr": "30 images par seconde (33 ms)", "en": "30 frames per second (33 ms)" } }
+              ] },
             { "key": "keyboard.bindings", "type": "keymap", "live": true, "requires": { "keyboard.enabled": [true] }, "advanced": true,
               "default": { "lsUp": "KeyW", "lsDown": "KeyS", "lsLeft": "KeyA", "lsRight": "KeyD", "rsUp": "KeyI", "rsDown": "KeyK", "rsLeft": "KeyJ", "rsRight": "KeyL", "dpadUp": "ArrowUp", "dpadDown": "ArrowDown", "dpadLeft": "ArrowLeft", "dpadRight": "ArrowRight", "cross": "Space", "circle": "KeyX", "square": "KeyC", "triangle": "KeyV", "l1": "KeyQ", "r1": "KeyE", "l2": "ShiftLeft", "r2": "KeyR", "l3": "KeyZ", "r3": "KeyB", "options": "Tab", "share": "KeyF", "touchpad": "KeyT", "ps": "" },
               "codes": ["Backquote", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Digit0", "Minus", "Equal", "Backspace", "Tab", "KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyP", "BracketLeft", "BracketRight", "Enter", "ControlLeft", "KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon", "Quote", "ShiftLeft", "Backslash", "KeyZ", "KeyX", "KeyC", "KeyV", "KeyB", "KeyN", "KeyM", "Comma", "Period", "Slash", "ShiftRight", "Space", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "IntlBackslash", "ControlRight", "Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9", "NumpadMultiply", "NumpadSubtract", "NumpadAdd", "NumpadDecimal", "NumpadEnter", "NumpadDivide", "Home", "End", "PageUp", "PageDown", "Insert", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"],
@@ -545,7 +567,10 @@
             { "key": "hotkey.screenshot", "type": "hotkey", "default": "F12", "label": { "fr": "Capture d'écran", "en": "Screenshot" } },
             { "key": "hotkey.hud", "type": "hotkey", "default": "Ctrl+Shift+S", "advanced": true, "label": { "fr": "Afficher ou masquer le HUD", "en": "Show or hide the HUD" } },
             { "key": "hotkey.mute", "type": "hotkey", "default": "Ctrl+Shift+A", "advanced": true, "label": { "fr": "Couper le son", "en": "Mute" } },
-            { "key": "hotkey.captureMouse", "type": "hotkey", "default": "Ctrl+Shift+G", "requires": { "mouse.mode": ["rightStick", "touchpad"] }, "advanced": true, "label": { "fr": "Capturer ou libérer la souris", "en": "Capture or release the mouse" } },
+            { "key": "hotkey.captureMouse", "type": "hotkey", "default": "Ctrl+Shift+G", "requires": { "mouse.mode": ["rightStick", "gyro", "touchpad"] }, "advanced": true, "label": { "fr": "Capturer ou libérer la souris", "en": "Capture or release the mouse" } },
+            { "key": "hotkey.watch", "type": "hotkey", "default": "Ctrl+Shift+V", "advanced": true,
+              "label": { "fr": "Vigie : activer ou arrêter", "en": "Lookout: turn on or off" },
+              "help": { "fr": "Surveille le flux pendant que tu fais autre chose (voir Application > Vigie).", "en": "Watches the stream while you do something else (see Application > Lookout)." } },
             { "key": "hotkey.compare", "type": "hotkey", "default": "Ctrl+Shift+C", "advanced": true, "label": { "fr": "Comparer avec et sans mise à l'échelle", "en": "Compare with and without upscaling" } },
             { "key": "hotkey.disconnect", "type": "hotkey", "default": "Ctrl+Shift+Q", "advanced": true, "label": { "fr": "Déconnecter", "en": "Disconnect" } },
             { "key": "hotkey.psButton", "type": "hotkey", "default": "Home", "advanced": true, "label": { "fr": "Touche PS", "en": "PS button" } }
@@ -572,6 +597,37 @@
             { "key": "system.streamerMode", "type": "bool", "default": false, "live": true, "advanced": true,
               "label": { "fr": "Mode diffusion : masquer les informations sensibles", "en": "Streamer mode: hide sensitive information" },
               "help": { "fr": "Les adresses IP, les identifiants des consoles et le nom du réseau Wi-Fi sont remplacés par des points dans l'interface. À activer avant de partager ton écran.", "en": "IP addresses, console identifiers and the Wi-Fi network name are replaced by dots in the interface. Turn it on before sharing your screen." } }
+          ]
+        },
+        {
+          "id": "watch",
+          "label": { "fr": "Vigie", "en": "Lookout" },
+          "description": { "fr": "Une file d'attente, un chargement, un téléchargement : active la vigie depuis le menu rapide du flux (ou avec son raccourci) et passe à autre chose. Distalink te prévient quand il se passe quelque chose, puis la vigie s'arrête ; elle s'arrête aussi dès que tu reprends la manette.", "en": "A queue, a loading screen, a download: turn the lookout on from the stream's quick menu (or with its shortcut) and do something else. Distalink tells you when something happens, then the lookout stops; it also stops as soon as you pick the controller up again." },
+          "items": [
+            { "key": "watch.rumble", "type": "bool", "default": true, "live": true,
+              "label": { "fr": "Prévenir quand la manette vibre", "en": "Tell me when the controller rumbles" },
+              "help": { "fr": "Beaucoup de jeux font vibrer la manette quand une partie est trouvée ou quand vient ton tour.", "en": "Many games rumble the controller when a match is found or when your turn comes." } },
+            { "key": "watch.picture", "type": "enum", "default": "medium", "live": true,
+              "label": { "fr": "Prévenir quand l'écran change", "en": "Tell me when the screen changes" },
+              "help": { "fr": "La fin d'un chargement, une file d'attente qui aboutit, une fenêtre qui s'ouvre. Un écran qui bouge déjà beaucoup ne peut pas être surveillé : Distalink te le dit au moment où tu actives la vigie.", "en": "The end of a loading screen, a queue that comes through, a window that opens. A screen that already moves a lot cannot be watched: Distalink says so when you turn the lookout on." },
+              "options": [
+                { "value": "off", "label": { "fr": "Non", "en": "No" } },
+                { "value": "low", "label": { "fr": "Quand presque tout l'écran change", "en": "When nearly the whole screen changes" } },
+                { "value": "medium", "label": { "fr": "Quand une bonne partie de l'écran change", "en": "When a good part of the screen changes" } },
+                { "value": "high", "label": { "fr": "Dès qu'une petite partie change", "en": "As soon as a small part changes" } }
+              ] },
+            { "key": "watch.sound", "type": "bool", "default": false, "live": true, "advanced": true,
+              "label": { "fr": "Prévenir quand le son reprend après un silence", "en": "Tell me when sound comes back after a silence" },
+              "help": { "fr": "Pour un écran silencieux, comme un chargement. Sans effet tant que le jeu joue de la musique.", "en": "For a silent screen, such as a loading one. No effect as long as the game plays music." } },
+            { "key": "watch.chime", "type": "bool", "default": true, "live": true, "advanced": true,
+              "label": { "fr": "Jouer un son d'alerte", "en": "Play an alert sound" },
+              "help": { "fr": "Le son de notification de Windows, même si le son du jeu est coupé.", "en": "Windows' notification sound, even when the game's sound is muted." } },
+            { "key": "watch.notify", "type": "bool", "default": true, "live": true, "advanced": true,
+              "label": { "fr": "Afficher une notification Windows", "en": "Show a Windows notification" },
+              "help": { "fr": "Quand la fenêtre de Distalink n'est pas au premier plan. Son bouton dans la barre des tâches clignote aussi.", "en": "When Distalink's window is not in front. Its button in the taskbar flashes too." } },
+            { "key": "watch.raise", "type": "bool", "default": false, "live": true, "advanced": true,
+              "label": { "fr": "Ramener la fenêtre devant les autres", "en": "Bring the window above the others" },
+              "help": { "fr": "Sans lui donner le clavier : ce que tu tapes ailleurs continue d'y aller.", "en": "Without giving it the keyboard: what you are typing elsewhere keeps going there." } }
           ]
         },
         {

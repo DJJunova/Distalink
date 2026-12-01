@@ -564,6 +564,7 @@ void InputHub::SetGameInputEnabled(bool controllers, bool keyboardMouse)
 		controllersEnabled_ = controllers;
 		keyboardMouseEnabled_ = keyboardMouse;
 	}
+	padsReachGame_.store(controllers, std::memory_order_relaxed);
 	if(releaseKeys)
 		ReleaseKeyboardAndMouse();
 	Post([this] { dirty_ = true; });
@@ -606,6 +607,24 @@ void InputHub::SetDpadTouchChanged(std::function<void(bool)> callback)
 {
 	std::lock_guard lock(mutex_);
 	dpadTouchChanged_ = std::move(callback);
+}
+
+void InputHub::SetRumbleSink(RumbleSink sink)
+{
+	{
+		std::lock_guard lock(mutex_);
+		rumbleSink_ = std::move(sink);
+	}
+	// Whoever starts listening is told where things stand.
+	Post([this] {
+		toldRumble_[0] = toldRumble_[1] = -1.0f;
+		NotifyRumble();
+	});
+}
+
+int64_t InputHub::LastGameInputMs() const
+{
+	return std::max(lastPadInputMs_.load(std::memory_order_relaxed), lastKbmInputMs_.load(std::memory_order_relaxed));
 }
 
 std::vector<ControllerInfo> InputHub::Controllers()
@@ -695,10 +714,47 @@ void InputHub::ApplyRumble(Pad &pad, uint16_t low, uint16_t high)
 		SDL_RumbleGamepad(pad.gamepad, low, high, 5000);
 }
 
+/// A controller the player is holding is rendering the vibrations: one that can
+/// vibrate is connected, vibrations are not turned off, and the last thing the
+/// player touched was a controller rather than the keyboard or the mouse.
+bool InputHub::RumbleFelt() const
+{
+	if(live_.rumblePercent <= 0)
+		return false;
+	const bool capable = std::any_of(pads_.begin(), pads_.end(), [](const Pad *pad) { return pad->hasRumble || pad->dualsense || pad->edge; });
+	if(!capable)
+		return false;
+	return lastPadInputMs_.load(std::memory_order_relaxed) >= lastKbmInputMs_.load(std::memory_order_relaxed);
+}
+
+void InputHub::NotifyRumble()
+{
+	const float left = std::clamp(std::max(consoleRumble_[0], hapticLevel_), 0.0f, 1.0f);
+	const float right = std::clamp(std::max(consoleRumble_[1], hapticLevel_), 0.0f, 1.0f);
+	const bool felt = RumbleFelt();
+	if(left == toldRumble_[0] && right == toldRumble_[1] && felt == toldFelt_)
+		return;
+	toldRumble_[0] = left;
+	toldRumble_[1] = right;
+	toldFelt_ = felt;
+	RumbleSink sink;
+	{
+		std::lock_guard lock(mutex_);
+		sink = rumbleSink_;
+	}
+	if(sink)
+		sink(left, right, felt);
+}
+
 void InputHub::Rumble(uint8_t left, uint8_t right)
 {
 	Post([this, left, right] {
-		if(hapticIntensity_ == PSR_INTENSITY_OFF)
+		// (told to whoever shows or watches the vibrations, controller or not)
+		const bool off = hapticIntensity_ == PSR_INTENSITY_OFF;
+		consoleRumble_[0] = off ? 0.0f : static_cast<float>(left) / 255.0f;
+		consoleRumble_[1] = off ? 0.0f : static_cast<float>(right) / 255.0f;
+		NotifyRumble();
+		if(off)
 			return;
 		int percent;
 		{
@@ -787,6 +843,10 @@ void InputHub::ResetMotion()
 			if(pad->motion)
 				psr_motion_reset(pad->motion);
 		}
+		// (the pretend controller the mouse turns faces forward again too)
+		mouseGyro_.Reset();
+		mouseMotion_ = {};
+		mouseGyroBusy_ = false;
 		dirty_ = true;
 	});
 }
@@ -822,6 +882,9 @@ void InputHub::StopFeedback()
 				SDL_RumbleGamepad(pad->gamepad, 0, 0, 0);
 		}
 		hapticRumbleOn_ = false;
+		consoleRumble_[0] = consoleRumble_[1] = 0.0f;
+		hapticLevel_ = 0.0f;
+		NotifyRumble();
 		std::lock_guard lock(mutex_);
 		hapticStrengths_.clear();
 	});
@@ -900,6 +963,8 @@ void InputHub::TickHaptics()
 	{
 		for(Pad *pad : pads_)
 			ApplyRumble(*pad, static_cast<uint16_t>(strength), static_cast<uint16_t>(strength));
+		hapticLevel_ = static_cast<float>(strength) / 65535.0f;
+		NotifyRumble();
 	}
 	hapticRumbleOn_ = strength > 0;
 }
@@ -992,7 +1057,7 @@ void InputHub::RecomputeKeyStateLocked()
 			}
 		}
 	}
-	if(tuning_.mouseMode == "rightStick")
+	if(tuning_.mouseMode == "rightStick" || tuning_.mouseMode == "gyro")
 	{
 		// Shooter convention: left button fires, right button aims.
 		r2 = r2 || mouseDown_[0];
@@ -1030,6 +1095,11 @@ void InputHub::KeyboardKey(uint16_t scanCode, bool down)
 		else
 			return;
 		RecomputeKeyStateLocked();
+		// A key of the game was pressed: the player is on the keyboard.
+		const KeyBind *first = tuning_.keys.empty() ? std::begin(kKeyBindings) : tuning_.keys.data();
+		const KeyBind *last = tuning_.keys.empty() ? std::end(kKeyBindings) : tuning_.keys.data() + tuning_.keys.size();
+		if(down && std::any_of(first, last, [scanCode](const KeyBind &key) { return key.scan == scanCode; }))
+			lastKbmInputMs_.store(NowMs(), std::memory_order_relaxed);
 	}
 	Post([this] { dirty_ = true; });
 }
@@ -1037,10 +1107,11 @@ void InputHub::KeyboardKey(uint16_t scanCode, bool down)
 void InputHub::MouseMove(int dx, int dy)
 {
 	std::lock_guard lock(mutex_);
-	if(!keyboardMouseEnabled_ || tuning_.mouseMode != "rightStick")
+	if(!keyboardMouseEnabled_ || (tuning_.mouseMode != "rightStick" && tuning_.mouseMode != "gyro"))
 		return;
 	mouseAccumX_ += dx;
 	mouseAccumY_ += dy;
+	lastKbmInputMs_.store(NowMs(), std::memory_order_relaxed);
 }
 
 void InputHub::MousePosition(float x, float y)
@@ -1064,7 +1135,7 @@ void InputHub::MouseButton(int button, bool down)
 			return;
 		if(button < 0 || button > 2)
 			return;
-		if(tuning_.mouseMode == "rightStick")
+		if(tuning_.mouseMode == "rightStick" || tuning_.mouseMode == "gyro")
 		{
 			mouseDown_[button] = down;
 			RecomputeKeyStateLocked();
@@ -1078,6 +1149,8 @@ void InputHub::MouseButton(int button, bool down)
 		}
 		else
 			return;
+		if(down)
+			lastKbmInputMs_.store(NowMs(), std::memory_order_relaxed);
 	}
 	Post([this] { dirty_ = true; });
 }
@@ -1383,11 +1456,26 @@ void InputHub::Publish()
 	bool keyAxis[8];
 	bool keyL2, keyR2, mouseTouching, mouseTouchClick;
 	float mouseX, mouseY, mouseStickX, mouseStickY;
+	const int64_t publishUs = static_cast<int64_t>(SDL_GetTicksNS() / 1000);
+	bool gyroMode = false, gyroDue = false;
+	double gyroDx = 0, gyroDy = 0;
 	{
 		std::lock_guard lock(mutex_);
 		sink = sink_;
 		controllersEnabled = controllersEnabled_;
 		keyboardMouseEnabled = keyboardMouseEnabled_;
+		// The mouse as the controller's motion sensor: what it moved is taken every
+		// two milliseconds at most (this runs at every controller report: the state
+		// sent must not change four thousand times a second).
+		gyroMode = keyboardMouseEnabled && tuning.mouseMode == "gyro";
+		if(gyroMode && (mouseGyroUs_ == 0 || publishUs - mouseGyroUs_ >= 2000))
+		{
+			gyroDue = true;
+			gyroDx = mouseAccumX_;
+			gyroDy = mouseAccumY_;
+			mouseAccumX_ = 0;
+			mouseAccumY_ = 0;
+		}
 		ps5 = ps5_;
 		keyButtons = keyButtons_;
 		heldButtons = heldButtons_;
@@ -1620,6 +1708,40 @@ void InputHub::Publish()
 		touchSlot++;
 	}
 
+	// The mouse as the motion of the controller (see MouseGyro). It replaces what a
+	// real controller reports: one lying on the desk is not what the player aims with.
+	if(gyroMode)
+	{
+		if(gyroDue)
+		{
+			// One picture of the game: 120, 60 or 30 a second ("mouse.gyroWindow" says 8, 17 or 33 ms).
+			const double windowUs = tuning.mouseGyroWindowMs <= 10 ? 1.0e6 / 120.0 : tuning.mouseGyroWindowMs >= 25 ? 1.0e6 / 30.0 : 1.0e6 / 60.0;
+			mouseGyroBusy_ = mouseGyro_.Update(gyroDx, gyroDy, publishUs, tuning.mouseSensitivity, windowUs, mouseMotion_);
+			mouseGyroUs_ = publishUs;
+		}
+		mouseGyroOn_ = true;
+		out.gyro_x = mouseMotion_.gyro[0];
+		out.gyro_y = mouseMotion_.gyro[1];
+		out.gyro_z = mouseMotion_.gyro[2];
+		out.accel_x = mouseMotion_.accel[0];
+		out.accel_y = mouseMotion_.accel[1];
+		out.accel_z = mouseMotion_.accel[2];
+		out.orient_x = mouseMotion_.orient[0];
+		out.orient_y = mouseMotion_.orient[1];
+		out.orient_z = mouseMotion_.orient[2];
+		out.orient_w = mouseMotion_.orient[3];
+	}
+	else if(mouseGyroOn_)
+	{
+		// The game no longer has the mouse (or the mouse another role): whatever
+		// was still to be told of its last movement is dropped with it.
+		mouseGyroOn_ = false;
+		mouseGyroBusy_ = false;
+		mouseGyroUs_ = 0;
+		mouseGyro_.Reset();
+		mouseMotion_ = {};
+	}
+
 	// Buttons pressed from the interface always go through.
 	out.buttons |= heldButtons | tapButtons;
 
@@ -1804,7 +1926,11 @@ void InputHub::ThreadMain()
 						{
 							const uint32_t bit = 1u << event.gbutton.button;
 							if(down)
+							{
 								pad->physical |= bit;
+								if(padsReachGame_.load(std::memory_order_relaxed))
+									lastPadInputMs_.store(NowMs(), std::memory_order_relaxed);
+							}
 							else
 								pad->physical &= ~bit;
 							dirty_ = true;
@@ -1841,6 +1967,10 @@ void InputHub::ThreadMain()
 							default:
 								break;
 						}
+						// (a stick pushed or a trigger pulled for good: a controller lying on
+						// the desk reports small values of its own all the time)
+						if((event.gaxis.value > 12000 || event.gaxis.value < -12000) && padsReachGame_.load(std::memory_order_relaxed))
+							lastPadInputMs_.store(NowMs(), std::memory_order_relaxed);
 						dirty_ = true;
 						if(haveSink_ && (event.gaxis.axis == SDL_GAMEPAD_AXIS_LEFT_TRIGGER || event.gaxis.axis == SDL_GAMEPAD_AXIS_RIGHT_TRIGGER))
 						{
@@ -1934,14 +2064,16 @@ void InputHub::ThreadMain()
 			}
 		}
 
-		bool mouseStickActive;
+		bool mouseStickActive, mouseGyroMoved;
 		{
 			std::lock_guard lock(mutex_);
 			mouseStickActive = keyboardMouseEnabled_ && tuning_.mouseMode == "rightStick"
 					&& (mouseAccumX_ != 0 || mouseAccumY_ != 0 || mouseStickX_ != 0 || mouseStickY_ != 0);
+			mouseGyroMoved = keyboardMouseEnabled_ && tuning_.mouseMode == "gyro" && (mouseAccumX_ != 0 || mouseAccumY_ != 0);
 		}
-		// A swipe made with the D-pad moves on with time, like the mouse stick.
-		if(dirty_ || mouseStickActive || dpadTouchId_ >= 0)
+		// A swipe made with the D-pad moves on with time, like the mouse stick and
+		// like a movement of the mouse told as the controller's motion.
+		if(dirty_ || mouseStickActive || mouseGyroMoved || mouseGyroBusy_ || dpadTouchId_ >= 0)
 			Publish();
 		if(testing)
 			EmitTestSnapshots();

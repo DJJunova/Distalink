@@ -14,7 +14,7 @@ import { useApp, getState } from '../store.js';
 import { t, pick } from '../lib/i18n.js';
 import { getSections, settingsSections, findSection, isProfileItem, missingCapability, searchText, fold, getItemContext, homeOf } from '../lib/schema.js';
 import { useAdvanced, viewGroups } from '../lib/settings-view.js';
-import { frameGenInfo } from '../lib/framegen.js';
+import { frameGenInfo, cadenceInfo } from '../lib/framegen.js';
 import { setSetting, resetSetting, run } from '../lib/actions.js';
 import { href, navigate } from '../lib/router.js';
 import { confirmDialog } from '../lib/dialogs.js';
@@ -139,13 +139,15 @@ export function Settings({ route }) {
   };
 
   // Lines computed for some settings, under their help.
+  const genFor = {
+    value: settings['image.frameGen'],
+    refreshHz: system.display ? system.display.refreshHz : 0,
+    fps: Number(usual && usual.values['video.fps']) || 60,
+  };
   const extras = {
     'image.upscaler': inspectGraphics ? { text: t('settings.graphicsDetecting') } : null,
-    'image.frameGen': frameGenInfo({
-      value: settings['image.frameGen'],
-      refreshHz: system.display ? system.display.refreshHz : 0,
-      fps: Number(usual && usual.values['video.fps']) || 60,
-    }),
+    'image.frameGen': frameGenInfo(genFor),
+    'image.frameGenCadence': cadenceInfo(genFor),
   };
 
   const renderItem = (entry) =>

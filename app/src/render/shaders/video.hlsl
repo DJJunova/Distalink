@@ -339,3 +339,50 @@ float4 PSFinal(VSOut i) : SV_Target
 		c = HdrToSdr(c, dir.w);
 	return float4(c, 1);
 }
+
+// ---- how much a picture differs from the one before (frame generation that
+// follows the game's own cadence: see Renderer::IssueMeasure)
+
+// The luma plane averaged over 8 x 8 pixels. tex0: luma, srcSize: its size,
+// dstSize: the size of this target (an eighth of it).
+float4 PSLumaReduce(VSOut i) : SV_Target
+{
+	// Sixteen fetches, each in the middle of 2 x 2 pixels: the plain average of
+	// the 64 pixels of the cell.
+	float2 origin = floor(i.uv * dstSize.xy) * 8.0;
+	float sum = 0;
+	for(int y = 0; y < 4; y++)
+	{
+		for(int x = 0; x < 4; x++)
+			sum += tex0.SampleLevel(sampLinear, (origin + float2(x, y) * 2.0 + 1.0) * srcSize.zw, 0).r;
+	}
+	return float4(sum / 16.0, 0, 0, 1);
+}
+
+// tex0, tex1: two reduced lumas of the same size (srcSize); dstSize: the size of
+// this target, a coarse grid laid over them. For each cell of that grid, over
+// the reduced pixels it covers: x the mean of the squared differences, y the
+// largest difference (both in steps of an 8-bit picture), z how many pixels.
+float4 PSLumaChange(VSOut i) : SV_Target
+{
+	float2 cell = floor(i.uv * dstSize.xy);
+	float2 first = floor(cell * srcSize.xy * dstSize.zw);
+	float2 last = floor((cell + 1.0) * srcSize.xy * dstSize.zw);
+	float sum = 0, largest = 0, count = 0;
+	[loop] for(int y = 0; y < 40; y++)
+	{
+		if(first.y + y >= last.y)
+			break;
+		[loop] for(int x = 0; x < 40; x++)
+		{
+			if(first.x + x >= last.x)
+				break;
+			float2 uv = (first + float2(x, y) + 0.5) * srcSize.zw;
+			float d = abs(tex0.SampleLevel(sampPoint, uv, 0).r - tex1.SampleLevel(sampPoint, uv, 0).r) * 255.0;
+			sum += d * d;
+			largest = max(largest, d);
+			count += 1.0;
+		}
+	}
+	return float4(count > 0.0 ? sum / count : 0.0, largest, count, 1);
+}

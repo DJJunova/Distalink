@@ -7,6 +7,8 @@
 #include <shellapi.h>
 #include <windowsx.h>
 
+#include <climits>
+
 namespace psr {
 
 namespace {
@@ -198,6 +200,88 @@ void MainWindow::SetFrameAppearance(COLORREF border, bool dark)
 	DwmSetWindowAttribute(hwnd_, DWMWA_BORDER_COLOR, &border, sizeof(border));
 }
 
+// ------------------------------------------------- telling the user something
+
+bool MainWindow::Notify(const std::wstring &title, const std::wstring &text, bool silent)
+{
+	if(!hwnd_)
+		return false;
+	NOTIFYICONDATAW data{ sizeof(NOTIFYICONDATAW) };
+	data.hWnd = hwnd_;
+	data.uID = 1;
+	data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO | NIF_SHOWTIP;
+	data.uCallbackMessage = kNotifyMessage;
+	data.hIcon = reinterpret_cast<HICON>(GetClassLongPtrW(hwnd_, GCLP_HICONSM));
+	if(!data.hIcon)
+		data.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+	wcsncpy_s(data.szTip, L"Distalink", _TRUNCATE);
+	wcsncpy_s(data.szInfoTitle, title.c_str(), _TRUNCATE);
+	wcsncpy_s(data.szInfo, text.c_str(), _TRUNCATE);
+	// The application's own large icon beside the text.
+	data.dwInfoFlags = NIIF_USER | NIIF_LARGE_ICON | (silent ? NIIF_NOSOUND : 0);
+	data.hBalloonIcon = reinterpret_cast<HICON>(GetClassLongPtrW(hwnd_, GCLP_HICON));
+	// An icon left by a notification before this one is reused.
+	bool ok = Shell_NotifyIconW(notifying_ ? NIM_MODIFY : NIM_ADD, &data) != FALSE;
+	if(!ok && !notifying_)
+	{
+		// (an icon of ours that outlived a crash of the taskbar: replace it)
+		Shell_NotifyIconW(NIM_DELETE, &data);
+		ok = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
+	}
+	if(!ok)
+	{
+		LogWarn("window", "The Windows notification could not be shown: {}", GetLastError());
+		return false;
+	}
+	notifying_ = true;
+	data.uVersion = NOTIFYICON_VERSION_4;
+	Shell_NotifyIconW(NIM_SETVERSION, &data);
+	return true;
+}
+
+void MainWindow::ClearNotification()
+{
+	if(!notifying_ || !hwnd_)
+		return;
+	notifying_ = false;
+	NOTIFYICONDATAW data{ sizeof(NOTIFYICONDATAW) };
+	data.hWnd = hwnd_;
+	data.uID = 1;
+	Shell_NotifyIconW(NIM_DELETE, &data);
+}
+
+void MainWindow::FlashTaskbar(bool flash)
+{
+	if(!hwnd_)
+		return;
+	FLASHWINFO info{ sizeof(FLASHWINFO) };
+	info.hwnd = hwnd_;
+	info.dwFlags = flash ? (FLASHW_TRAY | FLASHW_TIMERNOFG) : FLASHW_STOP;
+	info.uCount = flash ? UINT_MAX : 0;
+	FlashWindowEx(&info);
+}
+
+void MainWindow::RaiseWithoutFocus()
+{
+	if(!hwnd_)
+		return;
+	if(IsIconic(hwnd_))
+		ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+	// "Always on top" for an instant puts the window above the others; taking the
+	// flag away again leaves it there until the user brings something else forward.
+	SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+	SetWindowPos(hwnd_, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+void MainWindow::BringToFront()
+{
+	if(!hwnd_)
+		return;
+	if(IsIconic(hwnd_))
+		ShowWindow(hwnd_, SW_RESTORE);
+	SetForegroundWindow(hwnd_);
+}
+
 void MainWindow::LayoutResizeHandle()
 {
 	if(!resizeHandle_)
@@ -295,6 +379,21 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 	{
 		case kTaskMessage:
 			MainThread::Drain();
+			return 0;
+
+		case kNotifyMessage:
+			// (version 4 of the notification icon: the event is the low word)
+			switch(LOWORD(lParam))
+			{
+				case NIN_BALLOONUSERCLICK:
+				case NIN_SELECT:
+				case NIN_KEYSELECT:
+					if(events_.onNotificationClick)
+						events_.onNotificationClick();
+					break;
+				default:
+					break;
+			}
 			return 0;
 
 		case WM_NCCALCSIZE:
@@ -459,6 +558,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 			return 0;
 
 		case WM_DESTROY:
+			ClearNotification();
 			MainThread::Shutdown();
 			hwnd_ = nullptr;
 			resizeHandle_ = nullptr;

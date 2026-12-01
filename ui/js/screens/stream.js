@@ -7,7 +7,7 @@ import { html, useEffect, useRef, useState, useEvent } from '../lib/preact.js';
 import { on, isMock } from '../bridge.js';
 import { useApp, useSession, setSession } from '../store.js';
 import { t } from '../lib/i18n.js';
-import { fmtPct } from '../lib/format.js';
+import { fmtPct, fmtTime } from '../lib/format.js';
 import { onStats, troubleDuration } from '../lib/stats.js';
 import { useTrack } from '../lib/stream-track.js';
 import { pictureInfo } from '../lib/domain.js';
@@ -90,6 +90,56 @@ function useLossWarning(threshold) {
     });
   }, [threshold]);
   return shown;
+}
+
+/**
+ * The game's vibrations shown at the edges of the picture ("input.visualRumble"): the heavy
+ * motor on the left, the light one on the right. The host says when there is something to
+ * show ("stream.rumble" events, levels from 0 to 1); they are patched straight into the
+ * styles, so nothing re-renders while playing.
+ *
+ * @param strength  "input.visualRumbleStrength", in percent
+ */
+function RumbleGlow({ strength }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const gain = Math.max(0.25, Math.min(2, (Number(strength) || 100) / 100));
+    // A light vibration is a small number: the square root brings it into sight.
+    const shown = (level) => {
+      const v = Math.max(0, Math.min(1, Number(level) || 0));
+      return v > 0 ? Math.min(1, Math.sqrt(v) * gain).toFixed(3) : '0';
+    };
+    const apply = (data) => {
+      el.style.setProperty('--rumble-l', shown(data && data.left));
+      el.style.setProperty('--rumble-r', shown(data && data.right));
+    };
+    apply(null);
+    return on('stream.rumble', apply);
+  }, [strength]);
+  return html`<div class="stream-rumble" ref=${ref} aria-hidden="true"><i data-side="left" /><i data-side="right" /></div>`;
+}
+
+/** What the lookout is doing, or what it last saw ("stream.watch"), as badges. */
+function watchBadges(watch) {
+  if (!watch) return [];
+  if (watch.armed) {
+    const what = ['rumble', 'picture', 'sound'].filter((k) => watch.watching && watch.watching[k]).map((k) => t(`stream.watch.${k}`));
+    return [
+      html`<span class="stream-badge stream-badge--watch" key="watch" role="status">
+        <${Icon} name="eye" size=${14} />${what.length ? t('stream.watch.armedDetail', { what: what.join(', ') }) : t('stream.watch.armed')}
+      </span>`,
+    ];
+  }
+  if (watch.fired && watch.fired.reason) {
+    return [
+      html`<span class="stream-badge stream-badge--fired" key="watch" role="status">
+        <${Icon} name="eye" size=${14} />${t(`stream.watch.fired.${watch.fired.reason}`, { time: fmtTime(watch.fired.at) })}
+      </span>`,
+    ];
+  }
+  return [];
 }
 
 /** A session started without the picture ("session.media"): say so instead of an empty screen. */
@@ -420,6 +470,7 @@ export function StreamView() {
   if (picture.inactive) badges.push(html`<span class="stream-badge stream-badge--warn" key="vsr"><${Icon} name="alert" size=${14} />${t('stream.upscalerInactive', { method: picture.method })}</span>`);
   if (compare) badges.push(html`<span class="stream-badge" key="cmp"><${Icon} name="compare" size=${14} />${t('stream.compareOn')}</span>`);
   if (stream.mouseCaptured) badges.push(html`<span class="stream-badge" key="mouse"><${Icon} name="mouse" size=${14} />${t('stream.mouseCaptured', { key: settings['hotkey.captureMouse'] })}</span>`);
+  badges.push(...watchBadges(stream.watch));
 
   // The window's buttons: not under the quick menu, nor while the game has the mouse
   // (they could not be clicked).
@@ -428,6 +479,8 @@ export function StreamView() {
 
   return html`<div class="stream" data-panel=${panel ? 'true' : 'false'} data-winbar=${winbarOn && winbar ? winbar : null}>
     ${isMock() ? html`<${MockScene} bright=${mockBright} />` : null}
+
+    ${streaming && settings['input.visualRumble'] !== 'off' ? html`<${RumbleGlow} strength=${settings['input.visualRumbleStrength']} />` : null}
 
     ${winbarOn
       ? html`<${StreamWindowBar}
@@ -465,6 +518,7 @@ export function StreamView() {
       ? html`<${QuickMenu}
           onClose=${() => setMenuOpen(false)}
           compare=${compare}
+          watch=${stream.watch}
           trouble=${trouble}
           lowerProfile=${fallback === 'off' ? null : lowerProfile}
           onOpenKeyboard=${() => {

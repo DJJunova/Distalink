@@ -435,6 +435,7 @@ export function SettingItem({ item, value, onChange, onReset, system, getValue, 
 export function SettingsGroup({ group, values, onChange, onReset, system, getValue, readOnly, focusKey, children, footer, showAdvanced = true, extras = null }) {
   return html`<section class="tile set-group" aria-label=${pick(group.label)}>
     <h3 class="label set-group-title">${pick(group.label)}</h3>
+    ${group.description ? html`<p class="muted pretty set-group-note">${pick(group.description)}</p>` : null}
     ${children}
     <div class="set-list">
       ${group.items.map(

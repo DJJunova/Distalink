@@ -4,6 +4,10 @@
 // a delay of (k - 1) / k of a stream picture, plus the time to compute.
 // The figures the host measures arrive in "stream.stats" (displayFps, frameGen,
 // frameGenDelayMs); what is here predicts them for the settings pages.
+// "image.frameGenCadence": a game slower than the stream (30 pictures per second in a stream
+// at 60) arrives with each picture sent several times. The host recognises it and spreads the
+// computed pictures between two pictures of the game: as many shown, a longer delay
+// (gameFps in "stream.stats" says so: the game's own rate, 0 when the stream's is followed).
 import { t } from './i18n.js';
 import { fmtNumber } from './format.js';
 
@@ -27,6 +31,15 @@ export const usedFactor = (chosen, refreshHz, fps) => Math.max(1, Math.min(chose
 /** Delay the generation adds, in ms, before the time to compute: (k - 1) / k of a stream picture. */
 export const delayMs = (factor, fps) => (factor > 1 && fps > 0 ? ((factor - 1) / factor) * (1000 / fps) : 0);
 
+/**
+ * The same delay when the game shows one new picture in `ratio` of the stream's: the pictures
+ * are computed between two pictures of the game, `ratio` times further apart.
+ */
+export const cadenceDelayMs = (factor, fps, ratio) => {
+  const steps = factor * ratio;
+  return factor > 1 && fps > 0 && ratio > 1 ? ((steps - 1) / steps) * ((1000 * ratio) / fps) : delayMs(factor, fps);
+};
+
 /** "8,3", "12,5", "25": one decimal unless the value is whole. */
 export const fmtDelay = (v) => fmtNumber(v, Math.abs(v - Math.round(v)) < 0.05 ? 0 : 1);
 
@@ -48,11 +61,27 @@ export function frameGenInfo({ value, refreshHz, fps }) {
   return used < chosen ? { text: t('framegen.info.capped', vars), tone: 'warn' } : { text: t('framegen.info.used', vars), tone: 'info' };
 }
 
-/** The three figures of a "stream.stats" sample, with what an older host leaves out. */
+/**
+ * What the settings say under "follow the game's own frame rate": the figures for a game at
+ * half the stream's rate (30 pictures per second in a stream at 60, the usual case). Nothing
+ * when the generation is not in use, or for a stream at 30 (no game runs at half of that).
+ * @returns {{ text: string, tone: 'info' } | null}
+ */
+export function cadenceInfo({ value, refreshHz, fps }) {
+  const hz = Math.round(refreshHz || 0);
+  const used = usedFactor(factorOf(value), hz, fps);
+  if (!hz || used < 2 || !(fps >= 50)) return null;
+  const vars = { game: Math.round(fps / 2), used, shown: used * fps, delay: fmtDelay(cadenceDelayMs(used, fps, 2)) };
+  return { text: t('framegen.info.cadence', vars), tone: 'info' };
+}
+
+/** The figures of a "stream.stats" sample, with what an older host leaves out. */
 export function frameGenStats(sample) {
   const fps = Number(sample && sample.fps) || 0;
   const factor = Math.max(1, Math.round(Number(sample && sample.frameGen) || 1));
   const displayFps = Number(sample && sample.displayFps) > 0 ? Number(sample.displayFps) : fps;
   const delay = Math.max(0, Number(sample && sample.frameGenDelayMs) || 0);
-  return { fps, factor, displayFps: factor > 1 ? displayFps : fps, delayMs: factor > 1 ? delay : 0, active: factor > 1 };
+  // (the game's own rate: only while the generation follows it)
+  const gameFps = factor > 1 ? Math.max(0, Number(sample && sample.gameFps) || 0) : 0;
+  return { fps, factor, displayFps: factor > 1 ? displayFps : fps, delayMs: factor > 1 ? delay : 0, gameFps, active: factor > 1 };
 }

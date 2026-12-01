@@ -30,11 +30,26 @@ export function registerStreamCommands(core) {
     setStream({ phase: 'error', error: { code, message, canRetry }, pinIncorrect: false, reconnect: null });
   }
 
+  let watchTimer = 0;               // the lookout: "something happens" after a while
+  const idleWatch = () => ({ armed: false, since: 0, watching: { rumble: false, picture: false, sound: false }, fired: null });
+
   function stopLoops() {
     clearInterval(statsTimer);
     clearInterval(recordTimer);
+    clearTimeout(watchTimer);
     statsTimer = 0;
     recordTimer = 0;
+    watchTimer = 0;
+  }
+
+  /** The lookout saw something: it says what, and is over. */
+  function fireWatch(reason) {
+    clearTimeout(watchTimer);
+    const watch = st().watch || idleWatch();
+    if (!watch.armed) return;
+    setStream({ watch: { ...idleWatch(), fired: { reason, at: Date.now() } } });
+    core.log('info', 'watch', `lookout: ${reason}`);
+    core.toast(reason === 'lost' ? 'warning' : 'success', core.tr(`toast.watch.${reason}`));
   }
 
   function sample() {
@@ -78,12 +93,17 @@ export function registerStreamCommands(core) {
     const refreshHz = (core.state.system.display && core.state.system.display.refreshHz) || 60;
     const genAsked = Number(String(core.state.settings['image.frameGen'] || 'off').replace(/^x/, '')) || 1;
     const gen = Math.max(1, Math.min(genAsked, Math.floor(refreshHz / targetFps + 0.05)));
+    // A game at half the stream's rate ("game30" in the test tools): the generation follows
+    // it when asked to, the pictures are computed between two pictures of the game.
+    const ratio = gen > 1 && core.flags.game30 && targetFps >= 50 && core.state.settings['image.frameGenCadence'] !== false ? 2 : 1;
+    const genSteps = gen * ratio;
 
     core.emit('stream.stats', {
       fps,
       displayFps: fps * gen,
       frameGen: gen,
-      frameGenDelayMs: gen > 1 ? Math.round((((gen - 1) / gen) * (1000 / targetFps) + rnd(0.8, 1.6)) * 10) / 10 : 0,
+      frameGenDelayMs: gen > 1 ? Math.round((((genSteps - 1) / genSteps) * ((1000 * ratio) / targetFps) + rnd(0.8, 1.6)) * 10) / 10 : 0,
+      gameFps: ratio > 1 ? Math.round((targetFps / ratio) * 10) / 10 : 0,
       bitrateMbps: Math.round(bitrate * 10) / 10,
       latencyMs: Math.round(latency * 10) / 10,
       jitterMs: Math.round(jitter * 10) / 10,
@@ -418,6 +438,27 @@ export function registerStreamCommands(core) {
     core.toast('info', enabled ? core.tr('toast.mouseCaptured', { key: core.state.settings['hotkey.captureMouse'] }) : core.tr('toast.mouseReleased'));
   };
 
+  c['stream.watch'] = ({ enabled } = {}) => {
+    needStreaming();
+    const watch = st().watch || idleWatch();
+    const on = typeof enabled === 'boolean' ? enabled : !watch.armed;
+    clearTimeout(watchTimer);
+    if (!on) {
+      if (watch.armed) setStream({ watch: idleWatch() });
+      return;
+    }
+    const settings = core.state.settings;
+    const watching = { rumble: settings['watch.rumble'] !== false, picture: settings['watch.picture'] !== 'off', sound: settings['watch.sound'] === true };
+    if (!watching.rumble && !watching.picture && !watching.sound) {
+      core.toast('warning', core.tr('toast.watch.nothing'));
+      return;
+    }
+    setStream({ watch: { armed: true, since: Date.now(), watching, fired: null } });
+    core.toast('info', core.tr('toast.watch.on'));
+    // The preview has no game: here the screen "changes" by itself after a while.
+    if (watching.picture) watchTimer = setTimeout(() => fireWatch('picture'), 12000);
+  };
+
   // ---------------------------------------------------------------- development hooks
   core.streamDev = {
     drop() {
@@ -463,6 +504,15 @@ export function registerStreamCommands(core) {
       const audio = st().audio;
       setStream({ audio: { ...audio, muted: !audio.muted } });
       core.toast('info', core.tr(audio.muted ? 'toast.unmuted' : 'toast.muted'));
+    },
+    /** A strong shake that fades, then two light taps: what the game "sends" the controller. */
+    rumble() {
+      if (st().phase !== 'streaming') return;
+      const watch = st().watch || idleWatch();
+      if (watch.armed && watch.watching.rumble) setTimeout(() => fireWatch('rumble'), 150);
+      if (core.state.settings['input.visualRumble'] === 'off') return;
+      const steps = [[0, 0.9, 0.3], [130, 0.7, 0.25], [260, 0.45, 0.18], [390, 0.2, 0.08], [520, 0, 0], [760, 0, 0.5], [880, 0, 0], [1040, 0, 0.5], [1160, 0, 0]];
+      for (const [at, left, right] of steps) setTimeout(() => core.emit('stream.rumble', { left, right }), at);
     },
   };
 }

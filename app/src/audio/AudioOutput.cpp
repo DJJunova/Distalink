@@ -180,6 +180,19 @@ void AudioOutput::Push(const int16_t *pcm, size_t frames)
 	if(!pcm || !frames)
 		return;
 	std::lock_guard lock(mutex_);
+	if(measuring_.load(std::memory_order_relaxed))
+	{
+		// How loud the console is, whatever the volume here (and even muted).
+		const size_t count = frames * channels_;
+		int loudest = 0;
+		for(size_t i = 0; i < count; i++)
+			loudest = std::max(loudest, std::abs(static_cast<int>(pcm[i])));
+		const float peak = static_cast<float>(loudest) / 32768.0f;
+		float seen = peak_.load(std::memory_order_relaxed);
+		while(peak > seen && !peak_.compare_exchange_weak(seen, peak, std::memory_order_relaxed))
+		{
+		}
+	}
 	if(!stream_)
 		return;
 

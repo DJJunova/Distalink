@@ -1,5 +1,6 @@
 #pragma once
 
+#include "input/MouseGyro.h"
 #include "psr_core.h"
 #include "util/Json.h"
 
@@ -71,8 +72,11 @@ struct InputTuning
 	bool buttonsByPosition = false;
 	bool background = false;
 	bool keyboard = true;
-	std::string mouseMode = "off"; // off, rightStick, touchpad
+	std::string mouseMode = "off"; // off, rightStick, gyro (the controller's motion sensor), touchpad
 	int mouseSensitivity = 100;
+	/// With the mouse as the gyroscope: how long a movement is spread over, the
+	/// length of one picture of the game (see MouseGyro).
+	int mouseGyroWindowMs = 17;
 	std::string hapticsMode = "rumble"; // rumble (the console's haptics played as rumble), off
 	int hapticsIntensity = 100;
 };
@@ -193,6 +197,17 @@ public:
 	void SetMenuChord(std::function<void()> callback);
 	/// The D-pad changed role during a stream (true: it now swipes). SDL thread.
 	void SetDpadTouchChanged(std::function<void(bool)> callback);
+	/// What the console makes the controller do, for whoever shows it on screen or
+	/// watches for it: the two motors from 0 to 1 (left: the heavy one, right: the
+	/// light one; PS5 haptics played as rumble count for both), and whether a
+	/// controller in the player's hands is rendering it (false: nothing vibrates,
+	/// or the player is on the keyboard and the mouse). Called on the SDL thread,
+	/// each time one of the three changes.
+	using RumbleSink = std::function<void(float left, float right, bool felt)>;
+	void SetRumbleSink(RumbleSink sink);
+	/// When the player last did something meant for the game, on a controller or
+	/// on the keyboard and the mouse (GetTickCount64 milliseconds; 0: never).
+	int64_t LastGameInputMs() const;
 
 private:
 	struct Pad;
@@ -211,6 +226,8 @@ private:
 	void ApplyRumble(Pad &pad, uint16_t low, uint16_t high);
 	uint8_t DualSenseIntensityByte() const;
 	void TickHaptics();
+	void NotifyRumble();
+	bool RumbleFelt() const;
 	void TickTaps();
 	void TickDpadChord(int64_t now);
 	void TickMenuChord();
@@ -235,6 +252,7 @@ private:
 	std::function<void()> micButton_;
 	std::function<void()> menuChord_;
 	std::function<void(bool)> dpadTouchChanged_;
+	RumbleSink rumbleSink_;
 	std::vector<ControllerInfo> infos_;
 	bool ps5_ = true;
 	bool controllersEnabled_ = true;
@@ -272,10 +290,30 @@ private:
 	bool hapticRumbleOn_ = false;
 	int64_t lastHapticTickMs_ = 0;
 
+	// What the console asks of the controller right now (SDL thread), and what the
+	// rumble sink was last told.
+	float consoleRumble_[2] = {};
+	float hapticLevel_ = 0;
+	float toldRumble_[2] = { -1.0f, -1.0f };
+	bool toldFelt_ = false;
+	// Who the player is using: the last thing done on a controller, and on the
+	// keyboard or the mouse (any thread). Only what reaches the game counts: a
+	// controller used for something else while the window is behind is not the
+	// player coming back to the stream.
+	std::atomic<int64_t> lastPadInputMs_{ 0 };
+	std::atomic<int64_t> lastKbmInputMs_{ 0 };
+	std::atomic<bool> padsReachGame_{ false };
+
 	// SDL thread only
 	InputTuning live_; // the tuning as last seen by this thread
 	bool haveSink_ = false;
 	bool motionEnabled_ = false;
+	// The mouse as the controller's motion sensor ("gyro" role)
+	MouseGyro mouseGyro_;
+	MouseGyro::Motion mouseMotion_;
+	bool mouseGyroOn_ = false;   // the motion sent is the mouse's
+	bool mouseGyroBusy_ = false; // a movement is still being told
+	int64_t mouseGyroUs_ = 0;    // when the mouse was last turned into motion
 	// D-pad acting as a finger on the touchpad
 	bool dpadSwipeMode_ = false;
 	int64_t dpadChordSinceMs_ = 0;

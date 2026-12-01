@@ -53,6 +53,7 @@ function emulateHotkeys(core) {
       else if (is('hotkey.mute')) core.streamDev.toggleMute();
       else if (is('hotkey.captureMouse')) call('stream.captureMouse', { enabled: !stream.mouseCaptured });
       else if (is('hotkey.compare')) call('stream.compare', { enabled: !(stream.compare && stream.compare.enabled) });
+      else if (is('hotkey.watch')) call('stream.watch');
       else if (is('hotkey.disconnect')) call('stream.stop', { sleep: s['session.onDisconnect'] === 'sleep' });
       else if (is('hotkey.psButton')) call('stream.button', { button: 'ps' });
     } catch (err) {
@@ -97,6 +98,7 @@ function createDevApi(core) {
     streamFail: () => core.streamDev.fail(),
     streamDrop: () => core.streamDev.drop(),
     openKeyboard: () => core.streamDev.openKeyboard(),
+    rumble: () => core.streamDev.rumble(),
     hotkey: (action) => core.emit('hotkey', { action }),
     rescan: () => core.discover({ announce: false }),
     toast(kind) {

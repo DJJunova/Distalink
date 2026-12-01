@@ -19,7 +19,7 @@ Open a [discussion](https://github.com/DJJunova/Distalink/discussions) in **Idea
 ## Pull requests
 
 1. Build the project as the [README](README.md#building-from-source) explains.
-2. Keep each pull request to one subject, and say what you tested (the program has test options, listed at the top of `app/src/main.cpp`: `--play`, `--shot`, `--bridge-test`…).
+2. Keep each pull request to one subject, and say what you tested (the program has test options, listed at the top of `app/src/main.cpp`: `--play`, `--shot`, `--bridge-test`…; three check programs are built on demand with `cmake --build <build folder> --target <name>`: `psr_input_check` for controllers, keyboard and mouse, `psr_logic_check` for the game cadence detector and the lookout, `xbox_fake_console`, a pretend Xbox).
 3. The interface has no build step: `ui/index.html` runs in a browser with a simulated backend (`python -m http.server --directory ui`), handy to work on screens.
 
 Rules of the repository:

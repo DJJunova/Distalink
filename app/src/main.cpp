@@ -27,7 +27,8 @@ namespace {
 ///   --upscaler <id>         override the upscaling method
 ///   --debug-view motion     DLSS mode: show the motion estimated between pictures
 ///   --motion-stats          DLSS mode: log figures about that motion
-///   --shot-phase <j>        ... the j-th picture generated before picture n (frame generation)
+///   --shot-phase <j>        ... the j-th picture generated before picture n (frame generation;
+///                           when the game's own rate is followed, j goes up to factor x ratio - 1)
 ///   --display-hz <n>        treat the display as showing n pictures per second (frame generation)
 ///   --play-fps <n>          play the file at n pictures per second instead of 60
 ///   --force-hdr             treat the display as an HDR one, to check the HDR path without it
@@ -38,6 +39,9 @@ namespace {
 ///   --dev-connect           start a stream to the pretend console after launch
 ///   --bridge-test           run every interface command through the real bridge, log the results, exit
 ///   --ui-route <route>      open the interface on this screen ("settings/image", "about"...)
+///   --dev-watch <seconds>   set the lookout that long after the picture arrived
+///   --dev-rumble <seconds>  pretend the console makes the controller vibrate, that long after the picture arrived
+///   --dev-alerts            let the lookout call the user in such a run too (sound, taskbar, Windows notification)
 psr::LaunchOptions ParseArguments()
 {
 	psr::LaunchOptions options;
@@ -98,6 +102,12 @@ psr::LaunchOptions ParseArguments()
 			options.devXbox = psr::Narrow(args[++i]);
 		else if(arg == L"--dev-press" && hasValue)
 			options.devPress = psr::Narrow(args[++i]);
+		else if(arg == L"--dev-watch" && hasValue)
+			options.devWatchSec = _wtof(args[++i].c_str());
+		else if(arg == L"--dev-rumble" && hasValue)
+			options.devRumbleSec = _wtof(args[++i].c_str());
+		else if(arg == L"--dev-alerts")
+			options.devAlerts = true;
 		else if(arg == L"--ui-route" && hasValue)
 			options.uiRoute = psr::Narrow(args[++i]);
 		else if(arg == L"--size" && hasValue)

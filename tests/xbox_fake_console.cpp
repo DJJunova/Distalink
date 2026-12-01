@@ -9,6 +9,8 @@
 //   xbox_fake_console --port 47990 --clip clip.h264 --seconds 30 --report report.json
 //                     [--drop N] (every Nth video packet left out the first time)
 //                     [--name "Living room Xbox"] (the console's name in the list)
+//                     [--quiet-until S] (silence instead of the tone for the first S seconds of the stream)
+//                     [--rumble-at S] (when the rumble is sent, 2 seconds in by default)
 //
 // The clip must be H.264 Annex-B with an access unit delimiter before each
 // picture (ffmpeg -bsf:v h264_metadata=aud=insert).
@@ -48,6 +50,8 @@ std::string gReportPath;
 int gDropEvery = 0;
 // The name the console gives itself in the list of the account's consoles.
 std::string gConsoleName = "Xbox de test";
+double gQuietUntil = 0;
+double gRumbleAt = 2.0;
 std::atomic<int> gDropped{ 0 };
 
 /// Leaves out every Nth packet on its way to the network (after the
@@ -237,9 +241,11 @@ void StartMedia(std::shared_ptr<Console> console)
 			// the sound: a 440 Hz tone in 20 ms packets
 			while(audioFrame < static_cast<int64_t>(elapsed * 50.0) + 1 && encoder)
 			{
+				// (silence first when asked: a game that waits, then calls the player)
+				const double level = static_cast<double>(audioFrame) / 50.0 < gQuietUntil ? 0.0 : 3000.0;
 				for(int i = 0; i < 960; i++)
 				{
-					const auto v = static_cast<int16_t>(std::sin(phase) * 3000.0);
+					const auto v = static_cast<int16_t>(std::sin(phase) * level);
 					pcm[2 * i] = v;
 					pcm[2 * i + 1] = v;
 					phase += 2.0 * 3.14159265358979 * 440.0 / 48000.0;
@@ -260,8 +266,8 @@ void StartMedia(std::shared_ptr<Console> console)
 				}
 				audioFrame++;
 			}
-			// one rumble, two seconds in: both motors at half, 300 ms
-			if(!rumbleSent && elapsed > 2.0)
+			// one rumble, two seconds in (or when asked): both motors at half, 300 ms
+			if(!rumbleSent && elapsed > gRumbleAt)
 			{
 				rumbleSent = true;
 				const uint8_t rumble[13] = { 128, 0, 0, 0, 50, 50, 0, 0, 0x2C, 0x01, 0, 0, 0 };
@@ -638,6 +644,10 @@ int main(int argc, char **argv)
 			gDropEvery = std::atoi(argv[i + 1]);
 		else if(name == "--name")
 			gConsoleName = argv[i + 1];
+		else if(name == "--quiet-until")
+			gQuietUntil = std::atof(argv[i + 1]);
+		else if(name == "--rumble-at")
+			gRumbleAt = std::atof(argv[i + 1]);
 	}
 	rtc::InitLogger(rtc::LogLevel::Warning);
 	WSADATA wsa{};

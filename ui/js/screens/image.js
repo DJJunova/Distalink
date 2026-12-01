@@ -10,7 +10,7 @@ import { setSetting, resetSetting, run } from '../lib/actions.js';
 import { href, navigate } from '../lib/router.js';
 import { pictureInfo, resolveUpscalerId, upscalerShort, defaultProfile } from '../lib/domain.js';
 import { useAdvanced, viewGroups, viewOptions } from '../lib/settings-view.js';
-import { frameGenInfo } from '../lib/framegen.js';
+import { frameGenInfo, cadenceInfo } from '../lib/framegen.js';
 import { fmtNumber } from '../lib/format.js';
 import { Button, Chip, Badge, Notice, Stat } from '../components/ui.js';
 import { Icon } from '../components/icon.js';
@@ -95,12 +95,10 @@ export function ImageSettings({ focusKey = null }) {
     : g));
   const view = viewGroups(others, { advanced, reveal: focusKey, getValue, system });
   const usual = defaultProfile(profiles);
+  const genFor = { value: settings['image.frameGen'], refreshHz: display.refreshHz, fps: Number(usual && usual.values['video.fps']) || 60 };
   const extras = {
-    'image.frameGen': frameGenInfo({
-      value: settings['image.frameGen'],
-      refreshHz: display.refreshHz,
-      fps: Number(usual && usual.values['video.fps']) || 60,
-    }),
+    'image.frameGen': frameGenInfo(genFor),
+    'image.frameGenCadence': cadenceInfo(genFor),
   };
 
   return html`<div class="set-section-head">

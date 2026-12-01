@@ -63,6 +63,18 @@ std::string_view RequestedUpscaler(const RenderConfig &config)
 	return config.upscaler;
 }
 
+/// Development aid (DISTALINK_CADENCE=log): the display thread says in the log
+/// what it takes each picture for, and which presentations held it for long.
+bool TraceOn()
+{
+	static const bool on = [] {
+		char text[16];
+		size_t length = 0;
+		return getenv_s(&length, text, sizeof(text), "DISTALINK_CADENCE") == 0 && length > 0 && std::string_view(text) == "log";
+	}();
+	return on;
+}
+
 int64_t NowUs()
 {
 	static LARGE_INTEGER frequency = [] {
@@ -425,15 +437,20 @@ AVFrame *Renderer::TakeDueFrame()
 		return nullptr;
 	// Leave the picture in the queue until DXGI has room. The decoder can
 	// replace it during the wait, or a disconnect can discard it altogether.
-	if(vsync && frameLatencyWaitable_ && !deviceLost_ && !occluded_)
+	// (Room is announced once per presentation: a picture that was taken and not
+	// presented, a copy the game's cadence announced, leaves nothing to wait for,
+	// and waiting all the same would hold the next pictures back.)
+	if(vsync && frameLatencyWaitable_ && presentedSinceWait_ && !deviceLost_ && !occluded_)
 	{
 		lock.unlock();
 		WaitForSingleObject(frameLatencyWaitable_, 25);
+		presentedSinceWait_ = false;
 		lock.lock();
 	}
 	if(queue_.empty() || !streaming_ || !running_)
 		return nullptr;
 	AVFrame *frame = queue_.front().frame;
+	lastTakenUs_ = queue_.front().arrivalUs;
 	queue_.pop_front();
 	return frame;
 }
@@ -593,7 +610,9 @@ void Renderer::ThreadMain()
 		}
 
 		DWORD waitMs = 1000;
-		if(streamingNow)
+		if(heldFrame_)
+			waitMs = 0; // (a picture is already in hand)
+		else if(streamingNow)
 		{
 			std::lock_guard lock(queueMutex_);
 			waitMs = FrameWaitMsLocked();
@@ -625,10 +644,16 @@ void Renderer::ThreadMain()
 				MainThread::Post(capabilitiesChanged_);
 		}
 
-		AVFrame *frame = streaming_ ? TakeDueFrame() : nullptr;
-		if(frame && deviceLost_)
+		// (first the picture the last turn took from the queue itself, if any: see
+		// SkipRepeatedPictures)
+		AVFrame *frame = heldFrame_ ? heldFrame_ : streaming_ ? TakeDueFrame() : nullptr;
+		const bool held = frame != nullptr && frame == heldFrame_;
+		heldFrame_ = nullptr;
+		if(frame && (deviceLost_ || !streaming_))
 		{
-			// Nothing can be drawn any more: the owner is about to restart us.
+			// Nothing can be drawn any more (the owner is about to restart us), or the
+			// stream ended while this picture was kept for the next turn.
+			ForgetSource(frame);
 			av_frame_free(&frame);
 			FailScreenshots();
 			continue;
@@ -643,9 +668,15 @@ void Renderer::ThreadMain()
 					occluded_ = false;
 			}
 			if(!occluded_)
-				DrawFrame(frame);
+				DrawFrame(frame, held);
 			else
+			{
 				FailScreenshots(); // nothing is drawn for a window that is not shown
+				// (whoever watches the stream still gets its picture)
+				if(probing_)
+					ProbeHidden(frame);
+			}
+			ForgetSource(frame);
 			av_frame_free(&frame);
 			continue;
 		}
@@ -705,6 +736,8 @@ void Renderer::ThreadMain()
 		}
 	}
 
+	if(heldFrame_)
+		av_frame_free(&heldFrame_);
 	{
 		std::lock_guard d3d(device_->Lock());
 		ReleaseVideoProcessor();
@@ -873,6 +906,7 @@ bool Renderer::CreatePipeline()
 		{ video::PSNearest, std::addressof(psNearest_) }, { video::PSBicubic, std::addressof(psBicubic_) },
 		{ video::PSLanczos, std::addressof(psLanczos_) }, { video::PSFinal, std::addressof(psFinal_) },
 		{ video::PSHybrid, std::addressof(psHybrid_) },
+		{ video::PSLumaReduce, std::addressof(psLumaReduce_) }, { video::PSLumaChange, std::addressof(psLumaChange_) },
 	};
 	for(const auto &entry : shaders)
 	{
@@ -937,8 +971,15 @@ void Renderer::ReleaseSizeDependent()
 	sourceLuma_.reset();
 	sourceChroma_.reset();
 	sourceWidth_ = sourceHeight_ = 0;
+	sourceOf_ = nullptr;
 	std::vector<uint8_t>().swap(uploadScratch_);
 	haveScaled_ = false;
+	probeMid_ = {};
+	probeSmall_ = {};
+	for(ProbeRead &read : probeReads_)
+		read = {};
+	lastProbeUs_ = 0;
+	StopCadence();
 }
 
 void Renderer::ReleasePipeline()
@@ -951,6 +992,8 @@ void Renderer::ReleasePipeline()
 	psLanczos_.reset();
 	psFinal_.reset();
 	psHybrid_.reset();
+	psLumaReduce_.reset();
+	psLumaChange_.reset();
 	samplerLinear_.reset();
 	samplerPoint_.reset();
 	rasterizer_.reset();
@@ -1041,7 +1084,14 @@ void Renderer::Present()
 		vsync = config_.vsync;
 	}
 	const bool tearing = !vsync && (swapChainFlags_ & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
+	const int64_t asked = NowUs();
 	HRESULT hr = swapChain_->Present(vsync ? 1 : 0, tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
+	lastPresentUs_ = NowUs();
+	presentedSinceWait_ = true;
+	// (development aid: a presentation that holds the thread for long is what a
+	// picture given up, or a hitch in the pictures shown, usually comes from)
+	if(lastPresentUs_ - asked > 10000 && TraceOn())
+		LogInfo("render", "Presentation took {:.1f} ms", static_cast<double>(lastPresentUs_ - asked) / 1000.0);
 	if(hr == DXGI_STATUS_OCCLUDED)
 		occluded_ = true;
 	else if(hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET)
@@ -1248,6 +1298,506 @@ bool Renderer::UploadSoftwareFrame(AVFrame *frame, bool tenBit)
 	}
 	context->Unmap(sourceTexture_.get(), 0);
 	return true;
+}
+
+bool Renderer::LoadSource(AVFrame *frame, int width, int height, bool tenBit)
+{
+	if(sourceOf_ == frame && sourceTexture_)
+		return true;
+	sourceOf_ = nullptr;
+	const bool hardware = frame->format == AV_PIX_FMT_D3D11;
+	if(!EnsureSource(width, height, tenBit, !hardware))
+		return false;
+	if(hardware)
+	{
+		auto *texture = reinterpret_cast<ID3D11Texture2D *>(frame->data[0]);
+		const UINT slice = static_cast<UINT>(reinterpret_cast<intptr_t>(frame->data[1]));
+		D3D11_BOX box{ 0, 0, 0, static_cast<UINT>(width), static_cast<UINT>(height), 1 };
+		device_->Context()->CopySubresourceRegion(sourceTexture_.get(), 0, 0, 0, 0, texture, slice, &box);
+	}
+	else if(!UploadSoftwareFrame(frame, tenBit))
+		return false;
+	sourceOf_ = frame;
+	return true;
+}
+
+void Renderer::ForgetSource(const AVFrame *frame)
+{
+	// (the next picture may well be given the same address)
+	if(sourceOf_ == frame)
+		sourceOf_ = nullptr;
+}
+
+// ------------------------------------------------------------------- the probe
+
+void Renderer::SetPictureProbe(PictureProbe probe)
+{
+	const bool on = static_cast<bool>(probe);
+	{
+		std::lock_guard lock(stateMutex_);
+		probe_ = std::move(probe);
+	}
+	// A copy still on its way from the time of a watcher before must not reach
+	// this one: it shows the picture of then, which would be taken as the picture
+	// to compare the next ones with.
+	if(on)
+		probeFresh_ = true;
+	probing_ = on;
+}
+
+void Renderer::RunProbe(AVFrame *frame, int width, int height, bool tenBit)
+{
+	ID3D11DeviceContext *context = device_->Context();
+	if(probeFresh_.exchange(false))
+	{
+		for(ProbeRead &read : probeReads_)
+			read.pending = false;
+		lastProbeUs_ = 0;
+	}
+	// ---- the copies the graphics card has finished
+	for(ProbeRead &read : probeReads_)
+	{
+		if(!read.pending)
+			continue;
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		// Never wait for the graphics card: what is not ready is read at the next picture.
+		const HRESULT hr = context->Map(read.staging.get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+		if(hr == DXGI_ERROR_WAS_STILL_DRAWING)
+			continue;
+		read.pending = false;
+		if(FAILED(hr))
+			continue;
+		PictureProbe probe;
+		{
+			std::lock_guard lock(stateMutex_);
+			probe = probe_;
+		}
+		if(probe)
+			probe(static_cast<const uint8_t *>(mapped.pData), kProbeWidth, kProbeHeight, static_cast<int>(mapped.RowPitch));
+		context->Unmap(read.staging.get(), 0);
+	}
+
+	// ---- a new one, four times a second
+	const int64_t now = NowUs();
+	ProbeRead &read = probeReads_[probeNext_];
+	if(now - lastProbeUs_ < 250000 || read.pending)
+		return;
+	constexpr int kMidWidth = 480, kMidHeight = 270;
+	if(!LoadSource(frame, width, height, tenBit) || !EnsureTarget(probeMid_, kMidWidth, kMidHeight)
+			|| !EnsureTarget(probeSmall_, kProbeWidth, kProbeHeight))
+		return;
+	if(!read.staging)
+	{
+		D3D11_TEXTURE2D_DESC desc{};
+		probeSmall_.texture->GetDesc(&desc);
+		desc.Usage = D3D11_USAGE_STAGING;
+		desc.BindFlags = 0;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		if(FAILED(device_->Device()->CreateTexture2D(&desc, nullptr, &read.staging)))
+			return;
+	}
+	lastProbeUs_ = now;
+
+	// The planes straight to a small RGB picture (an SDR one, whatever the stream:
+	// what is compared must not depend on the display), then smaller again.
+	ShaderParams convert{};
+	std::memcpy(convert.yuvOffset, yuvOffset_, sizeof(convert.yuvOffset));
+	std::memcpy(convert.yuvRow0, yuvRows_[0], sizeof(convert.yuvRow0));
+	std::memcpy(convert.yuvRow1, yuvRows_[1], sizeof(convert.yuvRow1));
+	std::memcpy(convert.yuvRow2, yuvRows_[2], sizeof(convert.yuvRow2));
+	convert.srcSize[0] = static_cast<float>(width);
+	convert.srcSize[1] = static_cast<float>(height);
+	convert.srcSize[2] = 1.0f / width;
+	convert.srcSize[3] = 1.0f / height;
+	convert.dstSize[0] = static_cast<float>(kMidWidth);
+	convert.dstSize[1] = static_cast<float>(kMidHeight);
+	convert.dstSize[2] = 1.0f / kMidWidth;
+	convert.dstSize[3] = 1.0f / kMidHeight;
+	convert.misc[2] = frame->chroma_location == AVCHROMA_LOC_CENTER ? 0.0f : 0.5f / width;
+	convert.misc[3] = sourceHdr_ ? 1.0f : 0.0f;
+	convert.dir[3] = static_cast<float>(width / 2);
+	convert.extra[0] = static_cast<float>(height / 2);
+	convert.extra[1] = kSdrWhiteNits;
+	RunPass(psConvert_.get(), sourceLuma_.get(), sourceChroma_.get(), probeMid_.view.get(), kMidWidth, kMidHeight, convert);
+	ShaderParams reduce{};
+	reduce.srcSize[0] = static_cast<float>(kMidWidth);
+	reduce.srcSize[1] = static_cast<float>(kMidHeight);
+	reduce.srcSize[2] = 1.0f / kMidWidth;
+	reduce.srcSize[3] = 1.0f / kMidHeight;
+	reduce.dstSize[0] = static_cast<float>(kProbeWidth);
+	reduce.dstSize[1] = static_cast<float>(kProbeHeight);
+	reduce.dstSize[2] = 1.0f / kProbeWidth;
+	reduce.dstSize[3] = 1.0f / kProbeHeight;
+	RunPass(psBilinear_.get(), probeMid_.resource.get(), nullptr, probeSmall_.view.get(), kProbeWidth, kProbeHeight, reduce);
+	context->CopyResource(read.staging.get(), probeSmall_.texture.get());
+	read.pending = true;
+	probeNext_ ^= 1;
+}
+
+void Renderer::ProbeHidden(AVFrame *frame)
+{
+	const bool hardware = frame->format == AV_PIX_FMT_D3D11;
+	AVPixelFormat softwareFormat = static_cast<AVPixelFormat>(frame->format);
+	if(hardware && frame->hw_frames_ctx)
+		softwareFormat = reinterpret_cast<AVHWFramesContext *>(frame->hw_frames_ctx->data)->sw_format;
+	const AVPixFmtDescriptor *descriptor = av_pix_fmt_desc_get(softwareFormat);
+	const bool tenBit = descriptor && descriptor->comp[0].depth > 8;
+	const int width = Even(frame->width);
+	const int height = Even(frame->height);
+	if(width < 16 || height < 16)
+		return;
+	std::lock_guard d3d(device_->Lock());
+	UpdateColorMatrix(frame, tenBit);
+	RunProbe(frame, width, height, tenBit);
+	// (nothing else flushes the commands of a window that presents nothing)
+	device_->Context()->Flush();
+}
+
+// ------------------------------------ frame generation and the game's own cadence
+
+int Renderer::FrameGenFactor(const RenderConfig &config, double intervalUs) const
+{
+	// Never more than the display shows, nor than this graphics card proved able
+	// to produce in time during this stream. Not while comparing methods side by
+	// side or looking at a development view: those are about one picture.
+	int factor = std::clamp(config.frameGen, 1, 6);
+	if(config.displayHz > 0)
+	{
+		// (by the rate the stream was asked for: the rate measured wanders a little,
+		// and the number of pictures must not change with it)
+		const double perPicture = config.streamFps > 0 ? static_cast<double>(config.displayHz) / config.streamFps
+															   : config.displayHz * intervalUs / 1.0e6;
+		factor = std::min(factor, static_cast<int>(std::floor(perPicture + 0.05)));
+	}
+	factor = std::clamp(std::min(factor, fgCeiling_), 1, 6);
+	const bool fgView = config.debugView.rfind("fg", 0) == 0;
+	if(config.compare || fgFailed_ || (!config.debugView.empty() && !fgView))
+		factor = 1;
+	return factor;
+}
+
+bool Renderer::IssueMeasure(AVFrame *frame, int width, int height, bool tenBit, int skipped)
+{
+	// The luma averaged over 8 x 8 pixels (what moves stays, what the encoder
+	// retouches from one picture to the next mostly cancels out), compared with
+	// the picture before over a coarse grid, which is copied to where it can be
+	// read back once the graphics card has done it.
+	const int reducedWidth = width / 8, reducedHeight = height / 8;
+	if(reducedWidth < kCadenceGridWidth || reducedHeight < kCadenceGridHeight || !psLumaReduce_ || !psLumaChange_)
+		return false;
+	ID3D11DeviceContext *context = device_->Context();
+	if(!LoadSource(frame, width, height, tenBit))
+		return false;
+	if(!cadenceLuma_[0].texture || cadenceLuma_[0].width != reducedWidth || cadenceLuma_[0].height != reducedHeight)
+		cadenceHavePrevious_ = false;
+	if(!EnsureTarget(cadenceLuma_[0], reducedWidth, reducedHeight, false, DXGI_FORMAT_R16_UNORM)
+			|| !EnsureTarget(cadenceLuma_[1], reducedWidth, reducedHeight, false, DXGI_FORMAT_R16_UNORM)
+			|| !EnsureTarget(cadenceGrid_, kCadenceGridWidth, kCadenceGridHeight, false, DXGI_FORMAT_R32G32B32A32_FLOAT))
+		return false;
+
+	cadenceCurrent_ ^= 1;
+	const Target &current = cadenceLuma_[cadenceCurrent_], &previous = cadenceLuma_[cadenceCurrent_ ^ 1];
+	ShaderParams reduce{};
+	reduce.srcSize[0] = static_cast<float>(width);
+	reduce.srcSize[1] = static_cast<float>(height);
+	reduce.srcSize[2] = 1.0f / width;
+	reduce.srcSize[3] = 1.0f / height;
+	reduce.dstSize[0] = static_cast<float>(reducedWidth);
+	reduce.dstSize[1] = static_cast<float>(reducedHeight);
+	reduce.dstSize[2] = 1.0f / reducedWidth;
+	reduce.dstSize[3] = 1.0f / reducedHeight;
+	RunPass(psLumaReduce_.get(), sourceLuma_.get(), nullptr, current.view.get(), reducedWidth, reducedHeight, reduce);
+	if(!cadenceHavePrevious_)
+	{
+		cadenceHavePrevious_ = true;
+		return false;
+	}
+	// (every answer still awaited holds one of the copies: none left, no measurement)
+	if(cadenceReadCount_ >= static_cast<int>(std::size(cadenceReads_)))
+		return false;
+	CadenceRead &read = cadenceReads_[(cadenceReadFirst_ + cadenceReadCount_) % static_cast<int>(std::size(cadenceReads_))];
+	if(!read.staging)
+	{
+		D3D11_TEXTURE2D_DESC desc{};
+		cadenceGrid_.texture->GetDesc(&desc);
+		desc.Usage = D3D11_USAGE_STAGING;
+		desc.BindFlags = 0;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		if(FAILED(device_->Device()->CreateTexture2D(&desc, nullptr, &read.staging)))
+			return false;
+	}
+	ShaderParams compare{};
+	compare.srcSize[0] = static_cast<float>(reducedWidth);
+	compare.srcSize[1] = static_cast<float>(reducedHeight);
+	compare.srcSize[2] = 1.0f / reducedWidth;
+	compare.srcSize[3] = 1.0f / reducedHeight;
+	compare.dstSize[0] = static_cast<float>(kCadenceGridWidth);
+	compare.dstSize[1] = static_cast<float>(kCadenceGridHeight);
+	compare.dstSize[2] = 1.0f / kCadenceGridWidth;
+	compare.dstSize[3] = 1.0f / kCadenceGridHeight;
+	RunPass(psLumaChange_.get(), current.resource.get(), previous.resource.get(), cadenceGrid_.view.get(), kCadenceGridWidth, kCadenceGridHeight,
+			compare);
+	context->CopyResource(read.staging.get(), cadenceGrid_.texture.get());
+	read.skipped = skipped;
+	read.unmeasured = cadenceUnmeasured_;
+	read.guess = CadenceDetector::Kind::New;
+	read.guessed = false;
+	cadenceUnmeasured_ = 0;
+	cadenceReadCount_++;
+	return true;
+}
+
+int Renderer::ReadMeasure(double &change, CadenceRead &entry)
+{
+	if(cadenceReadCount_ <= 0)
+		return 0;
+	ID3D11DeviceContext *context = device_->Context();
+	CadenceRead &read = cadenceReads_[cadenceReadFirst_];
+	D3D11_MAPPED_SUBRESOURCE mapped{};
+	// Never a wait for the graphics card: what is not ready is read at the next picture.
+	const HRESULT hr = context->Map(read.staging.get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+	if(hr == DXGI_ERROR_WAS_STILL_DRAWING)
+		return 0;
+	entry.skipped = read.skipped;
+	entry.unmeasured = read.unmeasured;
+	entry.guess = read.guess;
+	entry.guessed = read.guessed;
+	cadenceReadFirst_ = (cadenceReadFirst_ + 1) % static_cast<int>(std::size(cadenceReads_));
+	cadenceReadCount_--;
+	if(FAILED(hr))
+		return -1;
+	double sum = 0, count = 0;
+	for(int y = 0; y < kCadenceGridHeight; y++)
+	{
+		const float *row = reinterpret_cast<const float *>(static_cast<const uint8_t *>(mapped.pData) + static_cast<size_t>(y) * mapped.RowPitch);
+		for(int x = 0; x < kCadenceGridWidth; x++)
+		{
+			sum += static_cast<double>(row[x * 4]) * row[x * 4 + 2];
+			count += row[x * 4 + 2];
+		}
+	}
+	context->Unmap(read.staging.get(), 0);
+	if(count <= 0)
+		return -1;
+	change = sum / count;
+	return 1;
+}
+
+CadenceDetector::Kind Renderer::JudgePicture(AVFrame *frame, int width, int height, bool tenBit)
+{
+	// What is done with this picture cannot wait for the graphics card to say how
+	// much it differs from the one before: reading an answer back means waiting
+	// for everything asked of the card before it, a presentation in step with the
+	// display included, which can be a whole refresh of the display. So the
+	// question is asked now and the answer read one or two pictures later; in
+	// the meantime the picture is taken for what the cadence says it should be.
+	// A cadence is regular by nature: the guess is right picture after picture,
+	// and the answers, late as they are, tell when it stops being so.
+	cadenceOn_ = true;
+	const bool wasLocked = cadence_.Locked();
+
+	// ---- the answers that are ready, oldest first (the order is the cadence)
+	for(;;)
+	{
+		double change = 0;
+		CadenceRead entry;
+		const int answer = ReadMeasure(change, entry);
+		if(answer == 0)
+			break;
+		for(int i = 0; i < entry.unmeasured; i++)
+			cadence_.Missed(0);
+		const bool locked = cadence_.Locked();
+		const CadenceDetector::Kind truth = answer > 0 ? cadence_.Feed(change, entry.skipped) : cadence_.Missed(entry.skipped);
+		// (the guess that costs something: a new picture taken for a copy, left out
+		// and only shown with the next one)
+		if(answer > 0 && entry.guessed && locked)
+		{
+			cadenceGuesses_++;
+			if(entry.guess == CadenceDetector::Kind::Repeat && truth == CadenceDetector::Kind::New)
+				cadenceWrongGuesses_++;
+		}
+	}
+
+	// ---- this picture: asked now
+	// Pictures the queue gave up since the last one judged (they came while this
+	// thread was busy) were never seen: the detector is told how many, the
+	// cadence is counted in pictures of the stream.
+	const uint64_t dropped = dropped_.load();
+	const int skipped = cadenceHavePrevious_ ? static_cast<int>(std::min<uint64_t>(dropped - cadenceDropped_, 1000)) : 0;
+	cadenceDropped_ = dropped;
+	cadenceSkipped_ += skipped;
+	const bool issued = IssueMeasure(frame, width, height, tenBit, skipped);
+	if(!issued)
+	{
+		cadenceUnmeasured_++;
+		cadenceMissed_++;
+	}
+	// After pictures that were never seen, which picture is a copy of which is not
+	// known until the answers about the next ones are in: those are all drawn, as
+	// they come, like the pictures of a stream without a cadence.
+	if(skipped > 0)
+		cadenceUnsure_ = cadence_.Ratio() + 1;
+
+	// ---- what the cadence says it is, counting on from the last picture answered
+	// (not while the picture the cadence announced has failed to come: a fixed
+	// screen, a game that misses pictures. Every picture is then drawn as it
+	// comes, at the usual pace, until the game moves again.)
+	CadenceDetector::Kind kind = CadenceDetector::Kind::New;
+	const bool unsure = cadenceUnsure_ > 0;
+	if(unsure)
+		cadenceUnsure_--;
+	cadenceFollowing_ = cadence_.Following() && !unsure;
+	if(cadenceFollowing_)
+	{
+		int steps[64];
+		int count = 0;
+		const auto step = [&](int before) {
+			if(count < static_cast<int>(std::size(steps)))
+				steps[count++] = before;
+		};
+		for(int i = 0; i < cadenceReadCount_; i++)
+		{
+			const CadenceRead &read = cadenceReads_[(cadenceReadFirst_ + i) % static_cast<int>(std::size(cadenceReads_))];
+			for(int j = 0; j < read.unmeasured; j++)
+				step(0);
+			step(read.skipped);
+		}
+		for(int j = 0; j < cadenceUnmeasured_; j++)
+			step(0);
+		kind = cadence_.Predict(steps, count);
+		if(issued)
+		{
+			CadenceRead &mine = cadenceReads_[(cadenceReadFirst_ + cadenceReadCount_ - 1) % static_cast<int>(std::size(cadenceReads_))];
+			mine.guess = kind;
+			mine.guessed = true;
+		}
+	}
+
+	const int64_t now = NowUs();
+	const bool locked = cadence_.Locked();
+	// Development aid: what each picture was taken for.
+	if(TraceOn())
+	{
+		LogInfo("render", "Cadence: picture {} taken for {} ({}{}), came {:.1f} ms ago, {:.1f} ms after the last presentation, {} answer(s) awaited, {} never seen before it{}",
+				cadencePictures_, kind == CadenceDetector::Kind::Repeat ? "a copy" : "new", locked ? "cadence known" : "no cadence",
+				locked && !cadence_.Following() ? ", overdue" : "", static_cast<double>(now - lastTakenUs_) / 1000.0,
+				static_cast<double>(now - lastPresentUs_) / 1000.0, cadenceReadCount_, skipped, cadenceInLoop_ ? ", during a generation" : "");
+	}
+	cadencePictures_++;
+	cadenceLateSum_ += cadenceReadCount_;
+	if(cadence_.Following())
+		cadenceLockedPictures_++;
+	if(locked != wasLocked || locked != cadenceWasLocked_)
+	{
+		cadenceWasLocked_ = locked;
+		if(locked)
+			cadenceLocks_++;
+		// (a stream that keeps changing its mind is told once every few seconds)
+		if(now - cadenceLogUs_ > 3000000)
+		{
+			cadenceLogUs_ = now;
+			if(locked)
+			{
+				LogInfo("render", "Frame generation follows the game: one new picture in {} (new pictures differ by {:.3f}, repeated ones by {:.4f})",
+						cadence_.Ratio(), cadence_.NewLevel(), cadence_.RepeatLevel());
+			}
+			else
+				LogInfo("render", "Frame generation follows the stream again: {}", cadence_.LostBecause());
+		}
+	}
+	// Once a minute: how it went (what a report about a real stream is read from).
+	if(cadenceReportUs_ == 0)
+		cadenceReportUs_ = now;
+	else if(now - cadenceReportUs_ > 60000000)
+		ReportCadence();
+	return kind;
+}
+
+void Renderer::ReportCadence()
+{
+	if(cadencePictures_ > 0)
+	{
+		LogInfo("render",
+				"Game cadence: followed for {} of {} pictures ({} time(s)); {} of {} guesses wrong; {} pictures never seen, {} not measured; answers {:.1f} picture(s) late on average",
+				cadenceLockedPictures_, cadencePictures_, cadenceLocks_, cadenceWrongGuesses_, cadenceGuesses_, cadenceSkipped_, cadenceMissed_,
+				static_cast<double>(cadenceLateSum_) / cadencePictures_);
+	}
+	cadenceReportUs_ = NowUs();
+	cadenceMissed_ = cadencePictures_ = cadenceLockedPictures_ = cadenceLocks_ = cadenceSkipped_ = 0;
+	cadenceGuesses_ = cadenceWrongGuesses_ = 0;
+	cadenceLateSum_ = 0;
+}
+
+bool Renderer::ExpectedRepeat(CadenceDetector::Kind kind) const
+{
+	// A copy the cadence announces: one after each new picture for a game at 30
+	// pictures per second in a 60 per second stream. (Only those are ever
+	// announced: when the game misses a picture or shows a fixed screen, the
+	// pictures keep being drawn at the pace of the cadence, new or not.)
+	return kind == CadenceDetector::Kind::Repeat && cadenceFollowing_;
+}
+
+AVFrame *Renderer::TakeWaitingFrame()
+{
+	std::lock_guard lock(queueMutex_);
+	if(queue_.empty() || !streaming_ || !running_ || queue_.front().dueUs > NowUs() + 500)
+		return nullptr;
+	AVFrame *frame = queue_.front().frame;
+	lastTakenUs_ = queue_.front().arrivalUs;
+	queue_.pop_front();
+	return frame;
+}
+
+void Renderer::CountRepeatedPicture()
+{
+	// A picture of the stream all the same: it is on screen, as its original.
+	presented_++;
+	fpsWindowFrames_++;
+}
+
+bool Renderer::SkipRepeatedPictures(int width, int height, bool tenBit)
+{
+	while(AVFrame *next = TakeWaitingFrame())
+	{
+		// (a stream that changes size: nothing to compare, and not this turn's business)
+		const bool sameSize = Even(next->width) == width && Even(next->height) == height;
+		cadenceInLoop_ = true;
+		const CadenceDetector::Kind kind = sameSize ? JudgePicture(next, width, height, tenBit) : CadenceDetector::Kind::New;
+		cadenceInLoop_ = false;
+		if(sameSize && ExpectedRepeat(kind))
+		{
+			CountRepeatedPicture();
+			ForgetSource(next);
+			av_frame_free(&next);
+			continue;
+		}
+		heldFrame_ = next;
+		heldKind_ = kind;
+		return false;
+	}
+	return true;
+}
+
+void Renderer::StopCadence()
+{
+	// (the end of a stream, or of the option: what it did is worth a line)
+	ReportCadence();
+	cadence_.Reset();
+	cadenceLuma_[0] = {};
+	cadenceLuma_[1] = {};
+	cadenceGrid_ = {};
+	for(CadenceRead &read : cadenceReads_)
+		read = {};
+	cadenceReadFirst_ = cadenceReadCount_ = 0;
+	cadenceUnmeasured_ = 0;
+	cadenceUnsure_ = 0;
+	cadenceFollowing_ = false;
+	cadenceHavePrevious_ = false;
+	cadenceOn_ = false;
+	cadenceWasLocked_ = false;
+	cadenceRatio_ = 1;
+	gameFps_ = 0;
+	cadenceReportUs_ = 0;
 }
 
 void Renderer::UpdateColorMatrix(const AVFrame *frame, bool tenBit)
@@ -1822,7 +2372,7 @@ void Renderer::HandleScreenshot(std::vector<ScreenshotRequest> &list)
 	}
 }
 
-void Renderer::DrawFrame(AVFrame *frame)
+void Renderer::DrawFrame(AVFrame *frame, bool judged)
 {
 	RenderConfig config;
 	{
@@ -1886,6 +2436,37 @@ void Renderer::DrawFrame(AVFrame *frame)
 	dest.bottom = dest.top + shownHeight;
 
 	UpdateColorMatrix(frame, tenBit);
+	if(probing_)
+		RunProbe(frame, width, height, tenBit);
+
+	// ---- frame generation: how many pictures for each picture of the stream
+	double intervalUs;
+	{
+		std::lock_guard lock(queueMutex_);
+		intervalUs = intervalUs_;
+	}
+	int fgFactor = FrameGenFactor(config, intervalUs);
+
+	// ---- and does this picture bring anything new?
+	// A game slower than the stream has each of its pictures sent several times.
+	// Once that cadence is known, the copies are left alone (the generation of
+	// the pictures before them is still running, or the original is on screen)
+	// and the pictures generated are spread over the whole picture of the game.
+	cadenceRatio_ = 1;
+	if(fgFactor > 1 && config.frameGenCadence)
+	{
+		const CadenceDetector::Kind kind = judged ? heldKind_ : JudgePicture(frame, width, height, tenBit);
+		if(ExpectedRepeat(kind))
+		{
+			CountRepeatedPicture();
+			return;
+		}
+		if(cadenceFollowing_ && kind == CadenceDetector::Kind::New)
+			cadenceRatio_ = cadence_.Ratio();
+		gameFps_ = cadence_.Following() ? 1.0e6 / (intervalUs * cadence_.Ratio()) : 0.0;
+	}
+	else if(cadenceOn_)
+		StopCadence(); // switched off: give its surfaces back
 
 	// ---- what goes to the display
 	// An HDR10 stream keeps its values (PQ, BT.2020) from the conversion to the
@@ -1957,28 +2538,6 @@ void Renderer::DrawFrame(AVFrame *frame)
 		}
 	} shotsBack{ *this, shots };
 
-	// ---- frame generation: how many pictures for each picture of the stream
-	// Never more than the display shows, nor than this graphics card proved able
-	// to produce in time during this stream. Not while comparing methods side by
-	// side or looking at a development view: those are about one picture.
-	double intervalUs;
-	{
-		std::lock_guard lock(queueMutex_);
-		intervalUs = intervalUs_;
-	}
-	int fgFactor = std::clamp(config.frameGen, 1, 6);
-	if(config.displayHz > 0)
-	{
-		// (by the rate the stream was asked for: the rate measured wanders a little,
-		// and the number of pictures must not change with it)
-		const double perPicture = config.streamFps > 0 ? static_cast<double>(config.displayHz) / config.streamFps
-															   : config.displayHz * intervalUs / 1.0e6;
-		fgFactor = std::min(fgFactor, static_cast<int>(std::floor(perPicture + 0.05)));
-	}
-	fgFactor = std::clamp(std::min(fgFactor, fgCeiling_), 1, 6);
-	const bool fgView = config.debugView.rfind("fg", 0) == 0;
-	if(config.compare || fgFailed_ || (!config.debugView.empty() && !fgView))
-		fgFactor = 1;
 	motionThisFrame_ = false;
 
 	bool wantSourceRgb = method != "vsr_driver" || config.compare || fgFactor > 1;
@@ -2019,19 +2578,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 	// ---- the stream's own picture as RGB
 	if(wantSourceRgb)
 	{
-		if(!EnsureSource(width, height, tenBit, !hardware) || !EnsureTarget(rgb_, width, height, false, workFormat_))
-			return;
-		bool sourceOk = true;
-		if(hardware)
-		{
-			auto *texture = reinterpret_cast<ID3D11Texture2D *>(frame->data[0]);
-			const UINT slice = static_cast<UINT>(reinterpret_cast<intptr_t>(frame->data[1]));
-			D3D11_BOX box{ 0, 0, 0, static_cast<UINT>(width), static_cast<UINT>(height), 1 };
-			context->CopySubresourceRegion(sourceTexture_.get(), 0, 0, 0, 0, texture, slice, &box);
-		}
-		else
-			sourceOk = UploadSoftwareFrame(frame, tenBit);
-		if(!sourceOk)
+		if(!LoadSource(frame, width, height, tenBit) || !EnsureTarget(rgb_, width, height, false, workFormat_))
 			return;
 
 		ShaderParams convert = params;
@@ -2382,6 +2929,10 @@ void Renderer::DrawFrame(AVFrame *frame)
 
 	const int64_t cycleStart = NowUs();
 	const double slotUs = intervalUs / fgFactor;
+	// Pictures shown for this one: the factor, times the pictures of the stream a
+	// picture of the game lasts when the game's own cadence is followed (the slot
+	// stays the same: the same pictures per second, spread over a longer interval).
+	const int perPicture = fgFactor > 1 ? fgFactor * cadenceRatio_ : 1;
 	int64_t waitedUs = 0; // time spent outside the drawing itself (waiting for a slot, presenting)
 	int picturesShown = 0;
 	bool shotsTaken = false;
@@ -2389,12 +2940,12 @@ void Renderer::DrawFrame(AVFrame *frame)
 	if(generating)
 	{
 		frameGen_.SetDebugView(config.debugView == "fg:vectors" ? 1 : config.debugView == "fg:sides" ? 2 : 0);
-		for(int j = 1; j < fgFactor; j++)
+		for(int j = 1; j < perPicture; j++)
 		{
 			// (one of them is timed: they all cost the same)
 			if(j == 1)
 				BeginGpu(fgPictureTimer_);
-			const bool made = frameGen_.Generate(static_cast<float>(j) / static_cast<float>(fgFactor), fgPicture_.view.get());
+			const bool made = frameGen_.Generate(static_cast<float>(j) / static_cast<float>(perPicture), fgPicture_.view.get());
 			if(j == 1)
 				EndGpu(fgPictureTimer_);
 			if(!made || !drawToWindow(fgPicture_))
@@ -2414,13 +2965,29 @@ void Renderer::DrawFrame(AVFrame *frame)
 			if(deviceLost_ || !running_)
 				return;
 			if(config.vsync && frameLatencyWaitable_)
+			{
 				WaitForSingleObject(frameLatencyWaitable_, 25);
+				presentedSinceWait_ = false;
+			}
 			d3d.lock();
 			waitedUs += NowUs() - unlocked;
 			// Never behind the stream: when its next picture is already waiting (this
 			// one came late, the network delivered two at once), the in-between
 			// pictures left are given up and this picture is shown at once.
-			if(j + 1 < fgFactor && NextPictureDue())
+			if(cadenceRatio_ > 1)
+			{
+				// Following the game's cadence, the pictures that wait are expected:
+				// copies of the one these lead to. They are taken and left alone, at
+				// every slot (left in the queue, a copy would be pushed out by the
+				// next picture and counted as a picture shown late). Anything else
+				// cuts the interval short, like any picture that waits.
+				if(NextPictureDue() && !SkipRepeatedPictures(width, height, tenBit) && j + 1 < perPicture)
+				{
+					rushed = true;
+					break;
+				}
+			}
+			else if(j + 1 < perPicture && NextPictureDue())
 			{
 				rushed = true;
 				break;
@@ -2460,7 +3027,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 	{
 		// A graphics card that cannot produce the pictures in time shows them late
 		// and bunched: after a second and a half of that, one picture fewer.
-		const int64_t lastSlot = rushed ? NowUs() : cycleStart + static_cast<int64_t>((fgFactor - 1) * slotUs);
+		const int64_t lastSlot = rushed ? NowUs() : cycleStart + static_cast<int64_t>((perPicture - 1) * slotUs);
 		const bool late = !rushed && NowUs() - lastSlot > static_cast<int64_t>(slotUs * 0.75);
 		fgLateCycles_ = late ? fgLateCycles_ + 1 : std::max(0, fgLateCycles_ - 2);
 		if(fgLateCycles_ > 90)
@@ -2497,7 +3064,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 		fpsWindowStartUs_ = now;
 	}
 	fgFactorInUse_ = generating ? fgFactor : 1;
-	fgDelayMs_ = generating ? (fgFactor - 1) * slotUs / 1000.0 : 0.0;
+	fgDelayMs_ = generating ? (perPicture - 1) * slotUs / 1000.0 : 0.0;
 	upscalerActive_ = !(method == "vsr_driver" && vsrJudgedInactive_);
 
 	double jitterUs;
@@ -2510,7 +3077,9 @@ void Renderer::DrawFrame(AVFrame *frame)
 	stats_.displayFps = displayFps_ > 0 ? displayFps_ : fps_;
 	stats_.frameGen = fgFactorInUse_;
 	stats_.frameGenDelayMs = fgDelayMs_;
-	stats_.frameGenGpuMs = generating ? (fgOwnMotion_ ? fgMotionTimer_.ms : 0.0) + (fgFactor - 1) * fgPictureTimer_.ms : 0.0;
+	// (per picture of the stream: a picture of the game is several of them)
+	stats_.frameGenGpuMs = generating ? ((fgOwnMotion_ ? fgMotionTimer_.ms : 0.0) + (perPicture - 1) * fgPictureTimer_.ms) / cadenceRatio_ : 0.0;
+	stats_.gameFps = fgFactor > 1 ? gameFps_ : 0.0;
 	stats_.renderMs = renderMs_;
 	stats_.upscaleMs = upscaleGpuMs_;
 	stats_.pacingDelayMs = jitterUs / 1000.0;

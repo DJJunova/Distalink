@@ -118,7 +118,11 @@ export function StreamHud({ mode, position, warnOnly, stream }) {
         set('dropped', fmtNumber(s.framesDropped));
         const row = nodes.frameGenRow;
         if (row && row.hidden === gen.active) row.hidden = !gen.active;
-        if (gen.active) set('frameGen', t('hud.frameGen.value', { k: gen.factor, shown: fmtFps(gen.displayFps), delay: fmtDelay(gen.delayMs) }));
+        if (gen.active) {
+          // (with the game's own rate when the generation follows it: "jeu à 30 i/s")
+          const vars = { k: gen.factor, shown: fmtFps(gen.displayFps), delay: fmtDelay(gen.delayMs), game: fmtFps(gen.gameFps) };
+          set('frameGen', t(gen.gameFps > 0 ? 'hud.frameGen.game' : 'hud.frameGen.value', vars));
+        }
       }
       if (mode === 'graph') {
         set('latNow', fmtMs(s.latencyMs, s.latencyMs < 10 ? 1 : 0));

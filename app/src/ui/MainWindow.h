@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <functional>
+#include <string>
 
 namespace psr {
 
@@ -21,9 +22,12 @@ public:
 		std::function<void(bool suspending)> onPower;
 		std::function<void()> onDisplayChange;
 		std::function<void(bool fullscreen)> onFullscreenChange;
+		/// The user clicked the notification shown by Notify (or its icon).
+		std::function<void()> onNotificationClick;
 	};
 
 	static constexpr UINT kTaskMessage = WM_APP + 1;
+	static constexpr UINT kNotifyMessage = WM_APP + 2;
 
 	MainWindow() = default;
 	~MainWindow();
@@ -52,6 +56,21 @@ public:
 	/// Colour of the window frame drawn by Windows (COLORREF) and dark frame flag.
 	void SetFrameAppearance(COLORREF border, bool dark);
 
+	// ---- telling the user something while they are in another program
+	/// A Windows notification with the application's icon (it also puts that icon
+	/// in the notification area until ClearNotification). silent: Windows plays no
+	/// sound with it.
+	bool Notify(const std::wstring &title, const std::wstring &text, bool silent);
+	void ClearNotification();
+	bool NotificationShown() const { return notifying_; }
+	/// The taskbar button flashes until the window comes to the foreground.
+	void FlashTaskbar(bool flash);
+	/// Puts the window above the others without giving it the keyboard: whatever
+	/// the user is typing elsewhere keeps going there.
+	void RaiseWithoutFocus();
+	/// Restores the window and makes it the active one (after a click of the user's).
+	void BringToFront();
+
 private:
 	static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
 	static LRESULT CALLBACK ResizeHandleProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -68,6 +87,7 @@ private:
 	bool listeningToRawInput_ = false;
 	bool fullscreen_ = false;
 	bool sessionEnding_ = false;
+	bool notifying_ = false;
 	LONG_PTR savedStyle_ = 0;
 	WINDOWPLACEMENT savedPlacement_{ sizeof(WINDOWPLACEMENT) };
 };

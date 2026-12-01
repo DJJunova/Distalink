@@ -422,6 +422,9 @@ void App::OnStreamChanged()
 
 	if(active && !wasStreamActive_)
 	{
+		// (what the lookout saw belongs to the session before)
+		watchFired_.clear();
+		streamEndAsked_ = false;
 		if(!stream_->Request().disableVideo)
 			renderer_.RequestStreamGraphics();
 		boost_.Begin(settings_.GetBool("display.keepAwake"), settings_.GetBool("net.highPriority"), settings_.GetBool("net.wifiStreamingMode"));
@@ -451,6 +454,10 @@ void App::OnStreamChanged()
 	if(!active && wasStreamActive_)
 	{
 		boost_.End();
+		// (a lookout still set says why the session ended, unless it was ended from here)
+		WatchStreamGone();
+		rumbleNow_ = 0;
+		PushRumble();
 		SetMouseCaptured(false);
 		mouseCaptureWanted_ = false;
 		overlayInteractive_ = false;
@@ -555,7 +562,8 @@ void App::SetMouseCaptured(bool captured)
 	mouseCaptured_ = captured;
 	if(captured)
 	{
-		const bool aim = mode == "rightStick";
+		// (aiming, by the stick or by the gyroscope: the pointer is hidden and kept in)
+		const bool aim = mode == "rightStick" || mode == "gyro";
 		shield_.Show(aim);
 		window_.RaiseResizeHandle();
 		if(aim)
@@ -633,7 +641,7 @@ void App::LoadHotkeys()
 {
 	hotkeys_.clear();
 	static const char *const actions[] = { "quickMenu", "fullscreen", "hud", "screenshot", "mute",
-		"captureMouse", "compare", "disconnect", "psButton" };
+		"captureMouse", "compare", "disconnect", "psButton", "watch" };
 	for(const char *action : actions)
 	{
 		Hotkey hotkey;
@@ -697,9 +705,14 @@ void App::RunHotkey(const std::string &action)
 		PushState({ "stream" });
 	}
 	else if(action == "disconnect")
+	{
+		streamEndAsked_ = true;
 		stream_->Stop(settings_.GetString("session.onDisconnect") == "sleep");
+	}
 	else if(action == "psButton")
 		input_.TapButton(PSR_BUTTON_PS);
+	else if(action == "watch")
+		SetWatch(!watch_.Armed());
 }
 
 void App::OnRawInput(HRAWINPUT input)
@@ -878,6 +891,7 @@ void App::CmdStreamStop(int64_t id, const json &args)
 	resumeConsoleId_.clear();
 	resumeAtMs_ = 0;
 	++launchEpoch_; // a launch still waiting for its PSN token is called off too
+	streamEndAsked_ = true;
 	if(devPlayback_)
 	{
 		// Test playback shown as a stream: "disconnecting" ends it.

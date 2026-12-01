@@ -45,6 +45,16 @@ public:
 	double QueuedMs() const { return queuedMs_.load(); }
 	uint64_t Resyncs() const { return resyncs_.load(); }
 
+	/// While on, the loudness of what the console sends is measured (before the
+	/// volume and the mute of this application).
+	void SetMeasuring(bool measuring)
+	{
+		measuring_ = measuring;
+		peak_ = 0.0f;
+	}
+	/// The loudest sample since the last call, 0 to 1.
+	float TakePeak() { return peak_.exchange(0.0f); }
+
 	/// The SDL audio subsystem must already be initialised (see InputHub).
 	static std::vector<AudioDeviceInfo> PlaybackDevices();
 
@@ -61,6 +71,8 @@ private:
 	std::atomic<int> bufferMs_{ 20 };
 	std::atomic<double> queuedMs_{ 0.0 };
 	std::atomic<uint64_t> resyncs_{ 0 };
+	std::atomic<bool> measuring_{ false };
+	std::atomic<float> peak_{ 0.0f };
 	double ratio_ = 1.0;
 	double smoothedQueueMs_ = 0.0;
 	bool primed_ = false;

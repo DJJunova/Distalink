@@ -93,6 +93,7 @@ export function createCore({ schema, deliver, urlFlags }) {
       failNextStart: false,
       pinNextStart: false,
       unstable: false,
+      game30: false,                                       // the game runs at half the stream's rate
       vsrInactive: false,                                  // RTX VSR requested but not applied by the driver
       noConsole: urlFlags.has('noconsole'),
       reconnectFails: false,
@@ -248,6 +249,7 @@ export function createCore({ schema, deliver, urlFlags }) {
         keyboard: { open: false, text: '' },
         fullscreen: false,
         mouseCaptured: false,
+        watch: { armed: false, since: 0, watching: { rumble: false, picture: false, sound: false }, fired: null },
         via: 'lan',
       };
     },
@@ -282,7 +284,7 @@ export function createCore({ schema, deliver, urlFlags }) {
 
   const useSaved = saved && !urlFlags.has('firstrun') && !firstRun;
   core.state = {
-    app: { name: 'Distalink', version: '0.5.1', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
+    app: { name: 'Distalink', version: '0.6.0', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
     system,
     settings,
     ui: (saved && !urlFlags.has('firstrun') && saved.ui) || {},

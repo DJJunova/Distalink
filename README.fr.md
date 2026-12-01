@@ -12,7 +12,7 @@ Distalink s’appelait PSRemote jusqu’à la version 0.2. La mise à jour depui
 
 ## État du projet
 
-Version 0.5, en cours de développement.
+Version 0.6, en cours de développement.
 
 | Fonction | État |
 | --- | --- |
@@ -26,7 +26,11 @@ Version 0.5, en cours de développement.
 | Module NVIDIA séparé (DLSS, RTX VSR piloté par l'application, RTX Video HDR), chargé par Distalink quand il est installé | fait, vérifié : les trois fonctions passent par le module, et sans lui l'application le signale dans « Image et 4K » |
 | Mode DLSS expérimental (DLSS 4.5, modèles L et M ; DLSS 4, modèle K), avec le mouvement estimé par l'application | fait, mesuré sur des séquences de test, **jamais vu sur un vrai flux de console** |
 | Génération d'images x2 à x6 : images intermédiaires calculées par l'application à partir du mouvement, cadencées à la fréquence de l'écran | fait, mesuré sur des séquences de test à mouvement connu (voir « Génération d'images ») ; **jamais vu sur un vrai flux de PS5** |
-| Réglages en deux niveaux : 30 réglages essentiels en clair, les 76 autres derrière « Réglages avancés » | fait |
+| Génération d'images calée sur le jeu : un jeu à 30 (ou 20) images par seconde dans un flux à 60 est reconnu, et les images calculées sont réparties entre deux vraies images du jeu | fait, mesuré sur des séquences de test encodées comme un flux (voir « Génération d'images ») ; **jamais vu sur un vrai flux de console** |
+| Vigie : pendant que tu fais autre chose, une alerte Windows quand la manette vibre, quand l'écran change ou quand le son reprend | fait ; vibration et son vérifiés contre une Xbox simulée, écran sur une séquence de test (fenêtre réduite comprise) ; **jamais essayée sur une vraie console** |
+| Vibrations à l'écran : la vibration demandée par le jeu dessinée en halo sur les bords de l'image, pour jouer au clavier ou avec une manette sans moteurs | fait, vérifié avec une vibration simulée ; **jamais vu en jeu** |
+| Visée à la souris par le gyroscope (expérimental) : la souris envoyée comme le mouvement de la manette | fait, l'angle transmis est vérifié par un programme de contrôle ; **jamais essayée dans un jeu** |
+| Réglages en deux niveaux : 32 réglages essentiels en clair, les 86 autres derrière « Réglages avancés » | fait |
 | Réglages d'image : netteté, zoom, luminosité, contraste, saturation, gamma, teinte, température de couleur, lissage des dégradés | fait, vérifié sur flux de test |
 | Image en 10 bits par couleur de la conversion à l'écran (au choix), sortie HDR10 pour un flux HDR, RTX Video HDR pour un flux SDR | fait ; les valeurs envoyées à l'écran sont vérifiées sur une mire, **l'affichage lui-même n'a pas encore été vu sur un écran en mode HDR** |
 | Manettes (DualSense : gâchettes adaptatives, pavé tactile, gyroscope, vibration), clavier, souris | Appuis brefs, relâchements et rebranchement vérifiés avec une manette virtuelle. Navigation à la croix directionnelle vérifiée sur l’accueil d’une PS5 en streaming. Les effets DualSense en jeu restent à vérifier. |
@@ -131,6 +135,25 @@ Le prix est un retard : il faut avoir reçu l'image suivante pour calculer celle
 
 Le facteur ne dépasse jamais ce que l'écran affiche : sur un écran 240 Hz, un flux à 60 images par seconde va jusqu'à x4 (x6 demande 360 Hz, ou un flux à 30 images par seconde). La page des réglages dit ce qui sera réellement utilisé. Si la carte graphique ne tient pas la cadence, le facteur est réduit pour le flux en cours et l'application le dit.
 
+**Quand le jeu tourne moins vite que le flux.** Une console envoie 60 images par seconde quel que soit le jeu. Un jeu à 30 images par seconde arrive donc en double : chaque image du jeu est envoyée deux fois. Pour une génération d'images qui l'ignore, c'est le pire des cas : entre une image et sa copie il n'y a rien à calculer, et tout le mouvement se retrouve entre la copie et l'image suivante. Le réglage **Suivre la cadence du jeu** (activé dès que la génération d'images l'est) reconnaît ce cas et répartit alors les images calculées entre deux vraies images du jeu.
+
+- Pour chaque image du flux, la carte graphique mesure de combien elle diffère de la précédente (sur la luminance moyennée par blocs de 8 × 8 pixels). Une copie n'est jamais identique à son original, l'encodeur profite du répit pour la retoucher : il n'y a donc pas de seuil fixe, mais deux familles d'images qui diffèrent de quantités très éloignées, selon un motif régulier (une image neuve sur deux, sur trois ou sur quatre).
+- La cadence est reconnue en 36 images (0,6 s). Elle est abandonnée à la deuxième image neuve arrivée plus tôt que prévu (le jeu est remonté à 60 images par seconde), ou quand les deux familles ne se distinguent plus. Sur un écran fixe, ou quand le jeu rate une image, l'affichage reprend le rythme du flux en attendant.
+- La mesure ne fait jamais attendre l'affichage : la réponse de la carte graphique est lue une ou deux images plus tard, et d'ici là chaque image est prise pour ce que la cadence annonce. Les réponses, même en retard, disent quand elle ne tient plus.
+
+Mesuré sur un panoramique à 30 images par seconde encodé dans un flux à 60 (8 pixels de déplacement par image du jeu), en x2 sur 120 Hz, en comparant les quatre images affichées pour une image du jeu à l'image exacte de chaque position (52,7 dB à chaque fois) :
+
+| | Positions montrées, en pixels | Retard ajouté |
+| --- | --- | --- |
+| Cadence du jeu suivie | 594, 596, 598, 600 : un pas égal à chaque image affichée | 25,0 ms |
+| Rythme du flux (réglage désactivé) | 596, 600, 600, 600 : trois images sur quatre montrent la même chose | 8,3 ms |
+
+Le prix est donc une image du flux de retard en plus (16,7 ms), seulement tant que le jeu tourne ainsi : 25,0 ms en x2 et 29,2 ms en x4 pour un jeu à 30 images par seconde, 41,6 ms en x2 pour un jeu à 20. Le HUD détaillé et le menu rapide disent quand la cadence du jeu est suivie (« jeu à 30 i/s »).
+
+Vérifié dans 18 configurations (avec et sans synchronisation verticale, les trois cadences d'affichage, H.264 et HEVC, image avec grain, RTX VSR et DLSS en 4K, x2 et x4) : cadence trouvée une seule fois par séquence, aucune image jugée à tort une fois la cadence trouvée (une seule au passage de 60 à 30), aucune image en retard. Un jeu à 60 ou à 45 images par seconde et un écran fixe ne sont jamais pris pour une cadence : rien ne change pour eux. Sur ces séquences, encodées par NVENC, une image neuve diffère de la précédente de 0,3 à 7 (dans l'unité de la mesure) et une copie de 0,0001 à 0,03 : soixante fois moins dans le pire des cas, une image avec du grain, quand quatre suffisent.
+
+Ce qui n'a pas pu être vérifié : ce que l'encodeur d'une vraie console fait des images répétées. S'il les retouchait beaucoup plus fort, la cadence ne serait simplement pas reconnue et la génération d'images resterait celle d'avant ; le journal le dit (« Frame generation follows the game », puis un bilan « Game cadence » par minute).
+
 Mesuré sur des séquences de test dont le mouvement est connu, en comparant chaque image générée à l'image exacte de cet instant (flux 720p agrandi en 1440p, x2) :
 
 | Séquence | Image générée | Vraie image du flux | Image réelle répétée |
@@ -148,6 +171,37 @@ Mesuré sur des séquences de test dont le mouvement est connu, en comparant cha
 En x6, les cinq images intermédiaires restent au même niveau (39,3 à 39,4 dB pour l'objet rapide, 23,5 dB pour la scène avec croisement). Coût mesuré sur une RTX 5080, de 1080p vers la 4K : 1,0 ms de carte graphique par image du flux en x2, 2,2 ms en x4, 3,3 ms en x6, RTX VSR ou DLSS actifs ou non.
 
 Ce qui n'a pas pu être vérifié : le résultat sur un vrai jeu (particules, transparences, interfaces animées sont plus difficiles que ces séquences), sur un écran en mode HDR, et l'effet d'un écran à fréquence variable. Avec la synchronisation verticale et sans fréquence variable, la cadence n'est parfaitement régulière que si la fréquence de l'écran est un multiple de celle obtenue (60 × 4 = 240 Hz, par exemple).
+
+### La vigie
+
+Une file d'attente, un chargement, un téléchargement, une partie qui se cherche : la **vigie** surveille le flux pendant que tu fais autre chose sur le PC, et te prévient quand il s'y passe quelque chose. Elle s'active depuis le menu rapide du flux (tuile **Vigie**) ou avec son raccourci (Ctrl+Maj+V par défaut), et se règle dans **Réglages > Application > Vigie**.
+
+Trois signaux, au choix :
+
+- **la manette vibre** (activé) : la console demande une vibration, que ta manette la rende ou non. C'est le signal le plus sûr quand le jeu en envoie une au moment où l'attente se termine ;
+- **l'écran change** (activé, sensibilité moyenne) : l'application garde une miniature de l'image (64 × 36 points), la compare quatre fois par seconde à une image de référence (celle du moment où la vigie a été activée, reprise toutes les 15 secondes tant que presque rien ne change), et prévient quand 30 % de l'image a changé pour de bon, sur deux mesures de suite (60 % en sensibilité faible, 10 % en forte). Un changement de luminosité de tout l'écran (la console qui assombrit une image fixe) ne compte pas. Les deux premières secondes servent à mesurer ce qui bouge tout seul sur cet écran : s'il bouge déjà trop pour qu'un changement s'en distingue (une vidéo d'attente), ce signal est écarté plutôt que de sonner pour rien, et un message le dit ;
+- **le son reprend** (réglage avancé, désactivé) : après au moins trois secondes de silence, du son revient.
+
+L'alerte : un message dans Distalink, un son, le bouton de la barre des tâches qui clignote et une notification Windows (un clic dessus ramène Distalink devant) ; en option, la fenêtre passe devant les autres sans prendre le clavier. La surveillance continue fenêtre réduite. La vigie s'arrête d'elle-même après son alerte, dès que tu reprends la manette ou le clavier du jeu (une manette utilisée pour autre chose pendant que la fenêtre est derrière ne compte pas), et quand tu quittes le flux ; elle prévient aussi si la connexion est perdue ou si la console met fin à la session d'elle-même (extinction, mode repos).
+
+Ce qui a été vérifié : la vibration et le retour du son contre une Xbox simulée (alerte 0,06 s après la vibration, environ 0,2 s après le retour du son, aucune alerte quand le son ne s'arrête jamais), la perte de la console simulée, le changement d'écran sur une séquence de test, fenêtre réduite comprise, et la notification, acceptée par Windows. **Jamais essayée sur une vraie console** : ce que les jeux font vibrer, et à quel moment, se verra à l'usage.
+
+### Vibrations à l'écran
+
+Au clavier et à la souris, ou avec une manette sans moteurs, les vibrations du jeu sont perdues, et avec elles ce qu'elles disent : un coup reçu, un moteur qui cale, une touche à presser. **Réglages > Commandes > Manette > Vibrations à l'écran** les dessine : un halo sur le bord gauche de l'image pour le moteur gauche (les vibrations graves), sur le bord droit pour le moteur droit (les aiguës), d'autant plus marqué que la vibration est forte.
+
+- **Automatique** (par défaut) : quand tu joues au clavier ou à la souris, ou quand aucune manette branchée ne vibre (manette sans moteurs, vibrations désactivées) ;
+- **Toujours** : en plus de la manette ; **Désactivées** : jamais.
+
+Le réglage avancé **Force du halo** va de 25 à 200 %. Le halo est dessiné par l'interface, au-dessus de l'image du jeu, qu'il ne modifie pas ; les captures d'écran ne le contiennent pas. Vérifié avec une vibration simulée ; **jamais vu en jeu**.
+
+### Viser à la souris par le gyroscope
+
+Expérimental. Avec **Réglages > Commandes > Clavier et souris > Rôle de la souris > Gyroscope (visée directe)**, la souris n'imite plus le stick droit : elle est envoyée à la console comme le mouvement de la manette. Dans un jeu PlayStation qui propose la visée au gyroscope (à activer dans les options du jeu), la visée suit alors la main, sans la zone morte ni l'accélération qu'un jeu applique à un stick. Clic gauche : R2 ; clic droit : L2 ; clic du milieu : R3. Une Xbox ne reçoit pas le mouvement de la manette : ce rôle n'y fait rien.
+
+Ce que l'application garantit, et qu'un programme de contrôle vérifie (`psr_input_check`) : l'angle que le jeu reconstitue en lisant la manette une fois par image est celui que la main a fait, à 4 % près pour un mouvement continu, quel que soit l'instant où le jeu lit la manette (0,022° par point de souris à 100 % de sensibilité). Pour cela, chaque mouvement est réparti sur la durée d'une image du jeu (réglage avancé **Visée au gyroscope : cadence du jeu**, 120, 60 ou 30 images par seconde), et un geste plus rapide que ce que la manette sait annoncer (28 radians par seconde) est rattrapé aussitôt après au lieu d'être perdu. La manette paraît posée à plat : seule sa rotation change.
+
+**Jamais essayée dans un jeu** : la sensibilité qu'un jeu applique au gyroscope, et le fait qu'il lise bien la vitesse de rotation, restent à voir.
 
 ### Réglages simples et réglages avancés
 
@@ -263,7 +317,7 @@ Scripts utiles pendant le développement :
 | `tools\mock_console.py` | fausse console qui répond à la découverte |
 | `tools\make_icon.py` | dessine l'icône de l'application (`app\res\Distalink.ico`) |
 
-`Distalink.exe` accepte des options de test, décrites en tête de `app\src\main.cpp` : lecture d'un flux H.264 / HEVC à la place d'une console (`--play`), capture de l'image rendue (`--shot`, `--shot-window` pour la fenêtre entière telle qu'elle est présentée, un fichier `.raw` pour les valeurs exactes envoyées à l'écran), sortie HDR forcée sur un écran qui ne l'est pas (`--force-hdr`), capture d'une image générée précise et fréquence d'écran simulée pour la génération d'images (`--shot-phase`, `--display-hz`, `--play-fps`), console simulée (`--dev-console`), autotest de toutes les commandes de l'interface (`--bridge-test`), etc.
+`Distalink.exe` accepte des options de test, décrites en tête de `app\src\main.cpp` : lecture d'un flux H.264 / HEVC à la place d'une console (`--play`), capture de l'image rendue (`--shot`, `--shot-window` pour la fenêtre entière telle qu'elle est présentée, un fichier `.raw` pour les valeurs exactes envoyées à l'écran), sortie HDR forcée sur un écran qui ne l'est pas (`--force-hdr`), capture d'une image générée précise et fréquence d'écran simulée pour la génération d'images (`--shot-phase`, `--display-hz`, `--play-fps`), console simulée (`--dev-console`), autotest de toutes les commandes de l'interface (`--bridge-test`), vigie et vibration simulée (`--dev-watch`, `--dev-rumble`), etc. Trois programmes de contrôle se compilent à la demande (`cmake --build <dossier> --target <nom>`) : `psr_input_check` (manettes, clavier et souris, avec une manette virtuelle), `psr_logic_check` (cadence du jeu et vigie, sur des chiffres construits) et `xbox_fake_console` (une Xbox simulée).
 
 ## Organisation
 

@@ -191,7 +191,6 @@
 .stream-badges { position: absolute; top: 2.4rem; left: 2.4rem; display: flex; flex-wrap: wrap; gap: 0.8rem; max-width: 50%; }
 .stream-badges[data-hud-pos="top-left"] { left: auto; right: 2.4rem; justify-content: flex-end; }
 .stream:has(.qm[open]) > .stream-badges { display: none; }       /* the menu tiles show the same states */
-.stream-badge--warn { background: #3A2F14; border-color: transparent; color: #F6C566; }
 .stream-badge {
   display: inline-flex;
   align-items: center;
@@ -206,6 +205,38 @@
   font-weight: 600;
   white-space: nowrap;
 }
+/* (after the badge itself: written before it, these colours never applied) */
+.stream-badge--warn { background: #3A2F14; border-color: transparent; color: #F6C566; }
+/* The lookout: set (an eye that breathes), then what it saw. */
+.stream-badge--watch svg { animation: watch-breathe 2.4s ease-in-out infinite; }
+.stream-badge--fired { background: #16332A; border-color: transparent; color: #7FE0B4; }
+@keyframes watch-breathe { 50% { opacity: 0.35; } }
+:root[data-motion="none"] .stream-badge--watch svg { animation: none; }
+
+/* ------------------------------------------------------------ vibrations shown on screen */
+/* Two glows at the edges of the picture; their strength comes from the host through two
+   custom properties (see RumbleGlow in screens/stream.js). */
+.stream-rumble { position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; --rumble-l: 0; --rumble-r: 0; }
+.stream-rumble > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24%;
+  opacity: 0;
+  transition: opacity 80ms linear;
+  will-change: opacity;
+}
+.stream-rumble > i[data-side="left"] {
+  left: 0;
+  opacity: var(--rumble-l);
+  background: radial-gradient(100% 62% at 0% 50%, color-mix(in srgb, var(--accent-fill) 82%, #fff 18%) 0%, color-mix(in srgb, var(--accent-fill) 55%, transparent) 26%, transparent 72%);
+}
+.stream-rumble > i[data-side="right"] {
+  right: 0;
+  opacity: var(--rumble-r);
+  background: radial-gradient(100% 62% at 100% 50%, color-mix(in srgb, var(--accent-fill) 82%, #fff 18%) 0%, color-mix(in srgb, var(--accent-fill) 55%, transparent) 26%, transparent 72%);
+}
+:root[data-motion="none"] .stream-rumble > i { transition: none; }
 
 .stream-banner {
   position: absolute;

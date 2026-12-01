@@ -273,13 +273,22 @@ LR"JS(
     await step('comparison on', 'stream.compare', { enabled: true, split: 0.5 }, 'ok');
     await step('the state says so', 'app.ready', undefined, 'ok', (s) => must(s.stream.compare && s.stream.compare.enabled === true, 'compare on'));
     await step('comparison off', 'stream.compare', { enabled: false }, 'ok');
+    await step('lookout on', 'stream.watch', { enabled: true }, 'ok');
+    await step('the state says so', 'app.ready', undefined, 'ok', (s) => must(s.stream.watch && s.stream.watch.armed === true && s.stream.watch.watching.rumble === true, 'lookout set'));
+    await step('lookout off', 'stream.watch', { enabled: false }, 'ok');
+    await step('the state says so', 'app.ready', undefined, 'ok', (s) => must(s.stream.watch && s.stream.watch.armed === false && !s.stream.watch.fired, 'lookout off'));
     await step('refuse a bad login code', 'stream.sendPin', { pin: 'abcd' }, 'invalid');
     await step('screenshot', 'stream.screenshot', undefined, 'ok', (v) => must(v && typeof v.file === 'string' && v.file.length > 3, 'file returned'));
     await step('captures now list it', 'captures.list', undefined, 'ok', (v) => must(Array.isArray(v) && v.length > 0 && v[0].kind === 'screenshot', 'one capture'));
+    // Leaving with the lookout set: ending the stream from here is not news for it.
+    await step('lookout on before leaving', 'stream.watch', { enabled: true }, 'ok');
     await sleep(600);
     await step('disconnect', 'stream.stop', {}, 'ok');
+    await sleep(700);
+    await step('no alert for a stream ended from here', 'app.ready', undefined, 'ok', (s) => must(s.stream.watch && s.stream.watch.armed === false && !s.stream.watch.fired, 'lookout off, nothing fired'));
   } else {
     await step('refuse an unknown console', 'stream.start', { consoleId: 'nope' }, 'not_found');
+    await step('no lookout without a stream', 'stream.watch', { enabled: true }, 'not_streaming');
     await step('network diagnosis', 'net.diagnose', { host: '127.0.0.1' }, 'ok');
     for (let i = 0; i < 80 && !events['net.diag'].some((p) => p === 'done' || p === 'failed'); i++) await sleep(100);
     // A real console answering on the network, when there is one: the same measurement against it.

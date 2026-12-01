@@ -4,7 +4,7 @@
 import { html, cx, useEffect, useRef, useState, useInterval } from '../lib/preact.js';
 import { useApp } from '../store.js';
 import { t, pick } from '../lib/i18n.js';
-import { fmtClock, fmtPct } from '../lib/format.js';
+import { fmtClock, fmtPct, fmtFps } from '../lib/format.js';
 import { getItem, optionBlock, formatValue } from '../lib/schema.js';
 import { pictureInfo, profileOf, isXbox } from '../lib/domain.js';
 import { run, setSetting, stopStream, restartStream, windowAction } from '../lib/actions.js';
@@ -168,7 +168,7 @@ function SliderTile({ icon, label, value, min, max, step, format, onChange, span
   </div>`;
 }
 
-export function QuickMenu({ onClose, compare, onOpenKeyboard, lowerProfile, trouble }) {
+export function QuickMenu({ onClose, compare, watch, onOpenKeyboard, lowerProfile, trouble }) {
   const [stream, settings, profiles, consoles, system, app] = useApp((s) => [s.stream, s.settings, s.profiles, s.consoles, s.system, s.app]);
   const appearance = sanitizeAppearance(usePref(APPEARANCE_KEY, null));
   const advanced = useAdvanced();
@@ -202,6 +202,8 @@ export function QuickMenu({ onClose, compare, onOpenKeyboard, lowerProfile, trou
   const hudItem = getItem('hud.mode');
   // The mouse can only be given to the game when it has a role there ("mouse.mode").
   const mouseUsed = settings['mouse.mode'] !== 'off';
+  // The lookout ("stream.watch"): set from here, it tells when something happens.
+  const watching = !!(watch && watch.armed);
 
   const upscalerItems = viewOptions(upscaler, settings['image.upscaler'], advanced, system).map((o) => {
     const block = optionBlock(o, system);
@@ -229,7 +231,9 @@ export function QuickMenu({ onClose, compare, onOpenKeyboard, lowerProfile, trou
         ? genLive.factor > 1
           ? t('qm.frameGen.used', { k: genAsked, used: genLive.factor })
           : t('qm.frameGen.idle', { k: genAsked })
-        : `x${genAsked}`;
+        : genLive.gameFps > 0
+          ? t('qm.frameGen.game', { k: genAsked, game: fmtFps(genLive.gameFps) })
+          : `x${genAsked}`;
   const genItems = genItem
     ? genItem.options.map((o) => ({
         label: pick(o.label),
@@ -410,6 +414,18 @@ export function QuickMenu({ onClose, compare, onOpenKeyboard, lowerProfile, trou
         onClick=${async () => {
           const res = await run('stream.captureMouse', { enabled: true });
           if (res.ok) onClose();
+        }}
+      />
+      <${Tile}
+        icon="eye"
+        label=${t('qm.watch')}
+        sub=${watching ? t('qm.watchOn') : t('qm.watchSub')}
+        hint=${hk('watch')}
+        pressed=${watching}
+        onClick=${async () => {
+          const res = await run('stream.watch', { enabled: !watching });
+          // Set: the player is about to look elsewhere, the menu is in the way.
+          if (res.ok && !watching) onClose();
         }}
       />
       ${pickerTile('gamepad', t('qm.pad'), xbox ? t('qm.padSubXbox') : t('qm.padSub'), padItems)}

@@ -36,6 +36,7 @@ const DEFAULTS = {
     keyboard: { open: false, text: '' },
     fullscreen: false,
     mouseCaptured: false,
+    watch: { armed: false, since: 0, watching: { rumble: false, picture: false, sound: false }, fired: null },
     via: 'lan',
     media: { audio: true, video: true },
     requested: { bitrateKbps: 0 },

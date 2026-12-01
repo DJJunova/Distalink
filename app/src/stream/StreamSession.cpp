@@ -1342,6 +1342,7 @@ void StreamSession::EmitStats(int64_t now)
 			{ "frameGen", render.frameGen },
 			{ "frameGenDelayMs", round1(render.frameGenDelayMs) },
 			{ "frameGenGpuMs", std::round(render.frameGenGpuMs * 100.0) / 100.0 },
+			{ "gameFps", round1(render.gameFps) },
 			{ "health", static_cast<int>(std::lround(health)) },
 			{ "healthLabel", label } });
 }

@@ -235,6 +235,7 @@ void App::RegisterCommands()
 		{ "stream.compare", &App::CmdStreamCompare },
 		{ "stream.captureMouse", &App::CmdStreamCaptureMouse },
 		{ "stream.mute", &App::CmdStreamMute },
+		{ "stream.watch", &App::CmdStreamWatch },
 		{ "controllers.rumbleTest", &App::CmdControllersRumbleTest },
 		{ "controllers.testMode", &App::CmdControllersTestMode },
 		{ "net.diagnose", &App::CmdNetDiagnose },

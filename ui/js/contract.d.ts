@@ -67,7 +67,7 @@ export interface XboxState {
 
 export interface AppInfo {
   name: string;            // "Distalink"
-  version: string;         // "0.5.1"
+  version: string;         // "0.6.0"
   protocol: string;        // "chiaki-ng 1.10.1"
   firstRun: boolean;
   /** true when the interface runs without the native host (browser preview). */
@@ -259,6 +259,21 @@ export interface StreamState {
   fullscreen: boolean;
   /** The mouse is captured for the game (the UI is not receiving pointer input). */
   mouseCaptured: boolean;
+  /** The lookout ("Vigie", settings "watch.*"): set by `stream.watch` or its shortcut while the
+   *  user does something else, it tells them when the controller rumbles, the picture changes
+   *  for good or sound comes back, then stops (it also stops at the first button of the game).
+   *  since: when it was set (epoch ms, 0 when not). watching: what it really watches right now
+   *  (a picture that moves too much is given up two seconds after setting it). fired: what it
+   *  last saw, until the user takes the game back or sets it again ("lost": the connection
+   *  dropped while it was set; "ended": the console closed the session by itself). The host
+   *  also tells the user through Windows (notification, taskbar, sound) when its window is
+   *  not in front. */
+  watch: {
+    armed: boolean;
+    since: number;
+    watching: { rumble: boolean; picture: boolean; sound: boolean };
+    fired: { reason: "rumble" | "picture" | "sound" | "lost" | "ended"; at: number } | null;
+  };
   via: "lan" | "internet";
   /** What this session carries ("session.media"): the console can be asked to keep the
    *  picture, the sound or both for itself. */
@@ -290,6 +305,12 @@ export interface StreamStats {
   displayFps?: number;
   frameGen?: number;
   frameGenDelayMs?: number;
+  /** Frame generation following the game ("image.frameGenCadence"): pictures per second the
+   *  game itself produces, when the host found that the console sends each of them several
+   *  times (a 30 per second game inside a 60 per second stream); 0 or absent otherwise. The
+   *  generated pictures are then spread between two pictures of the game, and
+   *  frameGenDelayMs says what that costs. */
+  gameFps?: number;
   /** 0..100 overall health, with the same thresholds the host uses for its own decisions. */
   health: number;
   healthLabel: "excellent" | "good" | "unstable" | "poor";
@@ -383,6 +404,9 @@ export interface Commands {
   "stream.captureMouse": { args: { enabled: boolean }; result: void };
   /** Without `muted`: toggles. The result is in StreamState.audio.muted. */
   "stream.mute": { args: { muted?: boolean }; result: void };
+  /** Sets the lookout or calls it off (without `enabled`: toggles); the result is in
+   *  StreamState.watch. Error "not_streaming" when there is no stream to watch. */
+  "stream.watch": { args: { enabled?: boolean }; result: void };
 
   "controllers.rumbleTest": { args: { id: number }; result: void };
   /** While enabled the host sends "controllers.state" events. */
@@ -415,6 +439,11 @@ export interface Events {
   /** Partial AppState: every top-level key present replaces that slice. */
   "state": Partial<AppState>;
   "stream.stats": StreamStats;
+  /** The vibrations to show at the edges of the picture ("input.visualRumble"): what the
+   *  console asks of the controller's two motors, 0 to 1 (left: the heavy one), sent each time
+   *  it changes while there is a reason to show it (the setting, and with "auto" no controller
+   *  in the player's hands rendering it). { left: 0, right: 0 } ends them. */
+  "stream.rumble": { left: number; right: number };
   /** Short message to show to the user. `message` is already translated. */
   "toast": { level: "info" | "success" | "warning" | "error"; message: string; action?: { label: string; cmd: keyof Commands; args?: object } };
   /** A keyboard shortcut handled by the host that concerns the interface. */

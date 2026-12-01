@@ -191,6 +191,11 @@ bool App::Init(int showCommand)
 	events.onPower = [this](bool suspending) { OnPower(suspending); };
 	events.onDisplayChange = [this] { OnDisplayChange(); };
 	events.onFullscreenChange = [this](bool fullscreen) { OnFullscreenChange(fullscreen); };
+	// The lookout's notification was clicked: back to the game.
+	events.onNotificationClick = [this] {
+		window_.ClearNotification();
+		window_.BringToFront();
+	};
 	if(!window_.Create(instance_, std::move(events)))
 	{
 		Fatal(L"La fenêtre n'a pas pu être créée.");
@@ -293,6 +298,7 @@ bool App::Init(int showCommand)
 	});
 	// (SDL announces every device one by one at start-up: taken together, once a second)
 	input_.SetAudioOutputsChanged([this] { audioOutputsChanged_ = true; });
+	InitWatch();
 	input_.Start(false);
 
 	psSession_ = std::make_unique<StreamSession>(&device_, &renderer_, &audio_, &input_);
@@ -521,6 +527,8 @@ void App::Shutdown()
 		return;
 	shuttingDown_ = true;
 	LogInfo("app", "Shutting down");
+	// (before the sessions end: closing the application is not news for the lookout)
+	StopWatching();
 	PrepareInstallAtExit();
 	updater_.Stop();
 	if(window_.Handle())
@@ -548,11 +556,13 @@ void App::Shutdown()
 	ioWorker_.Stop();
 	diagWorker_.Stop();
 
+	window_.ClearNotification();
 	input_.SetTestSink(nullptr);
 	input_.SetControllersChanged(nullptr);
 	input_.SetAudioOutputsChanged(nullptr);
 	input_.SetMenuChord(nullptr);
 	input_.SetDpadTouchChanged(nullptr);
+	input_.SetRumbleSink(nullptr);
 	audio_.Close();
 	input_.Stop();
 	renderer_.Stop();
@@ -589,6 +599,7 @@ void App::OnTick()
 		psSession_->Tick();
 	if(xboxSession_)
 		xboxSession_->Tick();
+	OnWatchTick(now);
 	ReconcileHeldKeys();
 	DrainLogs();
 	if(uiRouteAtMs_ > 0 && now >= uiRouteAtMs_)
@@ -628,6 +639,7 @@ void App::OnTick()
 									 { "frameGen", render.frameGen },
 									 { "frameGenDelayMs", std::round(render.frameGenDelayMs * 10.0) / 10.0 },
 									 { "frameGenGpuMs", std::round(render.frameGenGpuMs * 100.0) / 100.0 },
+									 { "gameFps", std::round(render.gameFps * 10.0) / 10.0 },
 									 { "health", 100 },
 									 { "healthLabel", "excellent" } });
 	}
@@ -808,9 +820,9 @@ void App::FinishAutomatedRun()
 		const RenderStats stats = renderer_.Stats();
 		const VideoStreamInfo video = devPlayback_->Info();
 		LogInfo("dev",
-				"Playback check: {:.1f} fps, shown {:.1f} (x{}, +{:.1f} ms, {:.2f} ms GPU), {}x{} -> {}x{}, upscaler {}{} (active {}), upscale {:.2f} ms GPU, render {:.2f} ms CPU, "
+				"Playback check: {:.1f} fps, shown {:.1f} (x{}, +{:.1f} ms, {:.2f} ms GPU, game {:.1f} fps), {}x{} -> {}x{}, upscaler {}{} (active {}), upscale {:.2f} ms GPU, render {:.2f} ms CPU, "
 				"decode {} {:.2f} ms, dropped {} while settling then {}",
-				stats.fps, stats.displayFps, stats.frameGen, stats.frameGenDelayMs, stats.frameGenGpuMs, stats.sourceWidth, stats.sourceHeight, stats.outputWidth, stats.outputHeight, stats.upscaler,
+				stats.fps, stats.displayFps, stats.frameGen, stats.frameGenDelayMs, stats.frameGenGpuMs, stats.gameFps, stats.sourceWidth, stats.sourceHeight, stats.outputWidth, stats.outputHeight, stats.upscaler,
 				stats.upscalerModel.empty() ? std::string() : " model " + stats.upscalerModel + (stats.upscalerStill.empty() ? "" : " + " + stats.upscalerStill),
 				stats.upscalerActive,
 				stats.upscaleMs, stats.renderMs, video.hardware ? "GPU" : "CPU", devPlayback_->DecodeMs(), std::max<int64_t>(devWarmupDropped_, 0),
@@ -906,6 +918,9 @@ void App::OnActivate(bool active)
 		UpdateInputRouting();
 		return;
 	}
+	// The user is here: what the lookout had to say through Windows has been heard.
+	window_.ClearNotification();
+	window_.FlashTaskbar(false);
 	// Windows gives the focus to the window itself once this message returns:
 	// hand it to the page (or keep it for the game) right after.
 	pageHasFocus_ = false;
@@ -932,6 +947,7 @@ void App::OnPower(bool suspending)
 				resumeConsoleId_ = stream_->Request().console.id;
 				resumeProfileId_ = stream_->Request().profileId;
 			}
+			streamEndAsked_ = true;
 			stream_->Stop(sleepConsole);
 			if(sleepConsole)
 			{
@@ -1281,6 +1297,7 @@ json App::StreamJson()
 	stream["recording"] = { { "active", false }, { "seconds", 0 }, { "file", nullptr } };
 	stream["keyboard"] = { { "open", snapshot.keyboardOpen }, { "text", snapshot.keyboardText } };
 	stream["fullscreen"] = window_.Fullscreen();
+	stream["watch"] = WatchJson();
 	stream["mouseCaptured"] = mouseCaptured_;
 	stream["via"] = snapshot.internet ? "internet" : "lan";
 	stream["media"] = { { "audio", snapshot.carriesAudio }, { "video", snapshot.carriesVideo } };
@@ -1353,6 +1370,7 @@ void App::ApplyRenderConfig()
 	// "off", "x2" ... "x6"
 	const std::string frameGen = settings_.GetString("image.frameGen");
 	config.frameGen = frameGen.size() == 2 && frameGen[0] == 'x' ? std::clamp(frameGen[1] - '0', 1, 6) : 1;
+	config.frameGenCadence = settings_.GetBool("image.frameGenCadence");
 	config.sharpen = settings_.GetInt("image.sharpen");
 	config.scaling = settings_.GetString("image.scaling");
 	config.brightness = settings_.GetInt("image.brightness");
@@ -1408,6 +1426,7 @@ void App::ApplyInputTuning()
 	tuning.keyboard = settings_.GetBool("keyboard.enabled");
 	tuning.mouseMode = settings_.GetString("mouse.mode");
 	tuning.mouseSensitivity = settings_.GetInt("mouse.sensitivity");
+	tuning.mouseGyroWindowMs = settings_.GetInt("mouse.gyroWindow");
 	tuning.hapticsMode = settings_.GetString("haptics.mode");
 	tuning.hapticsIntensity = settings_.GetInt("haptics.intensity");
 	InputHub::ApplyKeyBindings(settings_.Get("keyboard.bindings"), tuning);

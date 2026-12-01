@@ -38,9 +38,10 @@ Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps yo
 - **Xbox too** (One, Series X|S), at home or away, through Microsoft's servers: sign in with a code on microsoft.com/link, your consoles are listed and woken from here, the picture (H.264, 1080p or 720p at 60 fps) goes through the same 4K upscaling and frame generation as a PS5's, with sound, controller and rumble. Checked end to end against a pretend console; not tried on a real Xbox yet.
 - **Up to 1080p at 60 frames per second**, H.264 or HEVC, HDR 10-bit included, bitrate up to 100 Mb/s, decoded on the GPU (D3D11VA), with a receive path hardened for high bitrates.
 - **4K upscaling**: RTX Video Super Resolution (driven by Distalink with four quality levels, or by the driver), an experimental **DLSS** mode fed with motion estimated from the video, Lanczos, bicubic.
-- **Frame generation x2 to x6**, computed by Distalink on the GPU from the stream's motion and paced to your display's refresh rate.
+- **Frame generation x2 to x6**, computed by Distalink on the GPU from the stream's motion and paced to your display's refresh rate. It recognises a game running at 30 frames per second inside the 60 fps stream (every picture then arrives twice) and spreads the computed pictures evenly between two real pictures of the game, instead of between a picture and its copy.
+- **Lookout**: stuck in a queue, on a loading screen or waiting for a download? Set the lookout from the quick menu and do something else on your PC: Windows notifies you when the controller rumbles, when the screen changes or when sound comes back.
 - **HDR10 output** for HDR streams, **RTX Video HDR** for SDR ones, and a 10-bit colour path.
-- **Controllers, keyboard and mouse**: DualSense (touchpad, gyroscope, rumble, adaptive triggers), DualShock 4 and other controllers, remappable keys and buttons, controller shortcuts; on an Xbox, your controller acts as an Xbox controller.
+- **Controllers, keyboard and mouse**: DualSense (touchpad, gyroscope, rumble, adaptive triggers), DualShock 4 and other controllers, remappable keys and buttons, controller shortcuts; on an Xbox, your controller acts as an Xbox controller. Without a controller that rumbles, the game's **rumble is drawn on screen**, as a glow on the edges of the picture; and the mouse can aim **through the gyroscope** (experimental): it is sent as the controller's motion, for PlayStation games with gyro aiming.
 - **Low latency**: priority threads, "latest frame" pacing, an on-screen HUD with latency, bitrate and losses, and a network diagnostic.
 - **A modern interface** in English and French: simple settings with an "Advanced settings" switch, each setting in a single place, stream profiles, screenshots, shortcuts, themes.
 - **Automatic updates** from the releases published here: checked at start-up and every 12 hours (or with **About > Check for updates**), downloaded outside streams, verified against GitHub's SHA-256, installed when you close Distalink (Windows asks for consent); the NVIDIA module is updated with it.
@@ -84,7 +85,7 @@ Distalink itself contains no NVIDIA code. Everything it does with NVIDIA's SDKs 
 
 ## Status
 
-Version 0.5. Distalink is used every day on a PS5: sign-in, pairing, waking from rest mode, 1080p HEVC stream, controller and keyboard. Not tried on a real console yet: playing away from home through PSN, DualSense effects in games, HDR output on an HDR display, and Xbox remote play (new in 0.5, checked end to end against a pretend console only). The [French README](README.fr.md#état-du-projet) lists what was verified, and how.
+Version 0.6. Distalink is used every day on a PS5: sign-in, pairing, waking from rest mode, 1080p HEVC stream, controller and keyboard. Not tried on a real console yet: playing away from home through PSN, DualSense effects in games, HDR output on an HDR display, Xbox remote play (checked end to end against a pretend console only), and what is new in 0.6: frame generation following the game's own frame rate, the lookout, rumble on screen and gyro mouse aiming were measured and checked on test streams and a pretend console. The [French README](README.fr.md#état-du-projet) lists what was verified, and how.
 
 ## Building from source
 

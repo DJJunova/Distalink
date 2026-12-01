@@ -3,6 +3,7 @@
 #include "app/ConsoleStore.h"
 #include "app/Psn.h"
 #include "app/Settings.h"
+#include "app/StreamWatch.h"
 #include "app/SystemInfo.h"
 #include "app/Updater.h"
 #include "audio/AudioOutput.h"
@@ -90,6 +91,14 @@ struct LaunchOptions
 	std::string devXbox;
 	/// Presses this button once the stream is live ("cross"), to check the controls.
 	std::string devPress;
+	/// Sets the lookout this many seconds after the picture arrived (0: not used).
+	double devWatchSec = 0;
+	/// Pretends the console makes the controller vibrate, this many seconds after
+	/// the picture arrived (0: not used).
+	double devRumbleSec = 0;
+	/// Lets the lookout call the user in a run started by a script too (its sound,
+	/// the taskbar, the Windows notification), to check that path.
+	bool devAlerts = false;
 	int width = 0;
 	int height = 0;
 };
@@ -196,6 +205,7 @@ private:
 	void CmdStreamCompare(int64_t id, const json &args);
 	void CmdStreamCaptureMouse(int64_t id, const json &args);
 	void CmdStreamMute(int64_t id, const json &args);
+	void CmdStreamWatch(int64_t id, const json &args);
 	void CmdControllersRumbleTest(int64_t id, const json &args);
 	void CmdControllersTestMode(int64_t id, const json &args);
 	void CmdNetDiagnose(int64_t id, const json &args);
@@ -258,6 +268,22 @@ private:
 	bool HandleHotkey(unsigned virtualKey);
 	void RunHotkey(const std::string &action);
 	void DrainLogs();
+
+	// ---- the lookout, and the vibrations shown on screen (AppWatch.cpp)
+	void InitWatch();
+	/// Called on the controllers' thread.
+	void OnRumbleLevel(float left, float right, bool felt);
+	void PushRumble();
+	/// Sets the lookout on the stream on screen, or calls it off.
+	void SetWatch(bool armed);
+	void StopWatching();
+	void OnWatchTick(int64_t now);
+	/// The stream the lookout was set on is no longer there: lost, ended by the
+	/// console itself (both are news), or ended from here (which is not).
+	void WatchStreamGone();
+	/// reason: rumble, picture, sound, lost, ended.
+	void WatchFired(const std::string &reason);
+	json WatchJson() const;
 
 	// ---- Xbox (AppXbox.cpp)
 	void InitXbox();
@@ -388,6 +414,9 @@ private:
 	bool psnRefreshRunning_ = false;
 	bool wasStreamActive_ = false;
 	bool wasStreaming_ = false;
+	/// The session on screen was asked to end from here (the user, or the PC going
+	/// to sleep), as opposed to the console closing it by itself.
+	bool streamEndAsked_ = false;
 	std::string pushedUpscaler_;
 	std::string pushedUpscalerModel_;
 	bool pushedUpscalerActive_ = true;
@@ -403,6 +432,26 @@ private:
 	int64_t resumeAtMs_ = 0;
 	int64_t autoConnectAtMs_ = 0;
 	bool autoConnectDone_ = false;
+
+	// The lookout ("Vigie"): what it watches, and what it last saw happen.
+	StreamWatch watch_;
+	/// GetTickCount64 when it was set: what the controllers report is timed that way.
+	int64_t watchArmedTick_ = 0;
+	int64_t watchArmedEpochMs_ = 0;
+	bool watchPictureTold_ = false;
+	std::string watchFired_; // rumble, picture, sound, lost; empty: nothing to show
+	int64_t watchFiredAtMs_ = 0;
+	int64_t watchFiredTick_ = 0;
+	int64_t devWatchSinceMs_ = 0;
+	bool devWatchDone_ = false;
+	int devRumbleStep_ = 0;
+	// What the console asks of the controller (left | right << 8 | felt << 16, set
+	// on the controllers' thread), and what the page was last told to show.
+	std::atomic<uint32_t> rumbleNow_{ 0 };
+	std::atomic<bool> rumblePosted_{ false };
+	uint32_t rumbleShown_ = 0;
+	int64_t rumbleShownMs_ = 0;
+	bool rumbleDirty_ = false;
 
 	// keyboard shortcuts
 	struct Hotkey

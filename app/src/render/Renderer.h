@@ -1,5 +1,6 @@
 #pragma once
 
+#include "render/Cadence.h"
 #include "render/FrameGen.h"
 #include "render/MotionEstimator.h"
 #include "render/RtxVideo.h"
@@ -66,6 +67,11 @@ struct RenderConfig
 	/// Frame generation: pictures shown for each picture of the stream, 1 (none)
 	/// to 6. Never more than the display can show: see displayHz.
 	int frameGen = 1;
+	/// Frame generation follows the game's own cadence: when the console sends each
+	/// picture of the game several times (a game at 30 pictures per second inside
+	/// a 60 per second stream), the pictures generated are spread between two
+	/// pictures of the game, not between a picture and its copy.
+	bool frameGenCadence = true;
 	int displayHz = 0; // pictures per second of the display the window is on, 0: unknown
 	int streamFps = 0; // pictures per second the stream was asked for, 0: unknown (measured then)
 	bool compare = false;
@@ -89,6 +95,9 @@ struct RenderStats
 	/// and what it adds to the delay, in milliseconds.
 	int frameGen = 1;
 	double frameGenDelayMs = 0;
+	/// Pictures per second the game itself produces, when frame generation found
+	/// that the stream carries each of them several times; 0 otherwise.
+	double gameFps = 0;
 	/// GPU time frame generation takes per picture of the stream (the motion
 	/// estimate when it is made for it, plus every generated picture).
 	double frameGenGpuMs = 0;
@@ -172,6 +181,14 @@ public:
 	/// done runs on the main thread.
 	void RequestScreenshot(std::filesystem::path file, bool source, std::function<void(bool, std::filesystem::path)> done);
 
+	/// While set, receives a small copy of the stream's picture (BGRA, kProbeWidth
+	/// x kProbeHeight, an SDR picture whatever the stream) about four times a
+	/// second, including while the window is minimised. Called on the render thread.
+	using PictureProbe = std::function<void(const uint8_t *bgra, int width, int height, int stride)>;
+	void SetPictureProbe(PictureProbe probe);
+	static constexpr int kProbeWidth = 64;
+	static constexpr int kProbeHeight = 36;
+
 private:
 	struct QueuedFrame
 	{
@@ -213,7 +230,9 @@ private:
 	void ReleasePipeline();
 	void ApplyPendingResize();
 	void DrawIdle();
-	void DrawFrame(AVFrame *frame);
+	/// judged: the picture was already measured for the game's cadence (it was
+	/// taken from the queue by the turn before: see SkipRepeatedPictures).
+	void DrawFrame(AVFrame *frame, bool judged = false);
 	void Present();
 	/// Sleeps, then spins for the last fraction of a millisecond, until that instant.
 	void WaitUntil(int64_t whenUs);
@@ -234,6 +253,44 @@ private:
 	void ApplyColorSpace();
 	bool EnsureSource(int width, int height, bool tenBit, bool software);
 	bool UploadSoftwareFrame(AVFrame *frame, bool tenBit);
+	/// The picture's planes where the shaders read them (sourceLuma_ / sourceChroma_).
+	/// Done once per picture, whoever asks first.
+	bool LoadSource(AVFrame *frame, int width, int height, bool tenBit);
+	/// The picture is about to be freed: what was loaded from it is no longer "its".
+	void ForgetSource(const AVFrame *frame);
+	/// The probe (see SetPictureProbe): hands over the copies that are ready, and
+	/// makes a new one of this picture when its time has come.
+	void RunProbe(AVFrame *frame, int width, int height, bool tenBit);
+	/// The same for a picture that is not drawn (window minimised).
+	void ProbeHidden(AVFrame *frame);
+
+	// Frame generation that follows the game's own cadence (see CadenceDetector).
+	/// Pictures shown per picture of the stream: what was asked for, within what
+	/// the display shows and what this graphics card proved able to make in time.
+	int FrameGenFactor(const RenderConfig &config, double intervalUs) const;
+	struct CadenceRead;
+	/// Asks the graphics card how much this picture differs from the one measured
+	/// before it; the answer is read later (ReadMeasure). skipped: pictures of the
+	/// stream never seen since that one. false: nothing was asked (the first
+	/// picture, or too many answers still awaited).
+	bool IssueMeasure(AVFrame *frame, int width, int height, bool tenBit, int skipped);
+	/// The oldest answer awaited, if the graphics card has it. 1: read (entry says
+	/// which picture it was about), 0: not ready, -1: lost.
+	int ReadMeasure(double &change, CadenceRead &entry);
+	/// What this picture is, by the cadence found so far (its measurement is asked
+	/// for here and reaches the detector a picture or two later).
+	CadenceDetector::Kind JudgePicture(AVFrame *frame, int width, int height, bool tenBit);
+	/// A repeated picture the cadence announced: there is nothing to do with it.
+	bool ExpectedRepeat(CadenceDetector::Kind kind) const;
+	/// During the generation: the pictures of the stream that are waiting, as long
+	/// as they repeat the one being shown, are taken and given up. false: one of
+	/// them is something else; it is kept (heldFrame_) to be drawn next.
+	bool SkipRepeatedPictures(int width, int height, bool tenBit);
+	/// The next picture of the stream if its time has come, without waiting.
+	AVFrame *TakeWaitingFrame();
+	void CountRepeatedPicture();
+	void ReportCadence();
+	void StopCadence();
 	void UpdateColorMatrix(const AVFrame *frame, bool tenBit);
 	/// blend: the result is laid over what the target holds, by its alpha.
 	void RunPass(ID3D11PixelShader *shader, ID3D11ShaderResourceView *tex0, ID3D11ShaderResourceView *tex1, ID3D11RenderTargetView *target,
@@ -304,6 +361,9 @@ private:
 	wil::com_ptr<IDXGISwapChain1> swapChain_;
 	wil::com_ptr<ID3D11RenderTargetView> windowTarget_;
 	HANDLE frameLatencyWaitable_ = nullptr;
+	/// A presentation was made since the last wait on that handle: there is a
+	/// signal to wait for.
+	bool presentedSinceWait_ = true;
 	UINT swapChainFlags_ = 0;
 	int backWidth_ = 0;
 	int backHeight_ = 0;
@@ -330,6 +390,8 @@ private:
 	wil::com_ptr<ID3D11PixelShader> psLanczos_;
 	wil::com_ptr<ID3D11PixelShader> psFinal_;
 	wil::com_ptr<ID3D11PixelShader> psHybrid_;
+	wil::com_ptr<ID3D11PixelShader> psLumaReduce_;
+	wil::com_ptr<ID3D11PixelShader> psLumaChange_;
 	wil::com_ptr<ID3D11SamplerState> samplerLinear_;
 	wil::com_ptr<ID3D11SamplerState> samplerPoint_;
 	wil::com_ptr<ID3D11RasterizerState> rasterizer_;
@@ -345,7 +407,24 @@ private:
 	int sourceHeight_ = 0;
 	bool sourceTenBit_ = false;
 	bool sourceSoftware_ = false;
+	/// The picture whose planes sourceTexture_ holds (see LoadSource).
+	const AVFrame *sourceOf_ = nullptr;
 	std::vector<uint8_t> uploadScratch_;
+
+	// The probe: a small copy of the picture for whoever watches the stream.
+	PictureProbe probe_; // stateMutex_
+	std::atomic<bool> probing_{ false };
+	std::atomic<bool> probeFresh_{ false }; // a watcher was just set: copies asked for before it are not for it
+	Target probeMid_;
+	Target probeSmall_;
+	struct ProbeRead
+	{
+		wil::com_ptr<ID3D11Texture2D> staging;
+		bool pending = false;
+	};
+	ProbeRead probeReads_[2];
+	int probeNext_ = 0;
+	int64_t lastProbeUs_ = 0;
 
 	Target rgb_;    // stream resolution
 	Target temp_;   // output width x stream height (Lanczos first pass)
@@ -469,6 +548,53 @@ private:
 	double displayFps_ = 0;
 	int fgFactorInUse_ = 1;
 	double fgDelayMs_ = 0;
+
+	// Frame generation following the game's cadence
+	CadenceDetector cadence_;
+	Target cadenceLuma_[2];  // this picture's luma averaged over 8 x 8 pixels, and the one before
+	int cadenceCurrent_ = 0;
+	bool cadenceHavePrevious_ = false;
+	Target cadenceGrid_;     // what PSLumaChange makes of the two
+	static constexpr int kCadenceGridWidth = 16;
+	static constexpr int kCadenceGridHeight = 9;
+	/// The answers still awaited from the graphics card, oldest first (a ring).
+	struct CadenceRead
+	{
+		wil::com_ptr<ID3D11Texture2D> staging;
+		int skipped = 0;    // pictures of the stream never seen before this one
+		int unmeasured = 0; // pictures judged before this one that could not be measured
+		CadenceDetector::Kind guess = CadenceDetector::Kind::New; // what it was taken for meanwhile
+		bool guessed = false;
+	};
+	CadenceRead cadenceReads_[4];
+	int cadenceReadFirst_ = 0;
+	int cadenceReadCount_ = 0;
+	int cadenceUnmeasured_ = 0; // pictures judged since the last one measured, that could not be
+	int cadenceUnsure_ = 0;     // pictures to come that are drawn whatever the cadence says (see JudgePicture)
+	bool cadenceFollowing_ = false; // the picture being judged is handled by the game's cadence
+	bool cadenceOn_ = false;
+	bool cadenceWasLocked_ = false;
+	int cadenceRatio_ = 1;   // stream pictures per picture of the game for the picture being drawn
+	double gameFps_ = 0;
+	/// A picture taken from the queue while generating, that turned out not to
+	/// repeat the one on screen: the next to be drawn, already measured.
+	AVFrame *heldFrame_ = nullptr;
+	CadenceDetector::Kind heldKind_ = CadenceDetector::Kind::New;
+	// (for the log: how often the cadence holds, how often it was guessed wrong)
+	int64_t cadenceReportUs_ = 0;
+	int64_t cadenceLogUs_ = 0;
+	int cadenceMissed_ = 0;
+	int cadencePictures_ = 0;
+	int cadenceLockedPictures_ = 0;
+	int cadenceLocks_ = 0;
+	int cadenceSkipped_ = 0;
+	int cadenceGuesses_ = 0;
+	int cadenceWrongGuesses_ = 0;
+	int64_t cadenceLateSum_ = 0;
+	bool cadenceInLoop_ = false; // (for the development trace)
+	int64_t lastPresentUs_ = 0; // when the last presentation returned
+	int64_t lastTakenUs_ = 0;   // when the picture last taken from the queue had come in
+	uint64_t cadenceDropped_ = 0; // the queue's count of pictures given up, when the last picture was judged
 	int gpuQueryIndex_ = 0;
 	bool gpuTimerOpen_ = false;
 	double upscaleGpuMs_ = 0;

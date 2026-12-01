@@ -56,6 +56,7 @@
 
 .set-group { gap: 0.4rem; }
 .set-group-title { margin-bottom: 0.4rem; }
+.set-group-note { max-width: 68rem; margin-bottom: 0.6rem; font-size: var(--fs-sm); }
 .set-list { display: flex; flex-direction: column; }
 .set-list > .set-row + .set-row,
 .set-list > .set-row + .notice,

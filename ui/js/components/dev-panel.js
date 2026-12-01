@@ -43,6 +43,7 @@ export function DevPanel() {
             ${row(t('dev.failNext'), s.failNextStart, (v) => dev.setFlag('failNextStart', v))}
             ${row(t('dev.pinNext'), s.pinNextStart, (v) => dev.setFlag('pinNextStart', v))}
             ${row(t('dev.unstable'), s.unstable, (v) => dev.setFlag('unstable', v))}
+            ${row(t('dev.game30'), s.game30, (v) => dev.setFlag('game30', v))}
             ${row(t('dev.reconnectFails'), s.reconnectFails, (v) => dev.setFlag('reconnectFails', v))}
             ${row(t('dev.vsrInactive'), s.vsrInactive, (v) => dev.setVsrInactive(v))}
             ${row(t('dev.brightScene'), mockBright, (v) => setSession({ mockBright: v }))}
@@ -50,6 +51,7 @@ export function DevPanel() {
               <${Button} disabled=${phase === 'idle'} onClick=${() => dev.streamFail()}>${t('dev.failNow')}<//>
               <${Button} disabled=${!streaming} onClick=${() => dev.streamDrop()}>${t('dev.drop')}<//>
               <${Button} disabled=${!streaming} onClick=${() => dev.openKeyboard()}>${t('dev.keyboard')}<//>
+              <${Button} disabled=${!streaming} onClick=${() => dev.rumble()}>${t('dev.rumble')}<//>
               <${Button} disabled=${!streaming} onClick=${() => dev.hotkey('quickMenu')}>${t('dev.hotkeyMenu')}<//>
               <${Button} disabled=${!streaming} onClick=${() => dev.hotkey('hud')}>${t('dev.hotkeyHud')}<//>
               <${Button} disabled=${!streaming} onClick=${() => dev.hotkey('escape')}>${t('dev.hotkeyEsc')}<//>

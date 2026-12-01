@@ -1,7 +1,7 @@
 # Distalink.exe -- native host: window, WebView2 interface, Direct3D 11 video
 # pipeline, audio, controllers. Built with MSVC; dependencies come from vcpkg.
 cmake_minimum_required(VERSION 3.24)
-project(Distalink VERSION 0.5.1 LANGUAGES CXX)
+project(Distalink VERSION 0.6.0 LANGUAGES CXX)
 
 if(NOT MSVC)
 	message(FATAL_ERROR "Distalink.exe is built with MSVC. Use scripts/build.ps1.")
@@ -66,7 +66,8 @@ function(psr_shader_group group)
 		CONTENT "#pragma once\nnamespace psr::${group} {\n${includes}}\n")
 endfunction()
 
-psr_shader_group(video VSMain PSConvert PSBilinear PSNearest PSBicubic PSLanczos PSFinal PSHybrid)
+psr_shader_group(video VSMain PSConvert PSBilinear PSNearest PSBicubic PSLanczos PSFinal PSHybrid
+	PSLumaReduce PSLumaChange)
 psr_shader_group(framegen VSMain PSVectors PSPropagate PSCompose)
 psr_shader_group(motion VSMain PSLuma PSDown PSSoften PSGradient PSTensor PSBlurH PSBlurV
 	PSProducts PSSolve PSProductsCubic PSMedian PSResidual PSConfidence PSSpread PSSmooth
@@ -211,12 +212,21 @@ target_compile_options(xbox_fake_console PRIVATE /utf-8 /EHsc /permissive- /Zc:_
 target_link_libraries(xbox_fake_console PRIVATE ${PSR_DATACHANNEL} Opus::opus nlohmann_json::nlohmann_json ws2_32)
 
 add_executable(psr_input_check EXCLUDE_FROM_ALL
-	../tests/input_check.cpp src/input/InputHub.cpp src/util/Log.cpp src/util/Strings.cpp)
+	../tests/input_check.cpp src/input/InputHub.cpp src/input/MouseGyro.cpp src/util/Log.cpp src/util/Strings.cpp)
 target_include_directories(psr_input_check PRIVATE src "${CMAKE_CURRENT_SOURCE_DIR}/../core/include")
 target_compile_definitions(psr_input_check PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 target_compile_options(psr_input_check PRIVATE /utf-8 /EHsc /W4)
 target_link_libraries(psr_input_check PRIVATE SDL3::SDL3 WIL::WIL nlohmann_json::nlohmann_json
 	"${PSR_CORE_DIR}/distalink_core.lib" crypt32)
+
+# The parts that are plain logic, on made-up figures: the detector of the game's
+# cadence (frame generation) and the lookout. tests/logic_check.cpp.
+add_executable(psr_logic_check EXCLUDE_FROM_ALL
+	../tests/logic_check.cpp src/app/StreamWatch.cpp src/render/Cadence.cpp src/util/Log.cpp src/util/Strings.cpp)
+target_include_directories(psr_logic_check PRIVATE src)
+target_compile_definitions(psr_logic_check PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+target_compile_options(psr_logic_check PRIVATE /utf-8 /EHsc /W4)
+target_link_libraries(psr_logic_check PRIVATE crypt32)
 
 foreach(target Distalink psr_input_check)
 	add_custom_command(TARGET ${target} POST_BUILD
