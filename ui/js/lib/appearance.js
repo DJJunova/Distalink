@@ -303,7 +303,6 @@ export const TILE_SIZES = ['s', 'm', 'l'];
 export const DEFAULT_LAYOUT = Object.freeze([
   { id: 'hero', size: 'l', hidden: false },
   { id: 'consoles', size: 's', hidden: false },
-  { id: 'shortcuts', size: 'l', hidden: false },
   { id: 'network', size: 's', hidden: false },
   { id: 'image', size: 's', hidden: false },
   { id: 'controller', size: 's', hidden: false },

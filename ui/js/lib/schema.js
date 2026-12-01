@@ -30,6 +30,13 @@ export const getSections = () => (schema ? schema.sections : []);
 export const findSection = (id) => getSections().find((s) => s.id === id || (Array.isArray(s.aliases) && s.aliases.includes(id))) || null;
 export const getItem = (key) => (byKey.has(key) ? byKey.get(key).item : null);
 export const getItemContext = (key) => byKey.get(key) || null;
+/** The sections the settings screen lists: a section with a `page` lives on that screen. */
+export const settingsSections = () => getSections().filter((s) => !s.page);
+/** Where a setting is shown: { item, section, group, page } ("settings" or the screen of its section). */
+export function homeOf(key) {
+  const ctx = byKey.get(key);
+  return ctx ? { ...ctx, page: ctx.section.page || 'settings' } : null;
+}
 export const defaultOf = (key) => (byKey.has(key) ? byKey.get(key).item.default : undefined);
 export const isProfileItem = (item) => item.scope === 'profile';
 

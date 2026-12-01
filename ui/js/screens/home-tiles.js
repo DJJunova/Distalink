@@ -12,12 +12,11 @@ import { href, navigate } from '../lib/router.js';
 import { startStream, scanConsoles, wakeConsole, updateConsole, runDiagnostic } from '../lib/actions.js';
 import { factorOf, usedFactor } from '../lib/framegen.js';
 import { usePref } from '../lib/prefs.js';
-import { Button, ButtonLink, Chip, Meter, Progress, Badge, Kbd } from '../components/ui.js';
+import { Button, ButtonLink, IconButton, Chip, Meter, Progress, Badge, Kbd } from '../components/ui.js';
 import { Icon } from '../components/icon.js';
 import { Menu } from '../components/popover.js';
 import { BarStrip } from '../components/charts.js';
 import { ConsoleAvatar } from '../components/console-avatar.js';
-import { psnLogin } from '../components/status.js';
 
 // ------------------------------------------------------------------ profile picker
 export function ProfilePicker({ console: cons, small = false, place = 'top-start' }) {
@@ -25,7 +24,7 @@ export function ProfilePicker({ console: cons, small = false, place = 'top-start
   const current = profileOf(cons, profiles);
   const usual = defaultProfile(profiles);
   const own = hasOwnProfile(cons, profiles);
-  // First the default profile (the one of Réglages > Flux), then a profile of its own.
+  // First the default profile (chosen in Flux), then a profile of its own.
   const items = [
     {
       label: t('home.hero.profileDefault'),
@@ -43,11 +42,12 @@ export function ProfilePicker({ console: cons, small = false, place = 'top-start
       onSelect: () => updateConsole(cons.id, { defaultProfileId: p.id }),
     })),
   ];
-  items.push(
-    { separator: true },
-    { label: t('home.hero.streamSettings'), icon: 'broadcast', onSelect: () => navigate(href('settings', 'stream')) },
-    { label: t('home.hero.manageProfiles'), icon: 'profiles', onSelect: () => navigate(href('profiles')) },
-  );
+  if (current) {
+    items.push(
+      { separator: true },
+      { label: t('home.hero.editProfile', { name: current.name }), icon: 'edit', onSelect: () => navigate(href('profiles', current.id)) },
+    );
+  }
   const trigger = html`<span class="grow">
       <span class="profile-pick-label">${t('home.hero.profile')}</span>
       <span class="profile-pick-value">${current ? current.name : '–'}</span>
@@ -74,7 +74,6 @@ function HeroArt() {
 export function HeroTile({ console: cons }) {
   const psn = useApp((s) => s.psn);
   const scanning = useSession((s) => s.scanning);
-  const measuring = useSession((s) => s.diag?.phase === 'running');
   const hide = useStreamerMode();
   const [busy, setBusy] = useState(false);
 
@@ -105,27 +104,22 @@ export function HeroTile({ console: cons }) {
     }
   };
   const canInternet = cons.registered && cons.internetPlay;
-  const menu = [
-    { label: cons.pinned ? t('consoles.unpin') : t('consoles.pin'), icon: 'pin', onSelect: () => updateConsole(cons.id, { pinned: !cons.pinned }) },
-    {
-      label: t('home.shortcut.diag'),
-      icon: 'activity',
-      onSelect: () => {
-        navigate(href('network'));
-        if (!measuring) runDiagnostic({ consoleId: cons.id });
-      },
-    },
-    { label: t('home.hero.manage'), icon: 'console', onSelect: () => navigate(href('consoles')) },
-  ];
 
   return html`<${HeroArt} />
     <div class="hero-top">
       <${Chip} tone=${STATUS_TONE[cons.status]} hollow=${cons.status === 'offline' || cons.status === 'unknown'}>${statusLabel(cons.status)}<//>
       ${cons.registered ? null : html`<${Chip} dot=${false}>${t('consoles.notPaired')}<//>`}
-      <div class="hero-tools">
-        ${cons.pinned ? html`<span class="btn btn--icon btn--plain" title=${t('consoles.pinned')}><${Icon} name="pin" size=${17} /><span class="sr-only">${t('consoles.pinned')}</span></span>` : null}
-        <${Menu} items=${menu} label=${t('common.moreActions')} trigger=${html`<${Icon} name="more" size=${20} />`} />
-      </div>
+      ${cons.registered
+        ? html`<div class="hero-tools">
+            <${IconButton}
+              icon="pin"
+              variant=${cons.pinned ? 'solid' : 'ghost'}
+              aria-pressed=${cons.pinned ? 'true' : 'false'}
+              label=${cons.pinned ? t('consoles.unpin') : t('consoles.pin')}
+              onClick=${() => updateConsole(cons.id, { pinned: !cons.pinned })}
+            />
+          </div>`
+        : null}
     </div>
     <h2 class="hero-name display">${cons.name}</h2>
     <p class="hero-meta">${meta.join(' · ')}</p>
@@ -207,7 +201,7 @@ export function ImageTile({ console: cons }) {
     <div class="home-readout display">${info.outName}</div>
     <p class="muted pretty">${parts.join(' · ')}</p>
     ${src && fps ? html`<p class="small muted">${t('home.image.requested', { resolution: `${src}p`, rate: fmtFps(fps) })}</p>` : null}
-    <div class="home-card-footer"><a class="link" href=${href('image')}>${t('home.image.adjust')} <${Icon} name="arrow-right" size=${15} /></a></div>`;
+    <div class="home-card-footer"><a class="link" href=${href('settings', 'image')}>${t('home.image.adjust')} <${Icon} name="arrow-right" size=${15} /></a></div>`;
 }
 
 // ------------------------------------------------------------------ controller
@@ -275,42 +269,4 @@ export function ConsolesTile({ selectedId }) {
         ${c.id === selectedId ? html`<${Icon} name="check" size=${17} />` : null}
       </button>`)}</div>` : html`<p class="muted pretty">${t('home.consoles.empty')}</p>`}
     <div class="home-card-footer"><a class="link" href=${href('consoles', { add: '1' })}><${Icon} name="plus" size=${15} /> ${t('consoles.add')}</a></div>`;
-}
-
-// ------------------------------------------------------------------ shortcuts
-function Shortcut({ icon, title, detail, to, onClick, disabled }) {
-  const content = html`<span class="shortcut-icon"><${Icon} name=${icon} size=${20} /></span>
-    <span class="shortcut-text"><strong>${title}</strong><small>${detail}</small></span>
-    <${Icon} name="chevron-right" size=${14} />`;
-  return to ? html`<a class="home-shortcut" href=${to}>${content}</a>`
-    : html`<button type="button" class="home-shortcut" disabled=${disabled} onClick=${onClick}>${content}</button>`;
-}
-
-export function ShortcutsTile({ console: cons }) {
-  const psn = useApp((s) => s.psn);
-  const running = useSession((s) => s.diag?.phase === 'running');
-  const [busy, setBusy] = useState(false);
-  const internetReady = cons?.registered && psn.signedIn && cons.internetPlay;
-  const internetDetail = !cons ? t('home.quick.addFirst') : !cons.registered ? t('home.quick.pairFirst') : !psn.signedIn ? t('psn.login') : !cons.internetPlay ? t('home.quick.unlinked') : cons.name;
-  const internetRoute = !cons ? href('consoles') : !cons.registered ? href('pair', cons.id) : null;
-  const internetClick = async () => {
-    setBusy(true);
-    try {
-      if (internetReady) await startStream(cons.id, { via: 'internet' });
-      else await psnLogin();
-    } finally {
-      setBusy(false);
-    }
-  };
-  const diagnose = () => {
-    navigate(href('network'));
-    if (cons && !running) runDiagnostic({ consoleId: cons.id });
-  };
-  return html`<h2 class="home-shortcuts-title">${t('home.quick.title')}</h2>
-    <div class="home-shortcuts">
-      <${Shortcut} icon="profiles" title=${t('home.hero.streamSettings')} detail=${t('home.quick.streamDetail')} to=${href('settings', 'stream')} />
-      <${Shortcut} icon="activity" title=${t('home.shortcut.diag')} detail=${running ? t('network.measuring') : cons ? cons.name : t('home.network.details')} onClick=${diagnose} />
-      <${Shortcut} icon="camera" title=${t('nav.captures')} detail=${t('home.quick.capturesDetail')} to=${href('captures')} />
-      <${Shortcut} icon="globe" title=${t('home.quick.internet')} detail=${internetDetail} to=${internetRoute} onClick=${internetClick} disabled=${busy || (cons?.registered && psn.signedIn && !cons.internetPlay)} />
-    </div>`;
 }

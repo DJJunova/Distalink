@@ -1,4 +1,5 @@
 #include "app/App.h"
+#include "app/Updater.h"
 #include "util/Log.h"
 #include "util/Paths.h"
 #include "util/Strings.h"
@@ -7,6 +8,7 @@
 #include <objbase.h>
 #include <shellapi.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -90,6 +92,8 @@ psr::LaunchOptions ParseArguments()
 			options.devConnect = true;
 		else if(arg == L"--bridge-test")
 			options.bridgeTest = true;
+		else if(arg == L"--check-update")
+			options.checkUpdate = true;
 		else if(arg == L"--ui-route" && hasValue)
 			options.uiRoute = psr::Narrow(args[++i]);
 		else if(arg == L"--size" && hasValue)
@@ -138,16 +142,23 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 		showCommand = SW_SHOWNOACTIVATE;
 
 	int result = 1;
+	std::optional<psr::UpdateInstall> install;
 	{
 		psr::App app(instance, options);
 		if(app.Init(showCommand))
 			result = app.Run();
+		install = app.TakePendingInstall();
 	}
 
+	if(install)
+		psr::LogInfo("update", "Starting the installation of version {}", install->version);
 	psr::LogInfo("app", "Distalink exiting with code {}", result);
 	psr::Log::Shutdown();
-	CoUninitialize();
+	// The installer refuses to start while this mutex exists: released first.
 	if(instanceMutex)
 		CloseHandle(instanceMutex);
+	if(install)
+		psr::LaunchUpdateInstaller(*install);
+	CoUninitialize();
 	return result;
 }

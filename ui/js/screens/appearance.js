@@ -1,27 +1,21 @@
 // Appearance: everything is stored with ui.set and applied through CSS custom properties,
 // so each change shows immediately. Presets are token sets over the same options.
 import { html, cx, useRef, useState } from '../lib/preact.js';
-import { useApp } from '../store.js';
 import { t } from '../lib/i18n.js';
 import { fmtPct, fmtBytes, fmtNumber } from '../lib/format.js';
 import { usePref, setPref } from '../lib/prefs.js';
 import {
   APPEARANCE_KEY, BG_IMAGE_KEY, ACCENT_SWATCHES, HERO_SWATCHES, FONT_PAIRS, PRESET_IDS,
   sanitizeAppearance, patchAppearance, applyPreset, activePreset, imageFileToDataUrl,
-  exportAppearance, importAppearance, resetAppearance, saveLayout, DEFAULT_LAYOUT,
+  exportAppearance, importAppearance, resetAppearance,
 } from '../lib/appearance.js';
 import { readableOn, contrast } from '../lib/color.js';
-import { getSections } from '../lib/schema.js';
-import { setSetting, resetSetting } from '../lib/actions.js';
 import { confirmDialog } from '../lib/dialogs.js';
 import { pushToast } from '../lib/toasts.js';
-import { href } from '../lib/router.js';
-import { PageHeader, Button, ButtonLink, Notice } from '../components/ui.js';
+import { PageHeader, Button, Notice } from '../components/ui.js';
 import { Icon } from '../components/icon.js';
 import { Segmented, Slider, Swatches, ColorField } from '../components/form.js';
-import { SettingsGroup } from '../components/setting-item.js';
-import { ConsoleAvatar } from '../components/console-avatar.js';
-import { CustomizeDialog } from './consoles.js';
+import { PageSettings } from '../components/setting-item.js';
 
 const PREVIEW = {
   'bento-light': { ground: '#ECEEF2', surface: '#FFFFFF', hero: '#101418', accent: '#4B3FE4', line: 'transparent', radius: 6, side: false },
@@ -98,11 +92,9 @@ function downloadJson(name, data) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
-export function Appearance() {
+export function Appearance({ route }) {
   const appearance = sanitizeAppearance(usePref(APPEARANCE_KEY, null));
   const bgImage = usePref(BG_IMAGE_KEY, null);
-  const [consoles, settings, system] = useApp((s) => [s.consoles, s.settings, s.system]);
-  const [customizing, setCustomizing] = useState(null);
   const [scaleDraft, setScaleDraft] = useState(null);
   const [busyImage, setBusyImage] = useState(false);
   const imageInput = useRef(null);
@@ -110,7 +102,6 @@ export function Appearance() {
   const set = (patch, options) => patchAppearance(patch, options);
   const preset = activePreset(appearance);
   const onAccent = readableOn(appearance.accent);
-  const hudGroup = getSections().flatMap((s) => s.groups).find((g) => g.id === 'hud');
   const reducedBySystem = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   const chooseImage = async (e) => {
@@ -164,11 +155,7 @@ export function Appearance() {
     />`;
 
   return html`<div class="page page--form">
-    <${PageHeader} title=${t('nav.appearance')} subtitle=${t('appearance.subtitle')}>
-      <${Button} icon="download" onClick=${() => downloadJson('distalink-apparence.json', exportAppearance())}>${t('appearance.io.export')}<//>
-      <${Button} icon="upload" onClick=${() => importInput.current && importInput.current.click()}>${t('appearance.io.import')}<//>
-      <input ref=${importInput} type="file" accept="application/json,.json" hidden onChange=${doImport} />
-    <//>
+    <${PageHeader} title=${t('nav.appearance')} subtitle=${t('appearance.subtitle')} />
 
     <section class="tile set-group" aria-label=${t('appearance.presets')}>
       <div class="tile-head">
@@ -278,24 +265,6 @@ export function Appearance() {
       ${reducedBySystem && appearance.motion === 'full' ? html`<${Notice} icon="info">${t('appearance.motion.system')}<//>` : null}
     <//>
 
-    <${Section} title=${t('appearance.section.home')} text=${t('appearance.home.text')}>
-      <div class="row row--wrap">
-        <${ButtonLink} variant="solid" icon="layout" href=${href('home', { edit: '1' })}>${t('home.editLayout')}<//>
-        <${Button} icon="reset" onClick=${() => { saveLayout(DEFAULT_LAYOUT.map((x) => ({ ...x }))); pushToast({ level: 'success', message: t('home.edit.resetAnnounce'), duration: 2500 }); }}>${t('home.edit.reset')}<//>
-      </div>
-    <//>
-
-    <${Section} title=${t('appearance.section.consoles')} text=${t('appearance.consoles.text')}>
-      ${consoles.length
-        ? consoles.map(
-            (c) => html`<div class="set-row" key=${c.id}>
-              <div class="row grow"><${ConsoleAvatar} console=${c} /><span class="strong truncate">${c.name}</span></div>
-              <div class="set-ctl"><${Button} icon="palette" onClick=${() => setCustomizing(c.id)}>${t('consoles.customize.action')}<//></div>
-            </div>`,
-          )
-        : html`<p class="muted">${t('appearance.consoles.none')}</p>`}
-    <//>
-
     <${Section} title=${t('appearance.section.stream')} text=${t('appearance.stream.text')}>
       <${HudPreview} appearance=${appearance} />
       <${Row} label=${t('appearance.hudStyle')} help=${t('appearance.hudStyle.help')}>${seg('hudStyle', ['pill', 'panel', 'text'])}<//>
@@ -315,27 +284,16 @@ export function Appearance() {
       <${Row} label=${t('appearance.menuTile')}>${seg('menuTile', ['s', 'm', 'l'])}<//>
     <//>
 
-    ${hudGroup
-      ? html`<${SettingsGroup}
-          group=${hudGroup}
-          values=${settings}
-          onChange=${(key, v) => setSetting(key, v)}
-          onReset=${(key) => resetSetting(key)}
-          system=${system}
-          getValue=${(key) => settings[key]}
-        />`
-      : null}
+    <${PageSettings} sectionId="appearance" focusKey=${route.query.focus || null} />
 
     <${Section} title=${t('appearance.section.io')} text=${t('appearance.io.text')}>
       <div class="row row--wrap">
         <${Button} icon="download" onClick=${() => downloadJson('distalink-apparence.json', exportAppearance())}>${t('appearance.io.export')}<//>
         <${Button} icon="upload" onClick=${() => importInput.current && importInput.current.click()}>${t('appearance.io.import')}<//>
         <${Button} variant="danger" icon="reset" onClick=${doReset}>${t('appearance.io.reset')}<//>
+        <input ref=${importInput} type="file" accept="application/json,.json" hidden onChange=${doImport} />
       </div>
     <//>
 
-    ${customizing && consoles.find((c) => c.id === customizing)
-      ? html`<${CustomizeDialog} console=${consoles.find((c) => c.id === customizing)} onClose=${() => setCustomizing(null)} />`
-      : null}
   </div>`;
 }

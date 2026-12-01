@@ -12,6 +12,7 @@ import { scanConsoles, startStream, openPath, runDiagnostic, run, wakeConsole } 
 import { applyPreset, getAppearance, patchAppearance, resolveTheme, PRESET_IDS } from '../lib/appearance.js';
 import { psnLogin } from './status.js';
 import { NAV, NAV_SECONDARY } from './chrome.js';
+import { settingHref } from '../screens/settings.js';
 
 function buildEntries(state) {
   const entries = [];
@@ -80,7 +81,7 @@ function buildEntries(state) {
           label: pick(item.label),
           sub: `${pick(section.label)} › ${pick(group.label)}`,
           keywords: `${item.key} ${item.label.fr} ${item.label.en}`,
-          run: go(href('settings', section.id, { focus: item.key })),
+          run: go(settingHref(item.key)),
         });
       }
     }

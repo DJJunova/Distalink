@@ -146,7 +146,8 @@
 }
 .hero-top { display: flex; flex-wrap: wrap; align-items: center; gap: 0.8rem; }
 .hero-tools { display: flex; align-items: center; margin: -0.6rem -0.6rem -0.6rem auto; }
-.hero-tools > button, .hero-tools > span { background: var(--hero-ctl); border-radius: var(--r-pill); }
+.hero-tools > button { border-radius: var(--r-pill); }
+.hero-tools > button:not(.btn--solid) { background: var(--hero-ctl); }
 .hero-name, .hero-meta, .hero-sub { max-width: 58%; overflow-wrap: anywhere; }
 .hero-name { margin-top: 1rem; font-size: clamp(3.2rem, 7.2cqi, 6.6rem); text-wrap: balance; }
 .hero-meta { color: var(--hero-fg-2); font-weight: 600; }
@@ -201,7 +202,7 @@
 
 /* Status cards and console list */
 .home-tile-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 0.8rem; }
-.home-tile-heading h2, .home-shortcuts-title { font: 650 1.65rem/1.2 var(--font-body); letter-spacing: -0.025em; }
+.home-tile-heading h2 { font: 650 1.65rem/1.2 var(--font-body); letter-spacing: -0.025em; }
 .home-tile-heading h2 { flex: 1 1 auto; }
 .home-tile-icon, .shortcut-icon {
   display: grid;
@@ -278,29 +279,6 @@
   line-height: 1;
 }
 .avatar--lg { width: 4.8rem; height: 4.8rem; font-size: 2rem; }
-
-/* shortcuts */
-.home-shortcuts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr)); gap: 0.8rem; margin-top: 0.4rem; }
-.home-shortcut {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  min-width: 0;
-  min-height: max(5.8rem, var(--hit));
-  padding: 0.8rem 1.2rem;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  text-align: left;
-}
-.home-shortcut:not(:disabled):hover { background: var(--surface-2); border-color: var(--accent-text); }
-.shortcut-icon { width: 3.2rem; height: 3.2rem; background: var(--surface-2); }
-.shortcut-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.shortcut-text strong, .shortcut-text small { display: block; }
-.shortcut-text small { font-size: var(--fs-xs); color: var(--ink-2); margin-top: 0.2rem; }
-.home-shortcut > .icon { color: var(--ink-2); }
-.home-shortcut:disabled { background: var(--surface-2); color: var(--ink-2); }
-.home-shortcut:disabled > .icon { visibility: hidden; }
 
 .home-sessions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 1rem; }
 .home-sessions li { padding: 1rem 1.3rem; border-left: 0.25rem solid var(--line); overflow-wrap: anywhere; }

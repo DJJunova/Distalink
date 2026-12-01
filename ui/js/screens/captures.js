@@ -1,12 +1,13 @@
-// Captures: the screenshots saved by the host (`captures.list`).
+// Captures: the screenshots saved by the host (`captures.list`), and the settings of the
+// captures (their only place: the schema gives their section this page).
 import { html, useState, useEffect } from '../lib/preact.js';
 import { call } from '../bridge.js';
 import { t, tn } from '../lib/i18n.js';
 import { fmtBytes, fmtDateTime } from '../lib/format.js';
 import { run, openPath, reportError } from '../lib/actions.js';
 import { confirmDialog } from '../lib/dialogs.js';
-import { href } from '../lib/router.js';
-import { PageHeader, Button, ButtonLink, IconButton, EmptyState, Spinner, Badge } from '../components/ui.js';
+import { PageHeader, Button, IconButton, EmptyState, Spinner, Badge } from '../components/ui.js';
+import { PageSettings } from '../components/setting-item.js';
 import { Icon } from '../components/icon.js';
 
 function CaptureCard({ capture, onDelete, onReveal }) {
@@ -30,7 +31,7 @@ function CaptureCard({ capture, onDelete, onReveal }) {
   </article>`;
 }
 
-export function Captures() {
+export function Captures({ route }) {
   const [state, setState] = useState({ status: 'loading', items: [] });
 
   const load = async () => {
@@ -72,9 +73,7 @@ export function Captures() {
       <${Button} variant="primary" icon="refresh" onClick=${load}>${t('common.retry')}<//>
     <//></div>`;
   } else if (!state.items.length) {
-    body = html`<div class="tile"><${EmptyState} icon="camera" title=${t('captures.empty.title')} text=${t('captures.empty.text')}>
-      <${ButtonLink} href=${href('settings', 'capture')} icon="settings">${t('captures.settingsLink')}<//>
-    <//></div>`;
+    body = html`<div class="tile"><${EmptyState} icon="camera" title=${t('captures.empty.title')} text=${t('captures.empty.text')} /></div>`;
   } else {
     body = html`<div class="cards cards--media">
       ${items.map(
@@ -89,8 +88,9 @@ export function Captures() {
       subtitle=${state.items.length ? `${tn('captures.count', state.items.length)} · ${fmtBytes(total)}` : t('captures.subtitle')}
     >
       <${IconButton} icon="refresh" variant="soft" label=${t('captures.refresh')} busy=${state.status === 'loading' && state.items.length > 0} onClick=${load} />
-      <${Button} icon="folder" onClick=${() => openPath('captures')}>${t('about.openCaptures')}<//>
+      <${Button} icon="folder" onClick=${() => openPath('captures')}>${t('captures.openFolder')}<//>
     <//>
+    <div class="page--narrow-block"><${PageSettings} sectionId="capture" focusKey=${route.query.focus || null} /></div>
     ${body}
   </div>`;
 }

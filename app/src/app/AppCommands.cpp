@@ -242,6 +242,8 @@ void App::RegisterCommands()
 		{ "captures.reveal", &App::CmdCapturesReveal },
 		{ "captures.delete", &App::CmdCapturesDelete },
 		{ "logs.tail", &App::CmdLogsTail },
+		{ "app.update.check", &App::CmdUpdateCheck },
+		{ "app.update.install", &App::CmdUpdateInstall },
 	};
 	if(options_.bridgeTest)
 	{

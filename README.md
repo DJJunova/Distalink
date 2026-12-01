@@ -41,7 +41,8 @@ Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps yo
 - **HDR10 output** for HDR streams, **RTX Video HDR** for SDR ones, and a 10-bit colour path.
 - **Controllers, keyboard and mouse**: DualSense (touchpad, gyroscope, rumble, adaptive triggers) and DualShock 4, remappable keys and buttons, controller shortcuts.
 - **Low latency**: priority threads, "latest frame" pacing, an on-screen HUD with latency, bitrate and losses, and a network diagnostic.
-- **A modern interface** in English and French: simple settings with an "Advanced settings" switch, stream profiles, screenshots, shortcuts, themes.
+- **A modern interface** in English and French: simple settings with an "Advanced settings" switch, each setting in a single place, stream profiles, screenshots, shortcuts, themes.
+- **Automatic updates** from the releases published here: checked at start-up and every 12 hours (or with **About > Check for updates**), downloaded outside streams, verified against GitHub's SHA-256, installed when you close Distalink (Windows asks for consent); the NVIDIA module is updated with it.
 
 ## Screenshots
 
@@ -56,6 +57,8 @@ Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps yo
 3. On the console, enable **Settings > System > Remote Play > Enable Remote Play**. To wake it from the PC, also enable, in **Settings > System > Power Saving > Features Available in Rest Mode**, "Stay Connected to the Internet" and "Enable Turning On PS5 from Network".
 4. In Distalink, sign in to PlayStation Network. The sign-in happens on Sony's own page: Distalink never sees your password.
 5. Pair the console with the 8-digit code shown in **Settings > System > Remote Play > Pair Device**, then click **Connect**.
+
+Later versions install themselves (see **About > Updates**), the NVIDIA module included.
 
 Requirements: 64-bit Windows 10 (1809 or later) or Windows 11, the Microsoft Edge WebView2 component (part of Windows 11), and a PS5 or PS4 with Remote Play enabled. A graphics card that decodes HEVC is recommended; RTX Video Super Resolution and DLSS need an NVIDIA RTX card.
 

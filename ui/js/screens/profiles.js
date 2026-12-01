@@ -1,21 +1,23 @@
-// Stream profiles: built-in and custom. The editor is generated from the schema items
-// whose scope is "profile"; changes are a draft until "Enregistrer" sends profiles.save.
-// A built-in profile can be adjusted too: it keeps its name, and "profiles.reset" gives
-// it back the values it came with.
+// Flux: what the console sends, held in stream profiles (built-in and custom), and the
+// choice of the profile every console uses unless it has one of its own. It is the only
+// place of these values. The editor is generated from the schema items whose scope is
+// "profile"; changes are a draft until "Enregistrer" sends profiles.save. A built-in
+// profile can be adjusted too: it keeps its name, and "profiles.reset" gives it back the
+// values it came with.
 import { html, cx, useState, useRef } from '../lib/preact.js';
 import { useApp } from '../store.js';
 import { t, tn } from '../lib/i18n.js';
 import { sectionsForScope, profileSummary, defaultOf } from '../lib/schema.js';
-import { run, setSetting } from '../lib/actions.js';
+import { run } from '../lib/actions.js';
 import { href, navigate } from '../lib/router.js';
 import { confirmDialog } from '../lib/dialogs.js';
 import { pushToast } from '../lib/toasts.js';
+import { defaultProfile, hasOwnProfile, profileOf } from '../lib/domain.js';
 import { PageHeader, Button, ButtonLink, Badge, Notice, EmptyState } from '../components/ui.js';
 import { Menu } from '../components/popover.js';
 import { Icon } from '../components/icon.js';
-import { SettingsGroup } from '../components/setting-item.js';
+import { SettingsGroup, PageSettings, HiddenSettings, AdvancedSwitch } from '../components/setting-item.js';
 import { useAdvanced, viewGroups } from '../lib/settings-view.js';
-import { resetProfile, HiddenSettings, AdvancedSwitch } from './settings.js';
 
 function profileDefaults() {
   const values = {};
@@ -28,8 +30,17 @@ async function duplicateProfile(id) {
   if (res.ok && res.result && res.result.id) navigate(href('profiles', res.result.id));
 }
 
-/** The profile of every console that has none of its own. */
-const makeDefault = (profile) => setSetting('session.defaultProfile', profile.id);
+/** Asks, then puts a built-in profile back to the values it came with. */
+async function resetProfile(profile) {
+  const ok = await confirmDialog({
+    title: t('profiles.reset.title', { name: profile.name }),
+    text: t('profiles.reset.text'),
+    confirmLabel: t('profiles.reset.confirm'),
+  });
+  if (!ok) return false;
+  const res = await run('profiles.reset', { id: profile.id });
+  return res.ok;
+}
 
 async function deleteProfile(profile, consoles) {
   const users = consoles.filter((c) => c.defaultProfileId === profile.id);
@@ -52,22 +63,35 @@ function ProfileBadges({ profile, users }) {
     ${users && users.length ? html`<${Badge} tone="outline" title=${users.map((c) => c.name).join(', ')}>${tn('profiles.usedBy', users.length)}<//>` : null}`;
 }
 
+/** Under the choice of the default profile: what it asks for, and the consoles that keep a profile of their own. */
+function DefaultProfileInfo({ profile, profiles, consoles }) {
+  const others = consoles.filter((c) => c.registered && hasOwnProfile(c, profiles) && c.defaultProfileId !== profile.id);
+  return html`<div class="set-row set-profile-info">
+    <div class="set-text">
+      <span class="set-label"><span>${profile.summary}</span></span>
+      ${others.length
+        ? html`<span class="set-help pretty">${t(others.length === 1 ? 'settings.stream.ownProfile.one' : 'settings.stream.ownProfile.other', {
+            consoles: others.map((c) => `${c.name} (${profileOf(c, profiles).name})`).join(', '),
+          })}</span>`
+        : null}
+    </div>
+  </div>`;
+}
+
 function ProfileCard({ profile, consoles }) {
   const users = consoles.filter((c) => c.defaultProfileId === profile.id);
+  // (what the card's own buttons do is not repeated here)
   const menu = [
-    profile.default ? null : { label: t('profiles.makeDefault'), icon: 'check', onSelect: () => makeDefault(profile) },
-    { label: t('profiles.duplicate'), icon: 'copy', onSelect: () => duplicateProfile(profile.id) },
     profile.modified ? { label: t('profiles.reset.action'), icon: 'reset', onSelect: () => resetProfile(profile) } : null,
-    profile.builtin ? null : { separator: true },
     profile.builtin ? null : { label: t('common.delete'), icon: 'trash', danger: true, onSelect: () => deleteProfile(profile, consoles) },
-  ];
+  ].filter(Boolean);
   return html`<article class="tile profile-card" aria-label=${profile.name}>
     <div class="row row--top">
       <div class="grow">
         <h3 class="profile-name display">${profile.name}</h3>
         <p class="profile-summary muted">${profile.summary}</p>
       </div>
-      <${Menu} items=${menu} label=${t('common.moreActions')} trigger=${html`<${Icon} name="more" size=${20} />`} />
+      ${menu.length ? html`<${Menu} items=${menu} label=${t('common.moreActions')} trigger=${html`<${Icon} name="more" size=${20} />`} />` : null}
     </div>
     <div class="row row--wrap row--tight"><${ProfileBadges} profile=${profile} users=${users} /></div>
     <div class="tile-grow" />
@@ -78,21 +102,28 @@ function ProfileCard({ profile, consoles }) {
   </article>`;
 }
 
-function ProfileList() {
+function ProfileList({ focusKey }) {
   const [profiles, consoles] = useApp((s) => [s.profiles, s.consoles]);
   const builtin = profiles.filter((p) => p.builtin);
   const custom = profiles.filter((p) => !p.builtin);
+  const usual = defaultProfile(profiles);
   return html`<div class="page">
     <${PageHeader} title=${t('nav.profiles')} subtitle=${t('profiles.subtitle')}>
       <${ButtonLink} variant="primary" icon="plus" href=${href('profiles', 'new')}>${t('profiles.new')}<//>
     <//>
+    <div class="page--narrow-block">
+      <${PageSettings}
+        sectionId="stream"
+        groupIds=${['profile']}
+        focusKey=${focusKey}
+        footers=${usual ? { profile: html`<${DefaultProfileInfo} profile=${usual} profiles=${profiles} consoles=${consoles} />` } : null}
+      />
+    </div>
     <section class="stack" aria-label=${t('profiles.customTitle')}>
       <h2 class="label">${t('profiles.customTitle')}</h2>
       ${custom.length
         ? html`<div class="cards">${custom.map((p) => html`<${ProfileCard} key=${p.id} profile=${p} consoles=${consoles} />`)}</div>`
-        : html`<div class="tile"><${EmptyState} icon="profiles" title=${t('profiles.empty.title')} text=${t('profiles.empty.text')}>
-            <${ButtonLink} variant="primary" icon="plus" href=${href('profiles', 'new')}>${t('profiles.new')}<//>
-          <//></div>`}
+        : html`<div class="tile"><${EmptyState} icon="profiles" title=${t('profiles.empty.title')} text=${t('profiles.empty.text')} /></div>`}
     </section>
     <section class="stack" aria-label=${t('profiles.builtinTitle')}>
       <h2 class="label">${t('profiles.builtinTitle')}</h2>
@@ -119,7 +150,6 @@ function ProfileEditor({ id, focusKey }) {
   const current = (d) => (d && d.signature === signature ? d : { signature, name: base.name, values: { ...base.values } });
   const { name, values } = current(draft);
   const setName = (next) => setDraft((d) => ({ ...current(d), name: next }));
-  const setValues = (next) => setDraft((d) => ({ ...current(d), values: next }));
 
   if (!isNew && !profile) {
     return html`<div class="page page--form">
@@ -162,7 +192,6 @@ function ProfileEditor({ id, focusKey }) {
       back=${href('profiles')}
     >
       <${AdvancedSwitch} />
-      <${Button} variant="primary" icon="check" busy=${saving} disabled=${!dirty || !trimmed} onClick=${save}>${t('common.save')}<//>
     <//>
 
     ${isNew ? null : html`<div class="row row--wrap row--tight"><${ProfileBadges} profile=${profile} users=${consoles.filter((c) => c.defaultProfileId === profile.id)} /></div>`}
@@ -208,32 +237,30 @@ function ProfileEditor({ id, focusKey }) {
     )}
     <${HiddenSettings} count=${hidden} />
 
-    ${isNew
-      ? null
-      : html`<div class=${cx('row', 'row--wrap', 'row--between')}>
-          <div class="row row--wrap">
-            ${builtin
-              ? null
-              : html`<${Button}
-                  variant="danger-ghost"
-                  icon="trash"
-                  onClick=${async () => {
-                    if (await deleteProfile(profile, consoles)) navigate(href('profiles'));
-                  }}
-                >${t('profiles.deleteThis')}<//>`}
-            ${profile.default ? null : html`<${Button} variant="ghost" icon="check" onClick=${() => makeDefault(profile)}>${t('profiles.makeDefault')}<//>`}
-          </div>
-          <div class="row">
-            ${dirty ? html`<span class="muted small" role="status">${t('profiles.unsaved')}</span>` : null}
-            <${Button} disabled=${!dirty} onClick=${() => setDraft(null)}>${t('profiles.revert')}<//>
-            <${Button} variant="primary" icon="check" busy=${saving} disabled=${!dirty || !trimmed} onClick=${save}>${t('common.save')}<//>
-          </div>
-        </div>`}
+    <div class=${cx('form-bar', dirty && 'form-bar--sticky', 'row', 'row--wrap', 'row--between')} role="group" aria-label=${t('profiles.actions')}>
+      <div class="row row--wrap">
+        ${isNew || builtin
+          ? null
+          : html`<${Button}
+              variant="danger-ghost"
+              icon="trash"
+              onClick=${async () => {
+                if (await deleteProfile(profile, consoles)) navigate(href('profiles'));
+              }}
+            >${t('profiles.deleteThis')}<//>`}
+      </div>
+      <div class="row">
+        ${dirty && !isNew ? html`<span class="muted small" role="status">${t('profiles.unsaved')}</span>` : null}
+        ${isNew ? null : html`<${Button} disabled=${!dirty} onClick=${() => setDraft(null)}>${t('profiles.revert')}<//>`}
+        <${Button} variant="primary" icon="check" busy=${saving} disabled=${!dirty || !trimmed} onClick=${save}>${t('common.save')}<//>
+      </div>
+    </div>
   </div>`;
 }
 
 export function Profiles({ route }) {
   const id = route.parts[1];
-  if (id) return html`<${ProfileEditor} key=${id} id=${id} focusKey=${route.query.focus || null} />`;
-  return html`<${ProfileList} />`;
+  const focusKey = route.query.focus || null;
+  if (id) return html`<${ProfileEditor} key=${id} id=${id} focusKey=${focusKey} />`;
+  return html`<${ProfileList} focusKey=${focusKey} />`;
 }

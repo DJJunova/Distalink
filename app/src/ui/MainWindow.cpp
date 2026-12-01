@@ -443,8 +443,12 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 			// Windows is closing the session (shutdown, sign-out) and ends the program
 			// right after this message, without WM_CLOSE: leave properly while there is
 			// time (the stream is closed, the console told, the settings written).
-			if(wParam && events_.onCloseRequest)
-				events_.onCloseRequest();
+			if(wParam)
+			{
+				sessionEnding_ = true;
+				if(events_.onCloseRequest)
+					events_.onCloseRequest();
+			}
 			return 0;
 
 		case WM_CLOSE:

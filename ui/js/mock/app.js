@@ -141,6 +141,38 @@ export function registerAppCommands(core) {
     core.toast('info', core.tr('toast.preview.quit'));
   };
 
+  // Updates: the preview pretends that a newer version is published.
+  const setUpdate = (update) => {
+    core.state.app = { ...core.state.app, update: { current: core.state.app.version, ...update } };
+    core.emitState('app');
+  };
+  const PREVIEW_UPDATE = { latest: '0.4.1', sizeBytes: 13_200_000, module: false, url: 'https://github.com/DJJunova/Distalink/releases/latest' };
+  c['app.update.check'] = () => {
+    const update = core.state.app.update || {};
+    if (['checking', 'downloading', 'installing'].includes(update.state)) return;
+    setUpdate({ state: 'checking' });
+    setTimeout(() => setUpdate({ state: 'available', checkedAt: Date.now(), ...PREVIEW_UPDATE }), 900);
+  };
+  c['app.update.install'] = () => {
+    const update = core.state.app.update || {};
+    if (!['available', 'ready'].includes(update.state)) core.fail('invalid_state', 'No update to install');
+    let progress = 0;
+    const step = () => {
+      progress = Math.min(1, progress + 0.2);
+      if (progress < 1) {
+        setUpdate({ ...update, state: 'downloading', progress });
+        setTimeout(step, 350);
+      } else {
+        setUpdate({ ...update, state: 'installing' });
+        setTimeout(() => {
+          setUpdate({ ...update, state: 'ready', installAtExit: false });
+          core.toast('info', core.tr('toast.preview.update'));
+        }, 900);
+      }
+    };
+    step();
+  };
+
   c['settings.set'] = ({ key, value }) => {
     const clean = validateSetting(core, key, value);
     core.state.settings = { ...core.state.settings, [key]: clean };

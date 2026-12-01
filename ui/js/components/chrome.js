@@ -12,13 +12,14 @@ import { windowAction } from '../lib/actions.js';
 import { setSession, useApp } from '../store.js';
 import { isMock } from '../bridge.js';
 
+// Every screen has one way in: the picture is a section of the settings, and Appearance and
+// About are reached from the settings' own list (NAV_SECONDARY also feeds the command palette).
 export const NAV = [
   { id: 'home', icon: 'home' },
   { id: 'consoles', icon: 'console' },
-  { id: 'profiles', icon: 'profiles' },
+  { id: 'profiles', icon: 'broadcast' },
   { id: 'controllers', icon: 'gamepad' },
   { id: 'network', icon: 'activity' },
-  { id: 'image', icon: 'sparkles' },
   { id: 'captures', icon: 'camera' },
 ];
 
@@ -28,7 +29,9 @@ export const NAV_SECONDARY = [
   { id: 'about', icon: 'info' },
 ];
 
-const isCurrent = (route, id) => route.name === id || (id === 'consoles' && route.name === 'pair');
+const SETTINGS_ROUTES = ['settings', 'appearance', 'about'];
+
+const isCurrent = (route, id) => route.name === id || (id === 'consoles' && route.name === 'pair') || (id === 'settings' && SETTINGS_ROUTES.includes(route.name));
 
 function useMaximized() {
   // The host says so (app.maximized); the size comparison is the browser-preview fallback.
@@ -147,8 +150,12 @@ function TopNav() {
   </nav>`;
 }
 
+/** A new version was found (or is ready to install): a dot on the way to About. */
+const useUpdateReady = () => useApp((s) => !!s.app && !!s.app.update && ['available', 'ready'].includes(s.app.update.state));
+
 export function TopBar({ side }) {
   const route = useRoute();
+  const updateReady = useUpdateReady();
   const openPalette = () => setSession({ paletteOpen: true });
   return html`<header class="topbar">
     <${Brand} />
@@ -169,19 +176,12 @@ export function TopBar({ side }) {
         ? null
         : html`<${IconButton} icon="search" label=${t('palette.open')} onClick=${openPalette} />
             <a
-              class="btn btn--icon btn--ghost"
-              href=${href('appearance')}
-              aria-label=${t('nav.appearance')}
-              title=${t('nav.appearance')}
-              aria-current=${route.name === 'appearance' ? 'page' : null}
-            ><${Icon} name="palette" size=${18} /></a>
-            <a
-              class="btn btn--icon btn--ghost"
+              class="btn btn--icon btn--ghost settings-link"
               href=${href('settings')}
-              aria-label=${t('nav.settings')}
-              title=${t('nav.settings')}
-              aria-current=${route.name === 'settings' || route.name === 'about' ? 'page' : null}
-            ><${Icon} name="settings" size=${18} /></a>`}
+              aria-label=${updateReady ? `${t('nav.settings')} · ${t('nav.updateReady')}` : t('nav.settings')}
+              title=${updateReady ? `${t('nav.settings')} · ${t('nav.updateReady')}` : t('nav.settings')}
+              aria-current=${isCurrent(route, 'settings') ? 'page' : null}
+            ><${Icon} name="settings" size=${19} />${updateReady ? html`<span class="update-dot" aria-hidden="true" />` : null}</a>`}
       <${WindowButtons} />
     </div>
   </header>`;
@@ -189,6 +189,7 @@ export function TopBar({ side }) {
 
 export function Rail({ counts }) {
   const route = useRoute();
+  const updateReady = useUpdateReady();
   const item = (entry) =>
     html`<a
       key=${entry.id}
@@ -200,11 +201,12 @@ export function Rail({ counts }) {
       <${Icon} name=${entry.icon} size=${18} />
       <span>${t(`nav.${entry.id}`)}</span>
       ${counts && counts[entry.id] ? html`<span class="navlink-count">${counts[entry.id]}</span>` : null}
+      ${entry.id === 'settings' && updateReady ? html`<span class="update-dot" title=${t('nav.updateReady')} />` : null}
     </a>`;
   return html`<nav class="rail" aria-label=${t('nav.label')}>
     ${NAV.map(item)}
     <div class="rail-sep" />
-    ${NAV_SECONDARY.map(item)}
+    ${item(NAV_SECONDARY[0])}
   </nav>`;
 }
 

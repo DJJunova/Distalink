@@ -1,17 +1,19 @@
-// One schema item rendered as a labelled control. Shared by Settings, Image and the
-// profile editor: nothing here is specific to a setting, everything comes from the schema.
+// One schema item rendered as a labelled control. Shared by the settings, the profile editor
+// and the screens that hold settings of their own (captures, appearance, about): nothing
+// here is specific to a setting, everything comes from the schema.
 import { html, cx, useState, useEffect, useRef, useUid } from '../lib/preact.js';
-import { t, pick } from '../lib/i18n.js';
+import { t, tn, pick } from '../lib/i18n.js';
 import { itemState, optionBlock, missingCapability, capabilityPending, unmetRequires, formatValue, describeRequires, getSections } from '../lib/schema.js';
 import { comboFromEvent, isUsableCombo, sameCombo } from '../lib/hotkeys.js';
 import { Badge, IconButton, Kbd } from './ui.js';
+import { Icon } from './icon.js';
 import { Switch, Slider, Segmented, TextField } from './form.js';
 import { Select } from './popover.js';
 import { KeymapEditor, PadmapEditor } from './input-maps.js';
 import { useApp, getState } from '../store.js';
-import { openPath, run } from '../lib/actions.js';
+import { run, setSetting, resetSetting } from '../lib/actions.js';
 import { fmtNumber } from '../lib/format.js';
-import { viewOptions } from '../lib/settings-view.js';
+import { viewOptions, viewGroups, useAdvanced, setAdvanced } from '../lib/settings-view.js';
 
 function decimalsOf(step) {
   const s = String(step == null ? 1 : step);
@@ -355,7 +357,6 @@ export function SettingItem({ item, value, onChange, onReset, system, getValue, 
           if (res.ok && res.result && res.result.path) onChange(res.result.path);
         }}
       />
-      ${item.key === 'capture.folder' ? html`<${IconButton} icon="folder" variant="soft" label=${t('about.openCaptures')} onClick=${() => openPath('captures')} />` : null}
     </div>`;
     stacked = true;
   } else if (item.type === 'hotkey') {
@@ -454,4 +455,54 @@ export function SettingsGroup({ group, values, onChange, onReset, system, getVal
       ${footer || null}
     </div>
   </section>`;
+}
+
+/** "12 réglages avancés masqués · Afficher": what the simple view leaves out of a page. */
+export function HiddenSettings({ count }) {
+  if (!count) return null;
+  return html`<p class="set-more" role="note">
+    <${Icon} name="settings" size=${16} />
+    <span>${tn('settings.hidden', count)}</span>
+    <button type="button" class="link link--inline" onClick=${() => setAdvanced(true)}>${t('settings.hidden.show')}</button>
+  </p>`;
+}
+
+/** The switch between the two views, as a labelled control for a page header. */
+export function AdvancedSwitch() {
+  const advanced = useAdvanced();
+  return html`<label class="set-advanced" title=${t('settings.advanced.help')}>
+    <${Switch} checked=${advanced} onChange=${(on) => setAdvanced(on)} label=${t('settings.advanced')} />
+    <span>${t('settings.advanced')}</span>
+  </label>`;
+}
+
+/**
+ * The groups of a schema section that a screen of its own shows (the schema gives the section
+ * a `page`), in the view of the settings: global values, saved as soon as they change.
+ * groupIds: only these groups. intros / footers: { [groupId]: element } shown before the
+ * settings of a group, or at its end.
+ */
+export function PageSettings({ sectionId, focusKey = null, groupIds = null, intros = null, footers = null }) {
+  const [settings, system] = useApp((s) => [s.settings, s.system]);
+  const advanced = useAdvanced();
+  const section = getSections().find((s) => s.id === sectionId);
+  if (!section) return null;
+  const getValue = (key) => settings[key];
+  const groups = groupIds ? section.groups.filter((g) => groupIds.includes(g.id)) : section.groups;
+  const view = viewGroups(groups, { advanced, reveal: focusKey, getValue, system });
+  return html`${view.groups.map(
+      (g) => html`<${SettingsGroup}
+        key=${g.id}
+        group=${g}
+        values=${settings}
+        onChange=${(key, value) => setSetting(key, value)}
+        onReset=${(key) => resetSetting(key)}
+        system=${system}
+        getValue=${getValue}
+        focusKey=${focusKey}
+        showAdvanced=${advanced}
+        footer=${footers ? footers[g.id] || null : null}
+      >${intros ? intros[g.id] || null : null}<//>`,
+    )}
+    <${HiddenSettings} count=${view.hidden} />`;
 }

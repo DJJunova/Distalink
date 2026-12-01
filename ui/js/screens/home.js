@@ -9,7 +9,7 @@ import { LAYOUT_KEY, sanitizeLayout, saveLayout, DEFAULT_LAYOUT, TILE_SIZES } fr
 import { Button, ButtonLink, IconButton } from '../components/ui.js';
 import { Segmented } from '../components/form.js';
 import { Icon } from '../components/icon.js';
-import { HeroTile, NetworkTile, ImageTile, ControllerTile, SessionsTile, ConsolesTile, ShortcutsTile, HotkeysTile } from './home-tiles.js';
+import { HeroTile, NetworkTile, ImageTile, ControllerTile, SessionsTile, ConsolesTile, HotkeysTile } from './home-tiles.js';
 
 // Columns (out of 12) per size, for each width class of the grid.
 const SPANS = {
@@ -17,8 +17,8 @@ const SPANS = {
   mid: { s: 6, m: 6, l: 12 },
   narrow: { s: 12, m: 12, l: 12 },
 };
-const MIN_HEIGHT = { hero: 26, network: 20, image: 20, controller: 20, sessions: 10, consoles: 10, shortcuts: 10, hotkeys: 10 };
-const TILE_CLASS = { hero: 'tile--hero', consoles: 'tile--pad-sm', shortcuts: 'tile--pad-sm', sessions: 'tile--pad-sm', hotkeys: 'tile--pad-sm' };
+const MIN_HEIGHT = { hero: 26, network: 20, image: 20, controller: 20, sessions: 10, consoles: 10, hotkeys: 10 };
+const TILE_CLASS = { hero: 'tile--hero', consoles: 'tile--pad-sm', sessions: 'tile--pad-sm', hotkeys: 'tile--pad-sm' };
 
 /** Packs tiles into rows of 12 columns and stretches each row so it has no hole. */
 function packRows(tiles, mode) {
@@ -26,7 +26,7 @@ function packRows(tiles, mode) {
   let row = [];
   let used = 0;
   for (const tile of tiles) {
-    const span = tile.id === 'shortcuts' && tile.size === 'l' ? 12 : SPANS[mode][tile.size];
+    const span = SPANS[mode][tile.size];
     if (row.length && used + span > 12) {
       rows.push(row);
       row = [];
@@ -69,7 +69,6 @@ function TileBody({ id, console: cons }) {
     case 'controller': return html`<${ControllerTile} />`;
     case 'sessions': return html`<${SessionsTile} />`;
     case 'consoles': return html`<${ConsolesTile} selectedId=${cons ? cons.id : null} />`;
-    case 'shortcuts': return html`<${ShortcutsTile} console=${cons} />`;
     case 'hotkeys': return html`<${HotkeysTile} />`;
     default: return null;
   }

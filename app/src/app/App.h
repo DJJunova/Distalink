@@ -4,6 +4,7 @@
 #include "app/Psn.h"
 #include "app/Settings.h"
 #include "app/SystemInfo.h"
+#include "app/Updater.h"
 #include "audio/AudioOutput.h"
 #include "input/InputHub.h"
 #include "render/D3DDevice.h"
@@ -27,6 +28,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace psr {
@@ -77,6 +79,9 @@ struct LaunchOptions
 	bool bridgeTest = false;
 	/// Screen the interface opens on, as a route ("settings/image", "about"...).
 	std::string uiRoute;
+	/// Looks for a new version right away, even in an automated run (which never
+	/// installs anything).
+	bool checkUpdate = false;
 	int width = 0;
 	int height = 0;
 };
@@ -94,6 +99,9 @@ public:
 
 	bool Init(int showCommand);
 	int Run();
+	/// The installation of a new version to start once the application has closed
+	/// and released its single-instance mutex (main.cpp does it).
+	std::optional<UpdateInstall> TakePendingInstall() { return std::exchange(pendingInstall_, std::nullopt); }
 
 private:
 	using Handler = void (App::*)(int64_t id, const json &args);
@@ -187,6 +195,8 @@ private:
 	void CmdCapturesReveal(int64_t id, const json &args);
 	void CmdCapturesDelete(int64_t id, const json &args);
 	void CmdLogsTail(int64_t id, const json &args);
+	void CmdUpdateCheck(int64_t id, const json &args);
+	void CmdUpdateInstall(int64_t id, const json &args);
 	void CmdDevReport(int64_t id, const json &args);
 	void CmdDevSanitize(int64_t id, const json &args);
 
@@ -237,6 +247,21 @@ private:
 	void RunHotkey(const std::string &action);
 	void DrainLogs();
 
+	// ---- updates (AppUpdates.cpp)
+	void InitUpdates();
+	/// A run started by a script (checks, captures, the bridge test): no automatic
+	/// check, and never an installation.
+	bool AutomatedRun() const;
+	/// Automatic checks: not in automated runs, nor when the user turned them off.
+	bool AutomaticUpdates() const;
+	void OnUpdateTick(int64_t now);
+	void OnUpdateFound(const std::string &version, bool manual);
+	void OnUpdateReady(const std::string &version);
+	/// Closes the application to install the downloaded version, then starts it again.
+	void InstallUpdateNow();
+	/// At shutdown: the downloaded version is installed now that the user closes the application.
+	void PrepareInstallAtExit();
+
 	HINSTANCE instance_;
 	LaunchOptions options_;
 	bool shuttingDown_ = false;
@@ -262,6 +287,16 @@ private:
 	/// pairing clean-up, PSN requests).
 	Worker ioWorker_{ L"Distalink io" };
 	Worker diagWorker_{ L"Distalink diagnostics" };
+	Updater updater_;
+	/// SteadyMs of the next automatic check (0: none planned).
+	int64_t updateCheckDueMs_ = 0;
+	/// A new version waits for the end of the stream to be downloaded.
+	bool updateDownloadWaiting_ = false;
+	/// The user asked to install as soon as the download is done.
+	bool updateInstallNow_ = false;
+	/// The versions already announced by a message (once each).
+	std::set<std::string> updateAnnounced_;
+	std::optional<UpdateInstall> pendingInstall_;
 
 	std::unordered_map<std::string, Handler> commands_;
 

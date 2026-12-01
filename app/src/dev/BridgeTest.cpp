@@ -40,6 +40,13 @@ const wchar_t kBridgeTestScript[] = LR"JS(
     must(s && s.app && s.system && s.settings && s.profiles && s.consoles && s.psn && s.controllers && s.stream
       && s.system.devices && Array.isArray(s.system.devices.audioOutput) && Array.isArray(s.system.network), 'all slices present'));
 
+  // Updates: the state is there; a development build never installs over itself, and an
+  // automated run does not ask GitHub by itself.
+  await step('update state', 'app.ready', undefined, 'ok', (s) =>
+    must(s.app.update && s.app.update.state === 'idle' && s.app.update.canInstall === false, 'idle, cannot install itself'));
+  await step('refuse to install without an installer', 'app.update.install', undefined, 'unsupported');
+  await step('automatic updates setting', 'settings.set', { key: 'system.updates', value: 'notify' }, 'ok');
+  await step('automatic updates back', 'settings.reset', { key: 'system.updates' }, 'ok');
   await step('set a setting', 'settings.set', { key: 'image.sharpen', value: 25 }, 'ok');
   await step('refuse a bad value', 'settings.set', { key: 'image.sharpen', value: 'beaucoup' }, 'invalid');
   await step('refuse an unknown setting', 'settings.set', { key: 'no.such.key', value: 1 }, 'invalid');

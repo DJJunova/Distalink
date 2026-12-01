@@ -1,12 +1,13 @@
 {
   "version": 1,
-  "notes": "Single source of truth for every option handled by the native host. scope: 'profile' values live in a stream profile, everything else is global. live: applies immediately during a stream. status: 'ready' or 'soon' (shown but not active yet). needs: capability path in AppState.system that must be true, or a list of them. requires: other setting values that make this one relevant; on an option of a choice: the values of other settings with which that option can be chosen (two controller combinations cannot be the same). entry: a number that can also be typed, next to its slider. minNonZero: the smallest value other than 0, 0 being a choice of its own (zeroLabel). required (type profile): always names an existing profile. The profile-scoped values shown in the settings are those of the default profile (session.defaultProfile). advanced: true on an item, on a whole group or on an option of a choice: hidden unless the user turns on the advanced settings (the current value of a choice is always shown). aliases (section): former section ids that still lead to it.",
+  "notes": "Single source of truth for every option handled by the native host. scope: 'profile' values live in a stream profile, everything else is global. live: applies immediately during a stream. status: 'ready' or 'soon' (shown but not active yet). needs: capability path in AppState.system that must be true, or a list of them. requires: other setting values that make this one relevant; on an option of a choice: the values of other settings with which that option can be chosen (two controller combinations cannot be the same). entry: a number that can also be typed, next to its slider. minNonZero: the smallest value other than 0, 0 being a choice of its own (zeroLabel). required (type profile): always names an existing profile. page (section): the screen that shows the section instead of the settings (each setting has a single place in the interface; the settings search still finds it and leads there). advanced: true on an item, on a whole group or on an option of a choice: hidden unless the user turns on the advanced settings (the current value of a choice is always shown). aliases (section): former section ids that still lead to it.",
   "sections": [
     {
       "id": "stream",
       "icon": "broadcast",
+      "page": "profiles",
       "label": { "fr": "Flux", "en": "Stream" },
-      "description": { "fr": "Ce que la console envoie : résolution, images par seconde, codec et débit. Ces réglages sont ceux du profil choisi ci-dessous.", "en": "What the console sends: resolution, frames per second, codec and bitrate. These settings are those of the profile chosen below." },
+      "description": { "fr": "Ce que la console envoie : chaque profil réunit une résolution, un nombre d'images par seconde, un codec et un débit.", "en": "What the console sends: each profile holds a resolution, a frame rate, a codec and a bitrate." },
       "groups": [
         {
           "id": "profile",
@@ -14,7 +15,10 @@
           "items": [
             { "key": "session.defaultProfile", "type": "profile", "default": "balanced", "required": true,
               "label": { "fr": "Profil par défaut", "en": "Default profile" },
-              "help": { "fr": "Qualité utilisée au prochain lancement, sauf si la console a son propre profil.", "en": "Quality used for the next session, unless the console has a profile of its own." } }
+              "help": { "fr": "Qualité utilisée au prochain lancement, sauf si la console a son propre profil.", "en": "Quality used for the next session, unless the console has a profile of its own." } },
+            { "key": "session.internetProfile", "type": "profile", "default": "", "advanced": true,
+              "label": { "fr": "Profil utilisé hors domicile", "en": "Profile used away from home" },
+              "help": { "fr": "Quand la connexion passe par PlayStation Network, ce profil remplace celui de la console. Un débit modéré convient mieux à une connexion extérieure.", "en": "When the connection goes through PlayStation Network, this profile replaces the console's one. A moderate bitrate suits an outside connection better." } }
           ]
         },
         {
@@ -53,35 +57,6 @@
           ]
         },
         {
-          "id": "hud",
-          "label": { "fr": "HUD : statistiques pendant le flux", "en": "HUD: statistics during the stream" },
-          "items": [
-            { "key": "hud.mode", "type": "enum", "default": "compact", "live": true,
-              "label": { "fr": "Afficher le HUD", "en": "Show the HUD" },
-              "help": { "fr": "Images par seconde, latence, débit et pertes, affichés par-dessus l'image. Se change aussi pendant le flux, depuis le menu rapide ou avec son raccourci.", "en": "Frames per second, latency, bitrate and loss, shown over the picture. Can also be changed during the stream, from the quick menu or with its shortcut." },
-              "options": [
-                { "value": "off", "label": { "fr": "Masqué", "en": "Hidden" } },
-                { "value": "compact", "label": { "fr": "Compact", "en": "Compact" } },
-                { "value": "detailed", "label": { "fr": "Détaillé", "en": "Detailed" } },
-                { "value": "graph", "label": { "fr": "Avec graphique", "en": "With chart" } }
-              ] },
-            { "key": "hud.position", "type": "enum", "default": "top-right", "live": true, "requires": { "hud.mode": ["compact", "detailed", "graph"] }, "advanced": true,
-              "label": { "fr": "Position du HUD", "en": "HUD position" },
-              "options": [
-                { "value": "top-left", "label": { "fr": "En haut à gauche", "en": "Top left" } },
-                { "value": "top-right", "label": { "fr": "En haut à droite", "en": "Top right" } },
-                { "value": "bottom-left", "label": { "fr": "En bas à gauche", "en": "Bottom left" } },
-                { "value": "bottom-right", "label": { "fr": "En bas à droite", "en": "Bottom right" } }
-              ] },
-            { "key": "hud.warnOnly", "type": "bool", "default": false, "live": true, "requires": { "hud.mode": ["compact", "detailed", "graph"] }, "advanced": true,
-              "label": { "fr": "Ne l'afficher qu'en cas de problème réseau", "en": "Only show it when the network struggles" },
-              "help": { "fr": "Le HUD reste discret et n'apparaît que lorsque la liaison faiblit.", "en": "The HUD stays out of the way and only appears when the link weakens." } },
-            { "key": "hud.lossWarnPct", "type": "int", "default": 3, "min": 0, "max": 20, "step": 1, "unit": "%", "zeroLabel": { "fr": "Jamais", "en": "Never" }, "live": true, "advanced": true,
-              "label": { "fr": "Alerte de pertes réseau à partir de", "en": "Network loss warning from" },
-              "help": { "fr": "Un avertissement apparaît sur l'image quand les pertes dépassent ce seuil, même si le HUD est masqué.", "en": "A warning appears over the picture when loss goes above this level, even when the HUD is hidden." } }
-          ]
-        },
-        {
           "id": "robustness",
           "label": { "fr": "Robustesse", "en": "Robustness" },
           "advanced": true,
@@ -95,20 +70,6 @@
             { "key": "stream.dualsense", "scope": "profile", "type": "bool", "default": true,
               "label": { "fr": "Fonctions DualSense", "en": "DualSense features" },
               "help": { "fr": "Retour haptique et gâchettes adaptatives. La console se comporte alors comme avec une DualSense branchée.", "en": "Haptic feedback and adaptive triggers. The console then behaves as if a DualSense were plugged in." } }
-          ]
-        },
-        {
-          "id": "decoder",
-          "label": { "fr": "Décodage", "en": "Decoding" },
-          "advanced": true,
-          "items": [
-            { "key": "decoder.mode", "type": "enum", "default": "auto",
-              "label": { "fr": "Décodeur", "en": "Decoder" },
-              "help": { "fr": "Matériel : l'image reste sur la carte graphique du décodage à l'affichage, sans copie. Logiciel : pour dépanner seulement ; au-delà d'environ 50 Mb/s, le processeur peut ne plus suivre. Pris en compte au prochain flux.", "en": "Hardware: the picture stays on the graphics card from decoding to display, with no copy. Software: for troubleshooting only; above about 50 Mb/s the processor may fall behind. Applied to the next stream." },
-              "options": [
-                { "value": "auto", "label": { "fr": "Automatique (matériel)", "en": "Automatic (hardware)" } },
-                { "value": "software", "label": { "fr": "Logiciel (processeur)", "en": "Software (CPU)" } }
-              ] }
           ]
         }
       ]
@@ -275,6 +236,20 @@
                 { "value": "light", "label": { "fr": "Léger", "en": "Light" } },
                 { "value": "medium", "label": { "fr": "Moyen", "en": "Medium" } },
                 { "value": "strong", "label": { "fr": "Fort", "en": "Strong" } }
+              ] }
+          ]
+        },
+        {
+          "id": "decoder",
+          "label": { "fr": "Décodage", "en": "Decoding" },
+          "advanced": true,
+          "items": [
+            { "key": "decoder.mode", "type": "enum", "default": "auto",
+              "label": { "fr": "Décodeur", "en": "Decoder" },
+              "help": { "fr": "Matériel : l'image reste sur la carte graphique du décodage à l'affichage, sans copie. Logiciel : pour dépanner seulement ; au-delà d'environ 50 Mb/s, le processeur peut ne plus suivre. Pris en compte au prochain flux.", "en": "Hardware: the picture stays on the graphics card from decoding to display, with no copy. Software: for troubleshooting only; above about 50 Mb/s the processor may fall behind. Applied to the next stream." },
+              "options": [
+                { "value": "auto", "label": { "fr": "Automatique (matériel)", "en": "Automatic (hardware)" } },
+                { "value": "software", "label": { "fr": "Logiciel (processeur)", "en": "Software (CPU)" } }
               ] }
           ]
         }
@@ -498,9 +473,6 @@
           "label": { "fr": "Hors domicile", "en": "Away from home" },
           "advanced": true,
           "items": [
-            { "key": "session.internetProfile", "type": "profile", "default": "",
-              "label": { "fr": "Profil utilisé hors domicile", "en": "Profile used away from home" },
-              "help": { "fr": "Quand la connexion passe par PlayStation Network, ce profil remplace celui de la console. Un débit modéré convient mieux à une connexion extérieure.", "en": "When the connection goes through PlayStation Network, this profile replaces the console's one. A moderate bitrate suits an outside connection better." } },
             { "key": "net.portGuessing", "type": "bool", "default": false,
               "label": { "fr": "Aide pour les réseaux mobiles (partage de connexion)", "en": "Help for mobile networks (tethering)" },
               "help": { "fr": "Ouvre beaucoup de ports pour traverser les réseaux qui les réécrivent. À n'activer que si la connexion échoue.", "en": "Opens many ports to get through networks that rewrite them. Only enable if connecting fails." } },
@@ -531,6 +503,7 @@
     {
       "id": "capture",
       "icon": "camera",
+      "page": "captures",
       "label": { "fr": "Captures", "en": "Captures" },
       "groups": [
         {
@@ -619,6 +592,65 @@
             { "key": "system.gpu", "type": "device", "deviceKind": "gpu", "default": "",
               "label": { "fr": "Carte graphique utilisée", "en": "Graphics card used" },
               "help": { "fr": "Pour les PC qui en ont plusieurs. Le changement s'applique au prochain lancement de Distalink.", "en": "For PCs that have several. The change applies the next time Distalink starts." } }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "appearance",
+      "icon": "palette",
+      "page": "appearance",
+      "label": { "fr": "Apparence", "en": "Appearance" },
+      "groups": [
+        {
+          "id": "hud",
+          "label": { "fr": "HUD : statistiques pendant le flux", "en": "HUD: statistics during the stream" },
+          "items": [
+            { "key": "hud.mode", "type": "enum", "default": "compact", "live": true,
+              "label": { "fr": "Afficher le HUD", "en": "Show the HUD" },
+              "help": { "fr": "Images par seconde, latence, débit et pertes, affichés par-dessus l'image. Se change aussi pendant le flux, depuis le menu rapide ou avec son raccourci.", "en": "Frames per second, latency, bitrate and loss, shown over the picture. Can also be changed during the stream, from the quick menu or with its shortcut." },
+              "options": [
+                { "value": "off", "label": { "fr": "Masqué", "en": "Hidden" } },
+                { "value": "compact", "label": { "fr": "Compact", "en": "Compact" } },
+                { "value": "detailed", "label": { "fr": "Détaillé", "en": "Detailed" } },
+                { "value": "graph", "label": { "fr": "Avec graphique", "en": "With chart" } }
+              ] },
+            { "key": "hud.position", "type": "enum", "default": "top-right", "live": true, "requires": { "hud.mode": ["compact", "detailed", "graph"] }, "advanced": true,
+              "label": { "fr": "Position du HUD", "en": "HUD position" },
+              "options": [
+                { "value": "top-left", "label": { "fr": "En haut à gauche", "en": "Top left" } },
+                { "value": "top-right", "label": { "fr": "En haut à droite", "en": "Top right" } },
+                { "value": "bottom-left", "label": { "fr": "En bas à gauche", "en": "Bottom left" } },
+                { "value": "bottom-right", "label": { "fr": "En bas à droite", "en": "Bottom right" } }
+              ] },
+            { "key": "hud.warnOnly", "type": "bool", "default": false, "live": true, "requires": { "hud.mode": ["compact", "detailed", "graph"] }, "advanced": true,
+              "label": { "fr": "Ne l'afficher qu'en cas de problème réseau", "en": "Only show it when the network struggles" },
+              "help": { "fr": "Le HUD reste discret et n'apparaît que lorsque la liaison faiblit.", "en": "The HUD stays out of the way and only appears when the link weakens." } },
+            { "key": "hud.lossWarnPct", "type": "int", "default": 3, "min": 0, "max": 20, "step": 1, "unit": "%", "zeroLabel": { "fr": "Jamais", "en": "Never" }, "live": true, "advanced": true,
+              "label": { "fr": "Alerte de pertes réseau à partir de", "en": "Network loss warning from" },
+              "help": { "fr": "Un avertissement apparaît sur l'image quand les pertes dépassent ce seuil, même si le HUD est masqué.", "en": "A warning appears over the picture when loss goes above this level, even when the HUD is hidden." } }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "about",
+      "icon": "info",
+      "page": "about",
+      "label": { "fr": "À propos", "en": "About" },
+      "groups": [
+        {
+          "id": "updates",
+          "label": { "fr": "Mises à jour", "en": "Updates" },
+          "items": [
+            { "key": "system.updates", "type": "enum", "default": "install",
+              "label": { "fr": "Mises à jour automatiques", "en": "Automatic updates" },
+              "help": { "fr": "Distalink demande à GitHub, au démarrage puis toutes les 12 heures, si une nouvelle version est publiée. Télécharger et installer : elle est téléchargée et vérifiée en arrière-plan, puis installée quand tu fermes Distalink, jamais pendant un flux ; Windows demande ton accord. Prévenir seulement : un message te le dit et tu choisis quand l'installer.", "en": "Distalink asks GitHub, at start-up and then every 12 hours, whether a new version is published. Download and install: it is downloaded and checked in the background, then installed when you close Distalink, never during a stream; Windows asks for your consent. Notify only: a message tells you and you choose when to install it." },
+              "options": [
+                { "value": "install", "label": { "fr": "Télécharger et installer", "en": "Download and install" } },
+                { "value": "notify", "label": { "fr": "Prévenir seulement", "en": "Notify only" } },
+                { "value": "off", "label": { "fr": "Désactivées", "en": "Off" } }
+              ] }
           ]
         }
       ]

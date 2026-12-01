@@ -88,7 +88,7 @@ target_link_libraries(Distalink PRIVATE
 	${FFMPEG_LIBRARIES}
 	"${PSR_CORE_DIR}/distalink_core.lib"
 	d3d11 dxgi dxguid dwmapi shlwapi windowscodecs wlanapi avrt winmm iphlpapi ws2_32
-	ole32 oleaut32 uuid shell32 user32 gdi32 advapi32 crypt32 version propsys powrprof)
+	ole32 oleaut32 uuid shell32 user32 gdi32 advapi32 crypt32 version propsys powrprof winhttp bcrypt)
 
 # NVIDIA's AI upscalers -- RTX Video Super Resolution driven directly and RTX
 # Video HDR (RTX Video SDK), the experimental DLSS mode (DLSS SDK) -- live in a

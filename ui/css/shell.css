@@ -191,6 +191,8 @@
   .rail { width: calc(var(--hit) + 1.6rem); }
   .rail .navlink { justify-content: center; padding: 0; }
   .rail .navlink > span, .rail .navlink > .navlink-count { display: none; }
+  .rail .navlink { position: relative; }
+  .rail .navlink > .update-dot { display: block; position: absolute; top: 0.6rem; right: 0.6rem; }
 }
 
 .main {
@@ -213,6 +215,9 @@
 }
 .page--narrow { max-width: 124rem; }
 .page--form { max-width: 104rem; }
+/* Settings that live on a wide page (Flux, Captures): the width of a form. */
+.page--narrow-block { display: flex; flex-direction: column; gap: var(--gap); width: 100%; max-width: 104rem; }
+.page--narrow-block:empty { display: none; }
 
 .page-head {
   display: flex;
@@ -270,3 +275,16 @@
 }
 .titlestrip a, .titlestrip button { -webkit-app-region: no-drag; app-region: no-drag; }
 .titlestrip-mid { display: flex; align-items: center; justify-content: center; gap: 1rem; min-width: 0; }
+
+/* A new version of the application is waiting: a dot on the way to it (the settings). */
+.settings-link { position: relative; }
+.update-dot {
+  width: 0.8rem;
+  height: 0.8rem;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 0.2rem var(--surface);
+}
+.settings-link > .update-dot { position: absolute; top: 0.5rem; right: 0.5rem; }
+.navlink > .update-dot, .rail .navlink > .update-dot { flex: none; margin-left: auto; }

@@ -6,7 +6,7 @@ import { t, tn, typo } from '../lib/i18n.js';
 import { fmtAgo, fmtDateTime, fmtDuration } from '../lib/format.js';
 import { STATUS_TONE, statusLabel, primaryAction, mask } from '../lib/domain.js';
 import { href, navigate } from '../lib/router.js';
-import { run, scanConsoles, startStream, wakeConsole, updateConsole, removeConsole, runDiagnostic } from '../lib/actions.js';
+import { run, scanConsoles, startStream, wakeConsole, updateConsole, removeConsole } from '../lib/actions.js';
 import { confirmDialog } from '../lib/dialogs.js';
 import { pushToast } from '../lib/toasts.js';
 import { CONSOLE_COLORS, CONSOLE_GLYPHS, setConsoleStyle } from '../lib/appearance.js';
@@ -225,16 +225,7 @@ function ConsoleRow({ cons, onDialog }) {
     { label: t('common.rename'), icon: 'edit', onSelect: () => onDialog({ kind: 'rename', cons }) },
     { label: t('consoles.customize.action'), icon: 'palette', onSelect: () => onDialog({ kind: 'customize', cons }) },
     { label: t('consoles.changeAddress'), icon: 'link', onSelect: () => onDialog({ kind: 'address', cons }) },
-    { separator: true },
-    cons.registered && cons.status === 'standby' ? { label: t('action.wakeOnly'), icon: 'power', onSelect: () => wakeConsole(cons.id) } : null,
-    {
-      label: t('home.shortcut.diag'),
-      icon: 'activity',
-      onSelect: () => {
-        navigate(href('network'));
-        runDiagnostic({ consoleId: cons.id });
-      },
-    },
+    cons.registered ? { separator: true } : null,
     cons.registered ? { label: t('consoles.pairAgain'), icon: 'refresh', onSelect: () => navigate(href('pair', cons.id)) } : null,
     { separator: true },
     // A console that is not yours keeps answering on the network: removing it would
@@ -264,7 +255,6 @@ function ConsoleRow({ cons, onDialog }) {
           <h2 class="console-name display">${cons.name}</h2>
           <${Chip} small tone=${STATUS_TONE[cons.status]} hollow=${cons.status === 'offline' || cons.status === 'unknown'}>${statusLabel(cons.status)}<//>
           ${cons.registered ? null : html`<${Chip} small dot=${false}>${t('consoles.notPaired')}<//>`}
-          ${cons.pinned ? html`<${Chip} small tone="accent" dot=${false}><${Icon} name="pin" size=${13} />${t('consoles.pinned')}<//>` : null}
         </div>
         <p class="muted console-facts">${cons.model}${facts.map((f) => html` · ${f}`)}</p>
         <p class="muted small">
@@ -338,10 +328,7 @@ export function Consoles({ route }) {
     ${consoles.length
       ? html`<div class="stack" style=${'gap:var(--gap)'}>${consoles.map((c) => html`<${ConsoleRow} key=${c.id} cons=${c} onDialog=${setDialog} />`)}</div>`
       : html`<div class="tile">
-          <${EmptyState} icon="console" title=${scanning ? t('consoles.empty.scanning') : t('consoles.empty.title')} text=${t('consoles.empty.text')}>
-            <${Button} variant="primary" icon="refresh" busy=${scanning} onClick=${scanConsoles}>${t('consoles.scan')}<//>
-            <${Button} icon="plus" onClick=${() => navigate(href('consoles', { add: '1' }))}>${t('consoles.addByAddress')}<//>
-          <//>
+          <${EmptyState} icon="console" title=${scanning ? t('consoles.empty.scanning') : t('consoles.empty.title')} text=${t('consoles.empty.text')} />
         </div>`}
 
     ${hidden && hidden.length ? html`<${HiddenConsoles} list=${hidden} />` : null}

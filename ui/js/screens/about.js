@@ -1,12 +1,13 @@
-// About: version, protocol library, credits and licences, folders, and the log viewer.
+// About: version and updates, protocol library, credits and licences, and the log viewer.
 import { html, cx, useState, useEffect, useRef } from '../lib/preact.js';
 import { call, on } from '../bridge.js';
 import { useApp } from '../store.js';
-import { t } from '../lib/i18n.js';
-import { fmtTimeSec } from '../lib/format.js';
+import { t, has, typo } from '../lib/i18n.js';
+import { fmtTimeSec, fmtAgo, fmtBytes, fmtPct } from '../lib/format.js';
 import { openPath, copyText, reportError, run } from '../lib/actions.js';
 import { fold } from '../lib/schema.js';
-import { PageHeader, Button, Stat, Notice, EmptyState } from '../components/ui.js';
+import { PageHeader, Button, Stat, Notice, EmptyState, Progress } from '../components/ui.js';
+import { PageSettings } from '../components/setting-item.js';
 import { Icon } from '../components/icon.js';
 import { LogoGlyph } from '../components/logo.js';
 
@@ -134,38 +135,84 @@ function LogViewer() {
   </section>`;
 }
 
-export function About() {
+/**
+ * Where the application stands with its updates, and what can be done about it: look for a
+ * new version, install the one found. The host does the work (`app.update` in its state).
+ */
+function UpdateStatus({ app, streaming }) {
+  const u = app.update || { state: 'idle' };
+  const checking = u.state === 'checking';
+  const downloading = u.state === 'downloading';
+  const installing = u.state === 'installing';
+  const found = u.state === 'available' || u.state === 'ready' || downloading;
+  let title;
+  let text = '';
+  if (checking) title = t('about.update.checking');
+  else if (u.state === 'upToDate') {
+    title = t('about.update.upToDate');
+    text = u.checkedAt ? t('about.update.checkedAt', { when: fmtAgo(u.checkedAt) }) : '';
+  } else if (u.state === 'available') {
+    title = t('about.update.available', { version: u.latest });
+    text = u.sizeBytes ? t('about.update.size', { size: fmtBytes(u.sizeBytes) }) : '';
+  } else if (downloading) title = t('about.update.downloading', { version: u.latest, pct: fmtPct((u.progress || 0) * 100) });
+  else if (u.state === 'ready') {
+    title = t('about.update.ready', { version: u.latest });
+    text = u.installAtExit ? t('about.update.readyAtExit') : '';
+  } else if (installing) title = t('about.update.installing', { version: u.latest });
+  else if (u.state === 'error') {
+    title = t('about.update.failed');
+    text = has(`about.update.error.${u.error}`) ? t(`about.update.error.${u.error}`) : typo(u.message || '');
+  } else title = t('about.update.never');
+  if (found && u.module && u.canInstall !== false) text = [text, t('about.update.withModule')].filter(Boolean).join(' ');
+  if (found && u.canInstall === false) text = [text, t('about.update.manual')].filter(Boolean).join(' ');
+
+  return html`<div class="set-row set-row--stacked update-status" role="status">
+    <div class="set-text">
+      <span class="set-label">${title}</span>
+      ${text ? html`<span class="set-help pretty">${text}</span>` : null}
+      ${streaming && found ? html`<span class="set-help pretty">${t('about.update.afterStream')}</span>` : null}
+    </div>
+    ${downloading ? html`<${Progress} value=${u.progress || 0} label=${title} />` : null}
+    <div class="row row--wrap">
+      ${found && u.canInstall !== false
+        ? html`<${Button} variant="primary" icon="download" busy=${downloading || installing} disabled=${downloading || installing || streaming} onClick=${() => run('app.update.install')}>${t('about.update.install')}<//>`
+        : null}
+      ${found && u.canInstall === false && u.url
+        ? html`<${Button} variant="primary" iconEnd="external" onClick=${() => run('app.openExternal', { url: u.url })}>${t('about.update.download')}<//>`
+        : null}
+      <${Button} icon="refresh" busy=${checking} disabled=${checking || downloading || installing} onClick=${() => run('app.update.check')}>${t('about.update.check')}<//>
+      ${u.url && found && u.canInstall !== false ? html`<${Button} variant="ghost" iconEnd="external" onClick=${() => run('app.openExternal', { url: u.url })}>${t('about.update.notes')}<//>` : null}
+    </div>
+  </div>`;
+}
+
+export function About({ route }) {
   const app = useApp((s) => s.app);
+  const streaming = useApp((s) => !!s.stream && s.stream.phase !== 'idle');
   return html`<div class="page page--narrow">
     <${PageHeader} title=${t('about.title')} subtitle=${t('about.subtitle')} />
 
-    <div class="cards cards--wide">
-      <section class="tile" aria-label=${t('about.app')}>
-        <div class="row">
-          <span class="brand-mark" style="width:4.4rem;height:4.4rem"><${LogoGlyph} /></span>
-          <div>
-            <h2 class="display" style="font-size:2.6rem">${app.name}</h2>
-            <p class="muted">${t('about.tagline')}</p>
-          </div>
+    <section class="tile" aria-label=${t('about.app')}>
+      <div class="row row--wrap">
+        <span class="brand-mark" style="width:4.4rem;height:4.4rem"><${LogoGlyph} /></span>
+        <div class="grow">
+          <h2 class="display" style="font-size:2.6rem">${app.name}</h2>
+          <p class="muted">${t('about.tagline')}</p>
         </div>
-        <div class="stats stats--2">
-          <${Stat} label=${t('about.version')} value=${app.version} />
-          <${Stat} label=${t('about.protocol')} value=${app.protocol} />
-        </div>
-        ${app.mock ? html`<${Notice} icon="info">${t('about.mock')}<//>` : null}
-      </section>
+        <${Button} icon="folder" onClick=${() => openPath('data')}>${t('about.openData')}<//>
+      </div>
+      <div class="stats stats--2">
+        <${Stat} label=${t('about.version')} value=${app.version} />
+        <${Stat} label=${t('about.protocol')} value=${app.protocol} />
+      </div>
+      ${app.mock ? html`<${Notice} icon="info">${t('about.mock')}<//>` : null}
+    </section>
 
-      <section class="tile" aria-label=${t('about.folders')}>
-        <h2 class="label">${t('about.folders')}</h2>
-        <p class="muted pretty">${t('about.foldersText')}</p>
-        <div class="tile-grow" />
-        <div class="row row--wrap">
-          <${Button} icon="folder" onClick=${() => openPath('logs')}>${t('about.openLogs')}<//>
-          <${Button} icon="folder" onClick=${() => openPath('captures')}>${t('about.openCaptures')}<//>
-          <${Button} icon="folder" onClick=${() => openPath('data')}>${t('about.openData')}<//>
-        </div>
-      </section>
-    </div>
+    <${PageSettings}
+      sectionId="about"
+      focusKey=${route.query.focus || null}
+      intros=${{ updates: html`<${UpdateStatus} app=${app} streaming=${streaming} />` }}
+    />
 
     <section class="tile" aria-label=${t('about.credits.title')}>
       <h2 class="label">${t('about.credits.title')}</h2>

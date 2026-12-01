@@ -39,6 +39,9 @@ public:
 	void Minimize();
 	void ToggleMaximize();
 	void RequestClose();
+	/// Windows is closing the session (shutdown, restart, sign-out): the close that
+	/// follows is not the user's.
+	bool SessionEnding() const { return sessionEnding_; }
 	SIZE ClientSize() const;
 	bool GetWindowedPlacement(WINDOWPLACEMENT &placement) const;
 
@@ -64,6 +67,7 @@ private:
 	Events events_;
 	bool listeningToRawInput_ = false;
 	bool fullscreen_ = false;
+	bool sessionEnding_ = false;
 	LONG_PTR savedStyle_ = 0;
 	WINDOWPLACEMENT savedPlacement_{ sizeof(WINDOWPLACEMENT) };
 };

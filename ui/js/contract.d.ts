@@ -50,7 +50,7 @@ export type SettingValue = string | number | boolean | null | Record<string, str
 
 export interface AppInfo {
   name: string;            // "Distalink"
-  version: string;         // "0.2.0"
+  version: string;         // "0.4.0"
   protocol: string;        // "chiaki-ng 1.10.1"
   firstRun: boolean;
   /** true when the interface runs without the native host (browser preview). */
@@ -58,6 +58,40 @@ export interface AppInfo {
   language: "fr" | "en";
   /** The window is maximised (drives the maximise / restore button). */
   maximized: boolean;
+  /** New versions, from the releases published on GitHub (shown in About). */
+  update: UpdateState;
+}
+
+/** Where the application stands with its updates. Nothing is downloaded during a stream and
+ *  nothing installed during one; "system.updates" says whether a version found is downloaded
+ *  and installed when the application closes ("install"), only announced ("notify"), or not
+ *  looked for at all ("off"). */
+export interface UpdateState {
+  state: "idle" | "checking" | "upToDate" | "available" | "downloading" | "ready" | "error";
+  /** This version. */
+  current: string;
+  /** This copy came from the installer and can install the next version over itself (false
+   *  for a development build or a portable copy: the release page is offered instead). */
+  canInstall: boolean;
+  /** "ready" and "system.updates" is "install": installed when the application closes. */
+  installAtExit: boolean;
+  /** When GitHub was last asked (ms since 1970). */
+  checkedAt?: number;
+  /** The newer version found, its page, its release notes (markdown, shortened). */
+  latest?: string;
+  url?: string;
+  notes?: string;
+  publishedAt?: number;
+  /** The NVIDIA module installed here will be updated with it. */
+  module?: boolean;
+  /** What will be downloaded, in bytes. */
+  sizeBytes?: number;
+  /** "downloading": 0..1. */
+  progress?: number;
+  /** "error": network | verify (a file did not match its published SHA-256, or none was
+   *  published) | noAsset | disk; message: details for the log. */
+  error?: string;
+  message?: string;
 }
 
 export interface SystemInfo {
@@ -251,6 +285,13 @@ export interface Commands {
   /** Shows the system's folder picker. `path` is null when the user cancelled. */
   "app.pickFolder": { args: { title?: string; initial?: string }; result: { path: string | null } };
   "app.quit": { args: void; result: void };
+  /** Asks GitHub now (the answer arrives in app.update). With "system.updates" on "install",
+   *  a version found starts downloading. */
+  "app.update.check": { args: void; result: void };
+  /** Installs the version found: downloads it if needed, then closes the application, which
+   *  the installer starts again. Errors: busy (a stream is on), unsupported (canInstall false),
+   *  invalid_state (nothing to install). */
+  "app.update.install": { args: void; result: void };
 
   "settings.set": { args: { key: string; value: SettingValue }; result: void };
   /** Without key: everything. */

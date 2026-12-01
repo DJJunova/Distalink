@@ -1,0 +1,189 @@
+// New versions of the application: when to look for one, when to download it,
+// when to install it. The work itself is done by Updater.
+//
+// Rules, in the order of the project's priorities: nothing is downloaded during a
+// stream (it has the network), nothing is ever installed during one, and nothing
+// is installed without the user having either asked for it or chosen "download
+// and install" (the default) — then it happens when they close Distalink.
+#include "app/App.h"
+
+#include "util/Log.h"
+#include "util/Text.h"
+
+namespace psr {
+
+namespace {
+
+// The first check waits until the application has settled; then twice a day.
+constexpr int64_t kFirstCheckDelayMs = 20 * 1000;
+constexpr int64_t kCheckEveryMs = 12LL * 60 * 60 * 1000;
+
+} // namespace
+
+bool App::AutomatedRun() const
+{
+	return options_.exitAfterSec > 0 || options_.bridgeTest || options_.checkUpdate || !options_.playFile.empty() || !options_.shotFile.empty()
+		|| !options_.uiShotFile.empty() || !options_.devConsoleHost.empty();
+}
+
+bool App::AutomaticUpdates() const
+{
+	return !AutomatedRun() && settings_.GetString("system.updates") != "off";
+}
+
+void App::InitUpdates()
+{
+	Updater::Callbacks callbacks;
+	callbacks.changed = [this] {
+		if(uiReady_)
+			PushState({ "app" });
+	};
+	callbacks.found = [this](const std::string &version, bool manual) { OnUpdateFound(version, manual); };
+	callbacks.ready = [this](const std::string &version) { OnUpdateReady(version); };
+	updater_.Init(std::move(callbacks));
+	updateCheckDueMs_ = SteadyMs() + kFirstCheckDelayMs;
+	if(options_.checkUpdate)
+		updater_.Check(true);
+}
+
+void App::OnUpdateTick(int64_t now)
+{
+	if(shuttingDown_)
+		return;
+	const bool session = stream_ && stream_->Active();
+	const bool install = settings_.GetString("system.updates") == "install";
+	// (follows the setting: "notify only" chosen meanwhile installs nothing at exit)
+	updater_.SetInstallAtExit(install && updater_.GetPhase() == Updater::Phase::Ready);
+
+	if(updateDownloadWaiting_ && !session && !updater_.Busy())
+	{
+		updateDownloadWaiting_ = false;
+		updater_.Download();
+	}
+	if(updateCheckDueMs_ != 0 && now >= updateCheckDueMs_)
+	{
+		updateCheckDueMs_ = now + kCheckEveryMs;
+		if(AutomaticUpdates() && !updater_.Busy() && updater_.GetPhase() != Updater::Phase::Ready)
+			updater_.Check(false);
+	}
+}
+
+void App::OnUpdateFound(const std::string &version, bool manual)
+{
+	const bool session = stream_ && stream_->Active();
+	// "Download and install": the download starts by itself, out of a stream's way.
+	if((settings_.GetString("system.updates") == "install" || updateInstallNow_) && updater_.CanInstall())
+	{
+		if(session)
+			updateDownloadWaiting_ = true;
+		else
+			updater_.Download();
+		return;
+	}
+	// Otherwise a message says so, once per version (a check asked for by the user
+	// shows its answer where it was asked).
+	if(manual || !updateAnnounced_.insert(version).second)
+		return;
+	const json action = updater_.CanInstall()
+		? json{ { "label", Tr("Installer", "Install") }, { "cmd", "app.update.install" } }
+		: json{ { "label", Tr("Voir", "View") }, { "cmd", "app.openExternal" }, { "args", { { "url", updater_.ToJson().value("url", "") } } } };
+	Toast("info", std::string("Distalink ") + version + Tr(" est disponible.", " is available."), action);
+}
+
+void App::OnUpdateReady(const std::string &version)
+{
+	if(updateInstallNow_)
+	{
+		updateInstallNow_ = false;
+		if(!(stream_ && stream_->Active()))
+		{
+			InstallUpdateNow();
+			return;
+		}
+	}
+	if(settings_.GetString("system.updates") != "install")
+		return;
+	updater_.SetInstallAtExit(true);
+	if(updateAnnounced_.insert(version).second)
+		Toast("info",
+				std::string("Distalink ") + version
+						+ Tr(" est prête : elle s'installera quand tu fermeras Distalink.", " is ready: it will be installed when you close Distalink."),
+				{ { "label", Tr("Installer maintenant", "Install now") }, { "cmd", "app.update.install" } });
+}
+
+void App::InstallUpdateNow()
+{
+	if(AutomatedRun())
+	{
+		LogInfo("update", "Version {} would be installed now (not in a test run)", updater_.LatestVersion());
+		return;
+	}
+	std::optional<UpdateInstall> install = updater_.InstallCommand(true);
+	if(!install)
+		return;
+	pendingInstall_ = std::move(install);
+	LogInfo("update", "Closing to install version {}", pendingInstall_->version);
+	window_.RequestClose();
+}
+
+void App::PrepareInstallAtExit()
+{
+	// Windows closing the session is not the moment: the installer would be cut off.
+	// A test run never installs anything.
+	if(pendingInstall_ || window_.SessionEnding() || AutomatedRun())
+		return;
+	if(!updater_.InstallAtExit() || settings_.GetString("system.updates") != "install")
+		return;
+	pendingInstall_ = updater_.InstallCommand(false);
+	if(pendingInstall_)
+		LogInfo("update", "Version {} is installed now that Distalink closes", pendingInstall_->version);
+}
+
+void App::CmdUpdateCheck(int64_t id, const json &)
+{
+	updater_.Check(true);
+	Reply(id);
+}
+
+void App::CmdUpdateInstall(int64_t id, const json &)
+{
+	if(stream_ && stream_->Active())
+	{
+		ReplyError(id, "busy", Tr("L'installation attendra la fin du flux.", "Installing waits for the end of the stream."));
+		return;
+	}
+	if(!updater_.CanInstall())
+	{
+		ReplyError(id, "unsupported",
+				Tr("Cette copie de Distalink ne s'installe pas elle-même : télécharge la nouvelle version depuis sa page.",
+						"This copy of Distalink does not install itself: download the new version from its page."));
+		return;
+	}
+	switch(updater_.GetPhase())
+	{
+	case Updater::Phase::Ready:
+		Reply(id);
+		InstallUpdateNow();
+		return;
+	case Updater::Phase::Downloading:
+		updateInstallNow_ = true;
+		Reply(id);
+		return;
+	case Updater::Phase::Available:
+	case Updater::Phase::Error:
+		if(!updater_.LatestVersion().empty())
+		{
+			updateInstallNow_ = true;
+			updateDownloadWaiting_ = false;
+			updater_.Download();
+			Reply(id);
+			return;
+		}
+		break;
+	default:
+		break;
+	}
+	ReplyError(id, "invalid_state", Tr("Aucune nouvelle version à installer.", "No new version to install."));
+}
+
+} // namespace psr

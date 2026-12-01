@@ -222,6 +222,7 @@ bool App::Init(int showCommand)
 	// loaded later, from the message loop, once everything below exists.
 	// (an empty window would be all there is without the interface)
 	RegisterCommands();
+	InitUpdates();
 	if(!options_.noUi)
 	{
 		if(!CreateWeb())
@@ -516,6 +517,8 @@ void App::Shutdown()
 		return;
 	shuttingDown_ = true;
 	LogInfo("app", "Shutting down");
+	PrepareInstallAtExit();
+	updater_.Stop();
 	if(window_.Handle())
 		KillTimer(window_.Handle(), kTickTimer);
 	// Nothing queued by other threads may run from here on.
@@ -630,6 +633,8 @@ void App::OnTick()
 
 void App::OnSlowTick(int64_t now)
 {
+	OnUpdateTick(now);
+
 	// Settings forced from the command line are for that run only.
 	if(options_.overrides.empty())
 		settings_.Flush();
@@ -1116,7 +1121,8 @@ json App::AppJson() const
 		{ "firstRun", settings_.FirstRun() },
 		{ "mock", false },
 		{ "language", Language() },
-		{ "maximized", window_.Maximized() } };
+		{ "maximized", window_.Maximized() },
+		{ "update", updater_.ToJson() } };
 }
 
 json App::SystemJson()

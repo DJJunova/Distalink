@@ -32,6 +32,7 @@ Version 0.3, en cours de développement.
 | Manettes (DualSense : gâchettes adaptatives, pavé tactile, gyroscope, vibration), clavier, souris | Appuis brefs, relâchements et rebranchement vérifiés avec une manette virtuelle. Navigation à la croix directionnelle vérifiée sur l’accueil d’une PS5 en streaming. Les effets DualSense en jeu restent à vérifier. |
 | Touches du clavier et boutons de la manette réaffectables, raccourcis à la manette, glissements tactiles avec les flèches | fait, la logique n'a pas encore été essayée en jeu |
 | Captures d'écran, profils, raccourcis | fait |
+| Mises à jour automatiques depuis les versions publiées sur GitHub, bouton « Rechercher les mises à jour », module NVIDIA mis à jour avec le programme | fait ; recherche, téléchargement et vérification SHA-256 essayés contre la version 0.3.0 publiée, **l'installation silencieuse elle-même sera vue à la première mise à jour réelle** |
 | Diagnostic réseau (latence, gigue et pertes par ping, vérification que la Lecture à distance répond) | fait, vérifié face à une vraie PS5 : 2,8 ms mesurés en Ethernet |
 | Flux sans image ou sans son, action à la mise en veille du PC, consoles masquées, mode diffusion, journal nettoyé | fait |
 | Jeu hors domicile par PSN (profil à part, aide pour les réseaux mobiles) | écrit, jamais essayé |
@@ -53,6 +54,16 @@ Distalink ne contient aucun code NVIDIA. Tout ce qu'il fait avec les SDK de NVID
 
 - **Distalink**, sous licence GNU AGPL, s'installe avec `Distalink-…-Setup.exe`.
 - **Le module NVIDIA** s'installe à part avec `Distalink-NVIDIA-…-Setup.exe`, dans le dossier de Distalink déjà installé. Ce n'est pas un logiciel libre : son propre code est sous licence MIT (`nvidia\LICENSE.txt`), mais il contient la bibliothèque NGX et les fichiers `nvngx_*.dll` de NVIDIA, distribués selon la licence de NVIDIA. Installe toujours le module de la même version que Distalink : sinon, « Image et 4K » demande de le mettre à jour.
+
+### Mises à jour
+
+Distalink demande à GitHub, au démarrage puis toutes les 12 heures, si une nouvelle version est publiée (**À propos > Mises à jour**, où se trouve aussi le bouton **Rechercher les mises à jour**). Il n'envoie rien d'autre que sa propre version.
+
+- **Télécharger et installer** (par défaut) : la nouvelle version est téléchargée en arrière-plan, jamais pendant un flux, et chaque fichier est vérifié contre l'empreinte SHA-256 que GitHub publie ; un fichier qui ne correspond pas est supprimé sans être ouvert. Elle s'installe quand tu fermes Distalink, ou tout de suite avec **Installer maintenant** (Distalink se ferme puis redémarre). Windows demande ton accord, puisque l'installation se fait dans Program Files. Si le module NVIDIA est installé, il est mis à jour en même temps, sans seconde demande.
+- **Prévenir seulement** : un message annonce la nouvelle version ; rien n'est téléchargé avant que tu cliques sur « Installer ».
+- **Désactivées** : seul le bouton cherche une nouvelle version.
+
+Une installation ne démarre jamais pendant un flux, ni quand Windows s'éteint. Une copie qui ne vient pas de l'installeur (compilée ou portable) ne s'installe pas elle-même : elle propose la page de la nouvelle version.
 
 ### À propos de la 4K
 
@@ -125,14 +136,16 @@ Ce qui n'a pas pu être vérifié : le résultat sur un vrai jeu (particules, tr
 
 ### Réglages simples et réglages avancés
 
-**Réglages** s'ouvre sur l'essentiel : une trentaine de réglages, chacun avec une phrase qui dit ce qu'il change. L'interrupteur **Réglages avancés**, en haut de la page (et de la page Image 4K et des profils), montre les autres ; chaque page indique combien elle en masque. La recherche couvre tout, et un lien vers un réglage avancé l'affiche quel que soit le mode. Les sections : Flux, Image et 4K, Son, Commandes (manette, clavier, souris), Connexion (réseau et session), Captures, Raccourcis, Application.
+**Réglages** (la roue dentée en haut à droite) s'ouvre sur l'essentiel : quelques réglages, chacun avec une phrase qui dit ce qu'il change. L'interrupteur **Réglages avancés**, en haut de la page (et de l'éditeur de profil), montre les autres ; chaque page indique combien elle en masque. Les sections : Image et 4K, Son, Commandes (manette, clavier, souris), Connexion (réseau et session), Raccourcis, Application, puis Apparence et À propos.
+
+Chaque réglage n'a qu'une place dans l'interface : ce que la console envoie se règle dans **Flux** (barre du haut), les captures dans **Captures**, le HUD dans **Apparence**, les mises à jour dans **À propos**. La recherche des Réglages les trouve tous et mène à leur place ; un lien vers un réglage avancé l'affiche quel que soit le mode.
 
 ### Flux, codecs et débit
 
-Tout ce que la console envoie se règle dans **Réglages > Flux** : résolution demandée, 30 ou 60 images par seconde, codec (H.264, HEVC, HEVC HDR 10 bits), débit vidéo, robustesse face aux pertes, décodeur.
+Tout ce que la console envoie se règle dans **Flux**, dans la barre du haut : résolution demandée, 30 ou 60 images par seconde, codec (H.264, HEVC, HEVC HDR 10 bits), débit vidéo, robustesse face aux pertes. Ces valeurs vivent dans des **profils** ; le décodeur, lui, est dans **Réglages > Image et 4K**.
 
-- Ces valeurs sont celles du **profil par défaut**, choisi en haut de la page : celui de toutes les consoles qui n'ont pas le leur. Une console peut garder un profil à elle (menu « Profil » sur l'accueil), et un autre profil peut servir hors domicile.
-- Les profils fournis (Équilibré, Qualité 4K, Stabilité…) se modifient comme les tiens ; « Valeurs d'origine » les rétablit. La page **Profils** les montre tous.
+- Le **profil par défaut**, choisi en haut de la page Flux, sert à toutes les consoles qui n'ont pas le leur ; la page dit lesquelles en ont un. Une console peut garder un profil à elle (menu « Profil » sur l'accueil et dans Consoles), et un autre profil peut servir hors domicile.
+- Les profils fournis (Équilibré, Qualité 4K, Stabilité…) se modifient comme les tiens ; « Valeurs d'origine » les rétablit.
 - Le **débit** va de 2 à 100 Mb/s, comme dans chiaki-ng, ou reste sur Automatique (15 Mb/s en 1080p, la valeur de l'application officielle). C'est une demande : la console reste libre d'envoyer moins. Le HUD affiche le débit réellement reçu à côté du débit demandé. Au-delà de 30 Mb/s, relie la console et le PC par câble.
 
 Ce qui a été vérifié sans console, sur des flux de test encodés pour l'occasion :
@@ -178,7 +191,7 @@ Pendant le flux, l'image occupe toute la fenêtre. En approchant le pointeur du 
 
 ### Le HUD
 
-Le HUD affiche par-dessus l'image les images par seconde, la latence, le débit reçu et les pertes. Il se règle dans **Réglages > Flux > HUD** : masqué, compact, détaillé ou avec graphique, position, affichage seulement en cas de problème réseau. Pendant le flux, le raccourci « Afficher ou masquer le HUD » (Ctrl+Maj+S par défaut) le fait apparaître et disparaître, et le menu rapide en change le niveau. Son habillage (style, opacité, taille) est dans **Apparence**.
+Le HUD affiche par-dessus l'image les images par seconde, la latence, le débit reçu et les pertes. Il se règle dans **Apparence**, avec son habillage (style, opacité, taille) : masqué, compact, détaillé ou avec graphique, position, affichage seulement en cas de problème réseau. Pendant le flux, le raccourci « Afficher ou masquer le HUD » (Ctrl+Maj+S par défaut) le fait apparaître et disparaître, et le menu rapide en change le niveau.
 
 ### Les options de chiaki
 

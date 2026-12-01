@@ -78,7 +78,15 @@ Name: "firewall"; Description: "{cm:FirewallTask}"; GroupDescription: "{cm:Netwo
 ; L'interface et les licences sont remplacees en bloc : un fichier retire d'une
 ; version a l'autre ne doit pas rester ([Files] ne fait qu'ajouter ou remplacer).
 ; Liste fermee : jamais les donnees de l'utilisateur (elles sont dans AppData).
-Type: filesandordirs; Name: "{app}\ui"
+; Dossier par dossier, sans ui\assets\home : la photo de manette qui s'y trouve
+; ne fait pas partie de la version publique ; une mise a jour la laisse en place.
+Type: filesandordirs; Name: "{app}\ui\js"
+Type: filesandordirs; Name: "{app}\ui\css"
+Type: filesandordirs; Name: "{app}\ui\i18n"
+Type: filesandordirs; Name: "{app}\ui\data"
+Type: filesandordirs; Name: "{app}\ui\vendor"
+Type: filesandordirs; Name: "{app}\ui\assets\fonts"
+Type: files; Name: "{app}\ui\*.html"
 Type: filesandordirs; Name: "{app}\licenses"
 ; Jusqu'a la version 0.1, les bibliotheques NVIDIA etaient a cote du programme ;
 ; elles sont maintenant dans le dossier nvidia, avec le module qui s'en sert.
@@ -114,6 +122,12 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{
 ; Option pour lancer l'application apres installation, avec le compte de
 ; l'utilisateur (et non le jeton administrateur de l'installeur).
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; Mise a jour lancee par Distalink lui-meme (en silencieux) : le module NVIDIA
+; telecharge et verifie avec cette version (/MODULE=...) s'installe dans la foulee,
+; sans autre demande d'autorisation, puis Distalink redemarre si on le lui a
+; demande (/RELAUNCH=1), avec le compte de l'utilisateur.
+Filename: "{code:UpdateModule}"; Parameters: "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"; Flags: waituntilterminated; Check: UpdateModuleGiven
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: RelaunchAsked
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#MyFirewallRule}"""; Flags: runhidden; RunOnceId: "DistalinkFirewallRule"
@@ -121,6 +135,33 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 [Code]
 const
   WebView2ClientKey = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+// Mise a jour automatique : Distalink demande a etre relance une fois installe.
+function RelaunchAsked: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
+end;
+
+// Le module NVIDIA telecharge avec la mise a jour. Seulement un installeur du
+// module, sous le nom que lui donne chaque version, et seulement s'il a encore
+// l'empreinte SHA-256 publiee avec lui (/MODULESHA256=...) : rien d'autre n'est
+// lance avec les droits de l'installation.
+function UpdateModule(Param: String): String;
+begin
+  Result := ExpandConstant('{param:MODULE|}');
+end;
+
+function UpdateModuleGiven: Boolean;
+var
+  Path, Name: String;
+begin
+  Path := ExpandConstant('{param:MODULE|}');
+  Name := Lowercase(ExtractFileName(Path));
+  Result := WizardSilent and (Path <> '') and FileExists(Path)
+    and (Pos('distalink-nvidia-', Name) = 1)
+    and (Copy(Name, Length(Name) - Length('-setup.exe') + 1, Length('-setup.exe')) = '-setup.exe')
+    and (Lowercase(GetSHA256OfFile(Path)) = Lowercase(ExpandConstant('{param:MODULESHA256|-}')));
+end;
 
 // PSRemote.exe dans {autopf}\PSRemote : l'installation de l'ancien nom.
 function OldInstallPresent: Boolean;
