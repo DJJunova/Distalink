@@ -4,7 +4,8 @@ import { html, cx, useState, useEffect, useInterval } from '../lib/preact.js';
 import { useApp, useSession } from '../store.js';
 import { t, typo } from '../lib/i18n.js';
 import { useTrack } from '../lib/stream-track.js';
-import { run, startStream, stopStream, runDiagnostic } from '../lib/actions.js';
+import { run, retryStream, stopStream, runDiagnostic } from '../lib/actions.js';
+import { isXbox } from '../lib/domain.js';
 import { href, navigate } from '../lib/router.js';
 import { TitleStrip } from '../components/chrome.js';
 import { Button, Progress, Spinner } from '../components/ui.js';
@@ -106,17 +107,19 @@ export function ConnectView() {
       <p class="mono subtle selectable">${t('connect.error.code', { code: err.code })}</p>
       <div class="connect-actions">
         ${err.canRetry && cons
-          ? html`<${Button} variant="primary" size="lg" icon="refresh" autofocus onClick=${() => startStream(cons.id, { profileId: stream.profileId || undefined, via: stream.via })}>${t('common.retry')}<//>`
+          ? html`<${Button} variant="primary" size="lg" icon="refresh" autofocus onClick=${() => retryStream(cons.id)}>${t('common.retry')}<//>`
           : null}
-        <${Button}
-          size="lg"
-          icon="activity"
-          onClick=${async () => {
-            await stopStream(false);
-            navigate(href('network'));
-            runDiagnostic(cons ? { consoleId: cons.id } : {});
-          }}
-        >${t('network.runDiag')}<//>
+        ${isXbox(cons)
+          ? null
+          : html`<${Button}
+              size="lg"
+              icon="activity"
+              onClick=${async () => {
+                await stopStream(false);
+                navigate(href('network'));
+                runDiagnostic(cons ? { consoleId: cons.id } : {});
+              }}
+            >${t('network.runDiag')}<//>`}
         <${Button} size="lg" variant="ghost" onClick=${cancel}>${t('connect.backHome')}<//>
       </div>`;
   } else if (phase === 'ending' && !restarting) {

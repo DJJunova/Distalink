@@ -15,6 +15,7 @@ export function registerStreamCommands(core) {
   let framesLost = 0;
   let framesDropped = 0;
   let pinTries = 0;
+  let wakeAsked = false;          // stream.start { wake: true }: wake even when the setting says no
 
   const st = () => core.state.stream;
   const setStream = (patch) => {
@@ -191,7 +192,7 @@ export function registerStreamCommands(core) {
       return;
     }
     if (cons.status === 'standby') {
-      if (!settings['session.wakeOnConnect']) {
+      if (!settings['session.wakeOnConnect'] && !wakeAsked) {
         setError('console_standby', core.tr('stream.error.standby'), true);
         return;
       }
@@ -250,7 +251,7 @@ export function registerStreamCommands(core) {
     framesDropped = 0;
   }
 
-  c['stream.start'] = ({ consoleId, profileId, via }) => {
+  c['stream.start'] = ({ consoleId, profileId, via, wake }) => {
     const cons = core.findConsole(consoleId);
     if (!cons) core.fail('not_found', 'Unknown console');
     if (!cons.registered) core.fail('not_registered', 'The console is not paired');
@@ -274,6 +275,7 @@ export function registerStreamCommands(core) {
       requested: { bitrateKbps: chosen.values['video.bitrate'] || automatic },
     };
     acc = null;
+    wakeAsked = wake === true;
     runStart(token);
   };
 

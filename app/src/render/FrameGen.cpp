@@ -175,6 +175,9 @@ void FrameGenerator::Reset()
 {
 	havePrevious_ = false;
 	open_ = false;
+	// (what Begin was given may be freed meanwhile, the estimator's surfaces included)
+	field_ = {};
+	previous_ = current_ = vectorsView_ = nullptr;
 }
 
 bool FrameGenerator::CreateSurface(Surface &surface, int width, int height, DXGI_FORMAT format)
@@ -247,6 +250,7 @@ void FrameGenerator::Pass(ID3D11PixelShader *shader, ID3D11RenderTargetView *tar
 	constants.args3[1] = tuning.agreeHigh;
 	constants.args3[2] = tuning.cubic;
 	constants.args3[3] = tuning.edgeLow;
+	constants.args4[0] = tuning.edgeHigh;
 	D3D11_MAPPED_SUBRESOURCE mapped{};
 	if(SUCCEEDED(context_->Map(constants_.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
 	{

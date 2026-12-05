@@ -35,6 +35,10 @@ void App::InitUpdates()
 {
 	Updater::Callbacks callbacks;
 	callbacks.changed = [this] {
+		// "Install now" was for that download: when it fails, a later automatic
+		// check must not close Distalink to install without being asked again.
+		if(updater_.GetPhase() == Updater::Phase::Error)
+			updateInstallNow_ = false;
 		if(uiReady_)
 			PushState({ "app" });
 	};

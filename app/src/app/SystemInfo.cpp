@@ -433,6 +433,60 @@ void StreamBoost::End()
 	}
 }
 
+void SyncLaunchAtLogin(bool enabled)
+{
+	HKEY key = nullptr;
+	if(RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key)
+			!= ERROR_SUCCESS)
+	{
+		if(enabled)
+			SetLaunchAtLogin(true);
+		return;
+	}
+	auto read = [&](const wchar_t *name, std::wstring &out) {
+		DWORD type = 0;
+		DWORD bytes = 0;
+		if(RegQueryValueExW(key, name, nullptr, &type, nullptr, &bytes) != ERROR_SUCCESS || type != REG_SZ || bytes == 0)
+			return false;
+		std::wstring value(bytes / sizeof(wchar_t) + 1, L'\0');
+		if(RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<BYTE *>(value.data()), &bytes) != ERROR_SUCCESS)
+			return false;
+		value.resize(wcsnlen(value.c_str(), value.size()));
+		out = value;
+		return true;
+	};
+	// PSRemote (up to version 0.2) wrote its own entry: its program was removed when
+	// Distalink replaced it, and Windows would try to start it at every sign-in.
+	std::wstring legacy;
+	if(read(L"PSRemote", legacy))
+	{
+		std::wstring program = legacy;
+		if(!program.empty() && program.front() == L'"')
+		{
+			const size_t close = program.find(L'"', 1);
+			program = program.substr(1, close == std::wstring::npos ? std::wstring::npos : close - 1);
+		}
+		std::error_code ec;
+		if(!std::filesystem::exists(std::filesystem::path(program), ec))
+			RegDeleteValueW(key, L"PSRemote");
+	}
+	std::wstring current;
+	const bool present = read(L"Distalink", current);
+	RegCloseKey(key);
+
+	if(!enabled)
+	{
+		if(present)
+			SetLaunchAtLogin(false);
+		return;
+	}
+	wchar_t module[32768];
+	const DWORD length = GetModuleFileNameW(nullptr, module, static_cast<DWORD>(std::size(module)));
+	const std::wstring wanted = L"\"" + std::wstring(module, length) + L"\"";
+	if(!present || _wcsicmp(current.c_str(), wanted.c_str()) != 0)
+		SetLaunchAtLogin(true);
+}
+
 bool SetLaunchAtLogin(bool enabled)
 {
 	HKEY key = nullptr;

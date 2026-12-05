@@ -405,6 +405,11 @@ export function StreamView() {
         guard.current.escape = performance.now();
         return;
       }
+      // Alone, a key that moves in a text field, a slider or a list (Home, End...) belongs to
+      // it there, as the host has it: only a combination with Ctrl, Alt or Win, or a function
+      // key, is the shortcut when it lands on one of them.
+      const inField = e.target && e.target.closest && e.target.closest('input, textarea, [contenteditable], [popover]');
+      if (inField && !e.ctrlKey && !e.altKey && !e.metaKey && !/^F\d{1,2}$/.test(e.key)) return;
       const combo = comboFromEvent(e);
       if (combo && sameCombo(combo, menuKey)) {
         e.preventDefault();

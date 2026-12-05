@@ -134,14 +134,46 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 	HANDLE instanceMutex = CreateMutexW(nullptr, TRUE, L"Local\\Distalink.Instance");
 	if(instanceMutex && GetLastError() == ERROR_ALREADY_EXISTS && options.playFile.empty())
 	{
-		if(HWND existing = FindWindowW(L"DistalinkMainWindow", nullptr))
+		// The other instance is either running (its window is shown: bring it
+		// forward) or closing (its window already hidden or gone: started again right
+		// after closing, the user expects it to open, so wait for it to finish). A
+		// window that is still being created shows within a moment.
+		// One closing to install an update says so (Local\Distalink.Updating, open
+		// until it has started the installer): this start then leaves at once, as it
+		// always did, or the installer would find it running and give up.
+		const auto updating = [] {
+			HANDLE event = OpenEventW(SYNCHRONIZE, FALSE, L"Local\\Distalink.Updating");
+			if(!event)
+				return false;
+			CloseHandle(event);
+			return true;
+		};
+		bool acquired = false;
+		for(int waited = 0; waited < 15000 && !acquired; waited += 100)
 		{
-			if(IsIconic(existing))
-				ShowWindow(existing, SW_RESTORE);
-			SetForegroundWindow(existing);
+			HWND existing = FindWindowW(L"DistalinkMainWindow", nullptr);
+			if(existing && IsWindowVisible(existing))
+			{
+				if(IsIconic(existing))
+					ShowWindow(existing, SW_RESTORE);
+				SetForegroundWindow(existing);
+				break;
+			}
+			if(updating())
+				break;
+			const DWORD wait = WaitForSingleObject(instanceMutex, 100);
+			acquired = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;
 		}
-		CloseHandle(instanceMutex);
-		return 0;
+		if(acquired && updating())
+		{
+			ReleaseMutex(instanceMutex);
+			acquired = false;
+		}
+		if(!acquired)
+		{
+			CloseHandle(instanceMutex);
+			return 0;
+		}
 	}
 
 	if(FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)))
@@ -149,6 +181,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 
 	psr::Paths::Init();
 	psr::Log::Init(psr::Paths::LocalDir() / L"logs");
+	psr::Log::InstallCrashHandler();
 	psr::LogInfo("app", "Distalink {} starting", PSR_VERSION);
 
 	// An automated check must not take the keyboard away from whoever is working.
@@ -167,12 +200,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 	if(install)
 		psr::LogInfo("update", "Starting the installation of version {}", install->version);
 	psr::LogInfo("app", "Distalink exiting with code {}", result);
-	psr::Log::Shutdown();
 	// The installer refuses to start while this mutex exists: released first.
 	if(instanceMutex)
 		CloseHandle(instanceMutex);
-	if(install)
-		psr::LaunchUpdateInstaller(*install);
+	if(install && !psr::LaunchUpdateInstaller(*install))
+		psr::LogError("update", "The installer of version {} could not be started ({})", install->version, GetLastError());
+	psr::Log::Shutdown();
 	CoUninitialize();
 	return result;
 }

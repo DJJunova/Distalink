@@ -98,7 +98,8 @@ export function HeroTile({ console: cons }) {
       scanConsoles();
     } else {
       setBusy(true);
-      await startStream(cons.id);
+      // ("wake and play" wakes the console even when automatic waking is off)
+      await startStream(cons.id, action.kind === 'wake' ? { wake: true } : undefined);
       setBusy(false);
     }
   };

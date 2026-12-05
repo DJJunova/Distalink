@@ -395,6 +395,10 @@ void Nvidia::ReleaseHdr()
 		hdr_ = nullptr;
 		LogInfo("RTX Video HDR released");
 	}
+	// A creation that failed is tried again the next time the network is asked
+	// for: Distalink releases it at the end of each stream and asks again for the
+	// next one, and what failed may have been a passing lack of video memory.
+	hdrCreateFailed_ = false;
 }
 
 #else
@@ -581,6 +585,9 @@ void Nvidia::ReleaseDlss()
 	dlssInWidth_ = dlssInHeight_ = dlssOutWidth_ = dlssOutHeight_ = 0;
 	dlssModel_ = 0;
 	dlssModelInUse_ = 0;
+	// (a combination that could not be created is tried again once released: see
+	// ReleaseHdr. EnsureDlssFeature checks it before it releases.)
+	dlssFailedSet_ = false;
 }
 
 #else
@@ -608,6 +615,8 @@ void Nvidia::ReleaseVsr()
 		NVSDK_NGX_D3D11_ReleaseFeature(vsr_);
 		vsr_ = nullptr;
 	}
+	// (a creation that failed is tried again the next time: see ReleaseHdr)
+	vsrCreateFailed_ = false;
 }
 
 void Nvidia::Shutdown()

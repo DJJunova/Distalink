@@ -50,7 +50,12 @@ public:
 	static bool ParseRedirect(const std::wstring &url, std::string &code);
 	/// Blocking network calls: worker thread.
 	static bool ExchangeCode(const std::string &code, PsnTokens &out, std::string &error);
-	static bool Refresh(const std::string &refreshToken, PsnTokens &out, std::string &error);
+	/// refused (optional): Sony turned the saved session down for good (expired,
+	/// revoked, password changed): only signing in again helps, retrying does not.
+	static bool Refresh(const std::string &refreshToken, PsnTokens &out, std::string &error, bool *refused = nullptr);
+	/// The saved session no longer works: the tokens go, the account id (pairing)
+	/// stays, and SignedIn() turns false until the user signs in again.
+	void DropSession();
 
 private:
 	void Save();
@@ -61,6 +66,8 @@ private:
 	int64_t expiresAtMs_ = 0;
 	std::array<uint8_t, 8> accountId_{};
 	bool haveAccountId_ = false;
+	/// psn.json is there and could not be read: it is not written over this run.
+	bool readFailed_ = false;
 };
 
 } // namespace psr

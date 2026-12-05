@@ -547,6 +547,8 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 				sessionEnding_ = true;
 				if(events_.onCloseRequest)
 					events_.onCloseRequest();
+				// The program may be ended as soon as this returns: the last lines too.
+				Log::Flush();
 			}
 			return 0;
 

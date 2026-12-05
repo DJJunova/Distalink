@@ -27,6 +27,12 @@ class Log
 public:
 	static void Init(const std::filesystem::path &directory);
 	static void Shutdown();
+	/// Writes what is still held in memory to the file (lines of the Debug level
+	/// are kept for up to a second; every other line is on disk when Write returns).
+	static void Flush();
+	/// A crash (an unhandled exception, std::terminate) leaves a last line saying
+	/// what happened before Windows ends the program.
+	static void InstallCrashHandler();
 	static void SetLevel(LogLevel level);
 	static LogLevel Level();
 	/// true (the default): addresses, console and account identifiers and the

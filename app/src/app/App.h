@@ -264,6 +264,11 @@ private:
 	void ToggleFullscreen();
 	/// The token for an attempt through PSN; renews it in the background when it expired.
 	std::string PsnTokenForStream();
+	/// What a renewal of the PSN session brought back, on the main thread: the new
+	/// tokens are kept (unless the account changed meanwhile, or another renewal
+	/// already replaced the one sent); a session Sony refused for good is dropped
+	/// and the user asked to sign in again.
+	void ApplyPsnRefresh(const std::string &sentRefreshToken, bool ok, bool refused, const PsnTokens &tokens, const std::string &error);
 	void TakeScreenshot(int64_t replyId);
 	bool HandleHotkey(unsigned virtualKey);
 	void RunHotkey(const std::string &action);
@@ -281,6 +286,9 @@ private:
 	/// The stream the lookout was set on is no longer there: lost, ended by the
 	/// console itself (both are news), or ended from here (which is not).
 	void WatchStreamGone();
+	/// The stream started over the watched one (see rearmWatch_) did not come: the
+	/// lookout says the stream it watched is lost.
+	void WatchHandOverFailed();
 	/// reason: rumble, picture, sound, lost, ended.
 	void WatchFired(const std::string &reason);
 	json WatchJson() const;
@@ -370,6 +378,10 @@ private:
 	/// The versions already announced by a message (once each).
 	std::set<std::string> updateAnnounced_;
 	std::optional<UpdateInstall> pendingInstall_;
+	/// Local\Distalink.Updating, while this copy closes to install an update: a
+	/// second start meanwhile leaves rather than wait (see main.cpp). Never closed: it
+	/// must outlive the application object, until the installer is started.
+	HANDLE updatingEvent_ = nullptr;
 
 	std::unordered_map<std::string, Handler> commands_;
 
@@ -412,11 +424,18 @@ private:
 	/// when another launch, a stop or a sign-out came in between.
 	uint64_t launchEpoch_ = 0;
 	bool psnRefreshRunning_ = false;
+	/// Set while stream.start runs for a "wake and play" button: the console is woken
+	/// first even when session.wakeOnConnect is off.
+	bool startWake_ = false;
 	bool wasStreamActive_ = false;
 	bool wasStreaming_ = false;
 	/// The session on screen was asked to end from here (the user, or the PC going
 	/// to sleep), as opposed to the console closing it by itself.
 	bool streamEndAsked_ = false;
+	/// The stream was started over from here while the lookout watched it (a lower
+	/// profile, the display rebuilt): the lookout is set again on the new stream of
+	/// the same console as soon as its picture comes.
+	bool rearmWatch_ = false;
 	std::string pushedUpscaler_;
 	std::string pushedUpscalerModel_;
 	bool pushedUpscalerActive_ = true;

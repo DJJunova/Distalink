@@ -30,6 +30,9 @@ constexpr int64_t kProbeGraceMs = 2500;
 constexpr int64_t kDeadConnectionMs = 6000;
 constexpr int64_t kDeadConnectionSoundOnlyMs = 15000;
 constexpr int64_t kVideoStallMs = 2500;
+// Keyframes asked for again and again (every 2 s from kVideoStallMs) and still no
+// picture: the sound alone would keep a frozen picture on screen for good.
+constexpr int64_t kVideoLostMs = 12000;
 constexpr int64_t kEndingTimeoutMs = 6000;
 constexpr int64_t kStableStreamMs = 15000;
 constexpr int64_t kStatsIntervalMs = 250;
@@ -146,6 +149,11 @@ ReasonText DescribeReason(int reason, const std::string &detail, bool experiment
 			out.code = "remote_disconnected";
 			out.message = Tr("La console a mis fin à la session.", "The console ended the session.");
 			break;
+		case PSR_QUIT_STREAM_CONNECTION_REMOTE_SHUTDOWN:
+			// (the console going to rest mode or turning off while a session was set up)
+			out.code = "remote_shutdown";
+			out.message = Tr("La console s'est éteinte ou mise en mode repos.", "The console turned off or entered rest mode.");
+			break;
 		case PSR_QUIT_PSN_REGIST_FAILED:
 			out.code = "psn_failed";
 			out.message = Tr("L'enregistrement de la console via PSN a échoué.", "Registering the console through PSN failed.");
@@ -161,6 +169,38 @@ ReasonText DescribeReason(int reason, const std::string &detail, bool experiment
 	if(!detail.empty())
 		out.message += std::string(" (") + detail + ")";
 	return out;
+}
+
+/// An attempt through PlayStation Network that could not even start, in the
+/// user's words: what failed (error: see PSR_ERR_PSN_*), and what to do about it.
+std::string PsnFailureMessage(int error, const std::string &detail)
+{
+	std::string reason;
+	switch(error)
+	{
+		case PSR_ERR_PSN_SESSION:
+			reason = Tr("le PlayStation Network a refusé la session ou ne répond pas", "PlayStation Network refused the session or does not answer");
+			break;
+		case PSR_ERR_PSN_CONSOLE:
+			reason = Tr("la console n'a pas répondu par le PlayStation Network", "the console did not answer through PlayStation Network");
+			break;
+		case PSR_ERR_PSN_UPNP:
+			reason = Tr("le routeur n'a pas pu être interrogé (UPnP)", "the router could not be asked for a port (UPnP)");
+			break;
+		case PSR_ERR_PSN_LOCAL:
+			reason = Tr("ce PC n'a pas pu préparer sa part de la connexion", "this PC could not prepare its side of the connection");
+			break;
+		default:
+			reason = Tr("la négociation a échoué", "the negotiation failed");
+			if(!detail.empty())
+				reason += " (" + detail + ")";
+			break;
+	}
+	return std::string(Tr("La connexion par Internet (PlayStation Network) n'a pas pu s'ouvrir : ",
+				   "The connection over the Internet (PlayStation Network) could not be opened: "))
+			+ reason
+			+ Tr(". Chez toi, joue par le réseau local ; sinon réessaie plus tard ou reconnecte ton compte PSN dans Réglages > Connexion.",
+					". At home, play over the local network; otherwise try again later or sign in to PSN again in Settings > Connection.");
 }
 
 } // namespace
@@ -303,6 +343,12 @@ void StreamSession::Start(StreamRequest request)
 	lastWakePacketMs_ = 0;
 	reconnecting_ = false;
 	reconnectAttempt_ = 0;
+	startRequestedMs_ = SteadyMs();
+	wakePacketsSent_ = 0;
+	psnFailures_ = 0;
+	// (cleared by the packet's own task; a packet of the session before that is still
+	// on its way does no harm)
+	wakeInFlight_ = false;
 
 	LogInfo("session", "Starting a stream to '{}' ({}): {}x{} at {} fps, {} kb/s, codec {}{}{}{}", request_.console.name, request_.console.host,
 			request_.width, request_.height, request_.fps, request_.bitrateKbps, request_.codec, request_.internet ? ", through PSN" : "",
@@ -335,6 +381,11 @@ void StreamSession::Stop(bool sleepConsole)
 		default:
 			break;
 	}
+
+	// (while the console is woken up, or between two attempts, this line is the only
+	// trace a stop leaves: without it a cancel reads like a stall in the log)
+	LogInfo("session", "Stop asked while {}, {} ms after the start, {} wake-up packet(s) sent{}", StreamPhaseName(phase_),
+			SteadyMs() - startRequestedMs_, wakePacketsSent_, sleepConsole ? ", rest mode asked" : "");
 
 	const bool attemptInFlight = phase_ != StreamPhase::Waking && retryAtMs_ == 0;
 	if(!attemptInFlight)
@@ -372,6 +423,8 @@ void StreamSession::Abort()
 {
 	if(phase_ == StreamPhase::Idle)
 		return;
+	LogInfo("session", "Session dropped while {}, {} ms after the start, {} wake-up packet(s) sent", StreamPhaseName(phase_),
+			SteadyMs() - startRequestedMs_, wakePacketsSent_);
 	++generation_;
 	liveGeneration_ = 0;
 	CancelPsnNegotiation();
@@ -445,6 +498,7 @@ void StreamSession::Shutdown()
 	ReleaseSessionAsync(); // stops the session, then waits for its threads
 	StopProbe();
 	worker_.Stop();
+	probeWorker_.Stop();
 	if(phase_ == StreamPhase::Streaming)
 		LeaveStreaming();
 	Cleanup();
@@ -540,21 +594,37 @@ void PSR_CALL StreamSession::ProbeCallback(const psr_host_info *hosts, size_t co
 	StreamSession *self = probe->owner;
 	if(self->probeEpoch_.load() != probe->epoch)
 		return;
-	self->probeState_ = count > 0 ? hosts[0].state : PSR_HOST_STATE_UNKNOWN;
+	// Stored with its epoch in one go: should the probe be replaced between the
+	// check above and this, its answer still cannot pass for one of the new probe.
+	const int state = count > 0 ? hosts[0].state : PSR_HOST_STATE_UNKNOWN;
+	self->probeAnswer_ = (probe->epoch << 8) | static_cast<uint64_t>(state & 0xff);
 	MainThread::Post([self] { self->Tick(); });
+}
+
+int StreamSession::ProbeState() const
+{
+	const uint64_t answer = probeAnswer_.load();
+	if((answer >> 8) != probeEpoch_.load())
+		return PSR_HOST_STATE_UNKNOWN;
+	return static_cast<int>(answer & 0xff);
 }
 
 void StreamSession::BeginProbe()
 {
 	StopProbe();
-	auto *probe = new Probe{ this, ++probeEpoch_ };
+	const uint64_t epoch = ++probeEpoch_;
+	auto *probe = new Probe{ this, epoch };
 	probe_ = probe;
-	probeState_ = PSR_HOST_STATE_UNKNOWN;
+	probeStartedMs_ = 0;
 	const std::string host = request_.console.host;
-	worker_.Post([probe, host] {
+	probeWorker_.Post([this, probe, host] {
 		probe->handle = psr_discovery_start_host(host.c_str(), 400, ProbeCallback, probe);
 		if(!probe->handle)
 			LogWarn("session", "Cannot probe {}", host);
+		// From here the console has been asked (or could not be): what TickWaking
+		// waits for an answer is counted from now.
+		if(probeEpoch_.load() == probe->epoch)
+			probeStartedMs_ = SteadyMs();
 	});
 }
 
@@ -565,7 +635,7 @@ void StreamSession::StopProbe()
 	Probe *probe = probe_;
 	probe_ = nullptr;
 	++probeEpoch_;
-	worker_.Post([probe] {
+	probeWorker_.Post([probe] {
 		if(probe->handle)
 			psr_discovery_stop(probe->handle);
 		delete probe;
@@ -578,7 +648,7 @@ void StreamSession::OnConsoleStatus(const std::string &consoleId, ConsoleStatus 
 		return;
 	if(phase_ == StreamPhase::Waking && status == ConsoleStatus::Ready)
 	{
-		probeState_ = PSR_HOST_STATE_READY;
+		probeAnswer_ = (probeEpoch_.load() << 8) | static_cast<uint64_t>(PSR_HOST_STATE_READY);
 		Tick();
 	}
 	else if(phase_ == StreamPhase::Reconnecting && status == ConsoleStatus::Standby && retryAtMs_ != 0)
@@ -589,7 +659,7 @@ void StreamSession::OnConsoleStatus(const std::string &consoleId, ConsoleStatus 
 
 void StreamSession::TickWaking(int64_t now)
 {
-	const int state = probeState_.load();
+	const int state = ProbeState();
 	const int64_t elapsed = now - wakeStartedMs_;
 
 	if(state == PSR_HOST_STATE_READY)
@@ -620,15 +690,26 @@ void StreamSession::TickWaking(int64_t now)
 
 	// Without an answer the last known state may simply be out of date: a wake-up
 	// packet costs nothing and is ignored by a console that is already on.
+	// (one at a time: with a host name to resolve, sending one can take longer than
+	// the second between two, and they would pile up)
 	const bool sendWake = canWake && (state == PSR_HOST_STATE_STANDBY || sawStandby_ || elapsed > 1500);
-	if(sendWake && now - lastWakePacketMs_ >= 1000)
+	if(sendWake && now - lastWakePacketMs_ >= 1000 && !wakeInFlight_.load())
 	{
 		lastWakePacketMs_ = now;
+		wakePacketsSent_++;
+		wakeInFlight_ = true;
 		const std::string host = request_.console.host;
 		const std::string key = request_.console.RegistKeyText();
 		const bool ps5 = request_.console.ps5;
-		worker_.Post([host, key, ps5] {
-			const int result = psr_wakeup(host.c_str(), key.c_str(), ps5 ? 1 : 0);
+		Probe *probe = probe_;
+		probeWorker_.Post([this, probe, host, key, ps5] {
+			// From the probe's own socket (this worker started the probe, and stops and
+			// frees it only after this task): a throwaway socket would first look for
+			// a free port past the discovery sockets already open, logging each one
+			// it skips (three lines per packet).
+			const int result = probe && probe->handle ? psr_discovery_wakeup(probe->handle, host.c_str(), key.c_str(), ps5 ? 1 : 0)
+													  : psr_wakeup(host.c_str(), key.c_str(), ps5 ? 1 : 0);
+			wakeInFlight_ = false;
 			if(result != 0)
 				LogWarn("session", "Wake-up packet not sent: {}", psr_error_string(result));
 		});
@@ -647,7 +728,11 @@ void StreamSession::TickWaking(int64_t now)
 			Changed();
 			return;
 		}
-		if(elapsed > kNoAnswerTimeoutMs)
+		// Counted from the moment the probe really asked (it may have been held up,
+		// by a host name to resolve for instance), within the wake-up timeout in all.
+		const int64_t probeStarted = probeStartedMs_.load();
+		const int64_t asked = probeStarted != 0 ? now - probeStarted : 0;
+		if(asked > kNoAnswerTimeoutMs || elapsed > std::max(kNoAnswerTimeoutMs, static_cast<int64_t>(request_.wakeTimeoutSec) * 1000))
 		{
 			Fail("unreachable",
 					Tr("La console ne répond pas. Vérifie qu'elle est allumée ou en mode repos, et connectée au même réseau que ce PC.",
@@ -683,6 +768,7 @@ void StreamSession::BeginAttempt()
 	watchdogTripped_ = false;
 	attemptConnected_ = false;
 	pinAutoSent_ = false;
+	attemptError_ = 0;
 	cantDisplay_ = false;
 	if(request_.internet && callbacks_.psnToken)
 	{
@@ -751,8 +837,7 @@ void StreamSession::BeginAttempt()
 		if(!session)
 		{
 			delete attempt;
-			const std::string detail = psr_error_string(error);
-			MainThread::Post([this, generation, detail] { OnAttemptFailed(generation, detail); });
+			MainThread::Post([this, generation, error] { OnAttemptFailed(generation, error); });
 			return;
 		}
 
@@ -791,8 +876,7 @@ void StreamSession::BeginAttempt()
 			}
 			psr_session_destroy(session);
 			delete attempt;
-			const std::string detail = psr_error_string(result);
-			MainThread::Post([this, generation, detail] { OnAttemptFailed(generation, detail); });
+			MainThread::Post([this, generation, result] { OnAttemptFailed(generation, result); });
 		}
 	});
 }
@@ -815,11 +899,13 @@ void StreamSession::ReleaseSessionAsync()
 	});
 }
 
-void StreamSession::OnAttemptFailed(uint64_t generation, const std::string &detail)
+void StreamSession::OnAttemptFailed(uint64_t generation, int error)
 {
 	if(generation != generation_)
 		return;
-	HandleEnd(-1, true, detail);
+	// (kept for HandleEnd: through PSN, which step failed decides what the user is told)
+	attemptError_ = error;
+	HandleEnd(-1, true, psr_error_string(error));
 }
 
 void StreamSession::ScheduleRetry(int delayMs)
@@ -838,6 +924,7 @@ void StreamSession::OnConnected()
 	attemptConnected_ = true;
 	streamingLive_ = true;
 	afterOwnSession_ = false;
+	psnFailures_ = 0;
 	streamingSinceMs_ = now;
 	if(startedAtEpochMs_ == 0)
 		startedAtEpochMs_ = EpochMs();
@@ -912,20 +999,42 @@ void StreamSession::HandleEnd(int reason, bool isError, const std::string &detai
 	}
 
 	// Connecting, Pin or Reconnecting: the attempt never reached the stream.
-	const bool retriable = RetriableWhileConnecting(reason, reconnecting_ || afterOwnSession_);
+	bool retriable = RetriableWhileConnecting(reason, reconnecting_ || afterOwnSession_);
+	// Through PSN, an attempt that could not even start has cost seconds of
+	// negotiation, and what refused it (PSN itself, or the console's side of it)
+	// does not change from one second to the next: one more try at most.
+	const bool psnNegotiation = request_.internet && reason == -1;
+	// (not while reconnecting a stream that was up: that one keeps its own count of
+	// attempts, net.reconnectAttempts, to ride out a network that dropped for a moment)
+	if(psnNegotiation && !reconnecting_)
+	{
+		retriable = retriable && psnFailures_ == 0;
+		psnFailures_++;
+	}
+	// (through PSN it is not the console that is "not ready yet")
+	const auto logRetry = [&] {
+		if(request_.internet)
+		{
+			LogInfo("session", "The connection through PlayStation Network failed ({}); trying again",
+					detail.empty() ? std::string(DescribeReason(reason, "", false).code) : detail);
+		}
+		else
+			LogInfo("session", "The console is not ready yet; trying again");
+	};
 	if(reconnecting_)
 	{
 		if(retriable && reconnectAttempt_ < request_.reconnectAttempts)
 		{
+			if(request_.internet)
+				logRetry();
 			phase_ = StreamPhase::Reconnecting;
 			ScheduleRetry(BackoffMs(reconnectAttempt_));
 			Changed();
 			return;
 		}
-		const ReasonText text = DescribeReason(reason, detail, false);
+		const std::string why = psnNegotiation ? PsnFailureMessage(attemptError_, detail) : DescribeReason(reason, detail, false).message;
 		Fail("reconnect_failed",
-				std::string(Tr("La connexion a été perdue et n'a pas pu être rétablie. ", "The connection was lost and could not be restored. "))
-						+ text.message,
+				std::string(Tr("La connexion a été perdue et n'a pas pu être rétablie. ", "The connection was lost and could not be restored. ")) + why,
 				true);
 		return;
 	}
@@ -933,10 +1042,15 @@ void StreamSession::HandleEnd(int reason, bool isError, const std::string &detai
 	const int64_t window = lastWakePacketMs_ != 0 ? kConnectRetryWindowAfterWakeMs : kConnectRetryWindowMs;
 	if(retriable && SteadyMs() - connectStartedMs_ < window)
 	{
-		LogInfo("session", "The console is not ready yet; trying again");
+		logRetry();
 		phase_ = StreamPhase::Connecting;
 		ScheduleRetry(1000);
 		Changed();
+		return;
+	}
+	if(psnNegotiation)
+	{
+		Fail("psn_failed", PsnFailureMessage(attemptError_, detail), true);
 		return;
 	}
 	const ReasonText text = DescribeReason(reason, detail, request_.experimental);
@@ -1113,6 +1227,11 @@ void StreamSession::OnCoreEvent(uint64_t generation, const CoreEvent &event)
 			if(event.i0 != 0 && !cantDisplay_ && callbacks_.toast)
 				callbacks_.toast("info", Tr("La console n'autorise pas l'affichage de cet écran à distance.",
 											   "The console does not allow this screen to be shown remotely."));
+			// No picture came while the console refused to show the screen: the watchdog
+			// counts from now, not from the last picture before (it would take a
+			// session without sound for a dead one at once).
+			if(event.i0 == 0 && cantDisplay_)
+				lastVideoMs_ = SteadyMs();
 			cantDisplay_ = event.i0 != 0;
 			break;
 		default:
@@ -1239,9 +1358,20 @@ void StreamSession::TickStreaming(int64_t now)
 		}
 		else if(expectVideo && now - lastVideo > kVideoStallMs && now - lastIdrRequestMs_ > 2000)
 		{
-			// Sound still arrives but the picture is stuck: ask for a fresh keyframe.
 			lastIdrRequestMs_ = now;
-			WithSession([](psr_session *session) { return psr_session_request_idr(session); });
+			if(now - lastVideo > kVideoLostMs)
+			{
+				// The keyframes asked for never came: the sound alone would keep this
+				// frozen picture on screen for good. Same way out as above.
+				LogWarn("session", "No picture for {} ms while the sound goes on; treating the connection as lost", now - lastVideo);
+				watchdogTripped_ = true;
+				StopSessionAsync();
+			}
+			else
+			{
+				// Sound still arrives but the picture is stuck: ask for a fresh keyframe.
+				WithSession([](psr_session *session) { return psr_session_request_idr(session); });
+			}
 		}
 	}
 	else if(now - lastIdrRequestMs_ > 4000)

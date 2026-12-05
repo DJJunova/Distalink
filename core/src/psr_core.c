@@ -184,7 +184,19 @@ PSR_API const char *PSR_CALL psr_core_protocol_version(void)
 
 PSR_API const char *PSR_CALL psr_error_string(int code)
 {
-	return chiaki_error_string((ChiakiErrorCode)code);
+	switch(code)
+	{
+		case PSR_ERR_PSN_UPNP:
+			return "The router could not be asked for a port (UPnP)";
+		case PSR_ERR_PSN_SESSION:
+			return "PlayStation Network refused the session or could not be reached";
+		case PSR_ERR_PSN_LOCAL:
+			return "This PC could not prepare its side of the connection";
+		case PSR_ERR_PSN_CONSOLE:
+			return "The console did not answer through PlayStation Network";
+		default:
+			return chiaki_error_string((ChiakiErrorCode)code);
+	}
 }
 
 PSR_API int PSR_CALL psr_core_check_layout(const uint32_t *sizes, size_t count)
@@ -326,17 +338,21 @@ static size_t collect_broadcast_addrs(struct sockaddr_storage **out)
 				continue;
 			if(count == capacity)
 			{
-				capacity *= 2;
-				struct sockaddr_storage *grown = realloc(list, capacity * sizeof(struct sockaddr_storage));
+				/* (the capacity only changes once the block has: on failure the list
+				 * keeps what it has, and no other adapter is looked at) */
+				const size_t grown_capacity = capacity * 2;
+				struct sockaddr_storage *grown = realloc(list, grown_capacity * sizeof(struct sockaddr_storage));
 				if(!grown)
-					break;
+					goto done;
 				list = grown;
+				capacity = grown_capacity;
 			}
 			memset(&list[count], 0, sizeof(struct sockaddr_storage));
 			memcpy(&list[count], &in_addr, sizeof(in_addr));
 			count++;
 		}
 	}
+done:
 	free(adapters);
 	if(!count)
 	{
@@ -451,18 +467,33 @@ PSR_API void PSR_CALL psr_discovery_stop(psr_discovery *discovery)
 	free(discovery);
 }
 
-PSR_API int PSR_CALL psr_wakeup(const char *host, const char *regist_key, int ps5)
+/* The credential is the registration key text read as a hexadecimal number. */
+static bool wakeup_credential(const char *regist_key, uint64_t *credential)
 {
-	if(!host || !regist_key)
-		return CHIAKI_ERR_INVALID_DATA;
-	/* The credential is the registration key text read as a hexadecimal number. */
 	char key[17];
 	copy_str(key, sizeof(key), regist_key);
 	char *end = NULL;
-	uint64_t credential = strtoull(key, &end, 16);
-	if(end == key)
+	*credential = strtoull(key, &end, 16);
+	return end != key;
+}
+
+PSR_API int PSR_CALL psr_wakeup(const char *host, const char *regist_key, int ps5)
+{
+	uint64_t credential = 0;
+	if(!host || !regist_key || !wakeup_credential(regist_key, &credential))
 		return CHIAKI_ERR_INVALID_DATA;
 	return (int)chiaki_discovery_wakeup(&g_log, NULL, host, credential, ps5 != 0);
+}
+
+PSR_API int PSR_CALL psr_discovery_wakeup(psr_discovery *discovery, const char *host, const char *regist_key, int ps5)
+{
+	uint64_t credential = 0;
+	if(!discovery || !host || !regist_key || !wakeup_credential(regist_key, &credential))
+		return CHIAKI_ERR_INVALID_DATA;
+	/* The service's own socket, as the reference client does when its discovery
+	 * runs: the service's threads send their pings and read the answers on it
+	 * meanwhile, which a datagram socket allows. */
+	return (int)chiaki_discovery_wakeup(&g_log, &discovery->service.discovery, host, credential, ps5 != 0);
 }
 
 /* ------------------------------------------------------------- registration */
@@ -660,14 +691,37 @@ static void session_cant_display_cb(void *user, bool cant_display)
 	emit_event(s, &out);
 }
 
-static int request_idr(psr_session *s)
+/* from_stream_thread: asked by the library's own stream thread (an event it
+ * sends), which keeps the stream's connection open while it runs. From any
+ * other thread the request must not reach a connection that is closing: the
+ * library closes it, deleting its locks, before the end of the session is
+ * reported, so a request in between would lock deleted critical sections. It
+ * clears feedback_sender_active under feedback_sender_mutex before it closes
+ * anything, and cannot get past that lock while it is held here. */
+static int request_idr(psr_session *s, bool from_stream_thread)
 {
-	ChiakiErrorCode err = chiaki_session_request_idr(&s->session);
+	ChiakiStreamConnection *connection = &s->session.stream_connection;
+	ChiakiErrorCode err;
+	if(from_stream_thread)
+		err = chiaki_session_request_idr(&s->session);
+	else
+	{
+		err = chiaki_mutex_lock(&connection->feedback_sender_mutex);
+		if(err != CHIAKI_ERR_SUCCESS)
+			return (int)err;
+		const bool live = connection->feedback_sender_active;
+		if(live)
+			err = chiaki_session_request_idr(&s->session);
+		/* (released before state_mutex is taken below: the library takes the two
+		 * the other way round) */
+		chiaki_mutex_unlock(&connection->feedback_sender_mutex);
+		if(!live)
+			return CHIAKI_ERR_DISCONNECTED; /* no stream (yet, or any more): nothing to ask */
+	}
 	if(err == CHIAKI_ERR_SUCCESS)
 	{
 		/* The receiver is freed under this mutex when the stream ends, which may
 		 * happen at any moment on the session's own thread. */
-		ChiakiStreamConnection *connection = &s->session.stream_connection;
 		if(chiaki_mutex_lock(&connection->state_mutex) == CHIAKI_ERR_SUCCESS)
 		{
 			ChiakiVideoReceiver *receiver = connection->video_receiver;
@@ -762,7 +816,7 @@ static void session_event_cb(ChiakiEvent *event, void *user)
 			/* Same reaction as upstream: if the library could not send the
 			 * request itself, send it again from here. */
 			if(!event->video_fec_failure.idr_request_sent)
-				request_idr(s);
+				request_idr(s, true);
 			out.type = PSR_EVENT_VIDEO_FEC_FAILURE;
 			out.i0 = event->video_fec_failure.frame_index;
 			out.i1 = event->video_fec_failure.idr_request_sent ? 1 : 0;
@@ -888,6 +942,13 @@ PSR_API psr_session *PSR_CALL psr_session_create(const psr_session_config *confi
 	return s;
 }
 
+/* The step that failed (PSR_ERR_PSN_*) rather than the library's code, which says
+ * "network error" for nearly everything here. A cancellation stays what it is. */
+static int psn_step_error(ChiakiErrorCode err, int step_error)
+{
+	return err == CHIAKI_ERR_CANCELED ? (int)err : step_error;
+}
+
 PSR_API int PSR_CALL psr_session_psn_connect(psr_session *s, const uint8_t *console_uid, size_t console_uid_size)
 {
 	if(!s || !s->holepunch || !console_uid || console_uid_size != 32)
@@ -897,32 +958,34 @@ PSR_API int PSR_CALL psr_session_psn_connect(psr_session *s, const uint8_t *cons
 	ChiakiErrorCode err = chiaki_holepunch_upnp_discover(s->holepunch);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
-		CHIAKI_LOGE(&g_log, "PSN: UPnP discovery failed");
-		return (int)err;
+		CHIAKI_LOGE(&g_log, "PSN: UPnP discovery failed: %s", chiaki_error_string(err));
+		return psn_step_error(err, PSR_ERR_PSN_UPNP);
 	}
+	/* (the push notification connection and the session itself: what PSN refuses
+	 * when it does not want this client or this account) */
 	err = chiaki_holepunch_session_create(s->holepunch);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
-		CHIAKI_LOGE(&g_log, "PSN: failed to create the session");
-		return (int)err;
+		CHIAKI_LOGE(&g_log, "PSN: failed to create the session: %s", chiaki_error_string(err));
+		return psn_step_error(err, PSR_ERR_PSN_SESSION);
 	}
 	err = holepunch_session_create_offer(s->holepunch);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
-		CHIAKI_LOGE(&g_log, "PSN: failed to create the offer for the control connection");
-		return (int)err;
+		CHIAKI_LOGE(&g_log, "PSN: failed to create the offer for the control connection: %s", chiaki_error_string(err));
+		return psn_step_error(err, PSR_ERR_PSN_LOCAL);
 	}
 	err = chiaki_holepunch_session_start(s->holepunch, console_uid, type);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
-		CHIAKI_LOGE(&g_log, "PSN: failed to start the session");
-		return (int)err;
+		CHIAKI_LOGE(&g_log, "PSN: failed to start the session: %s", chiaki_error_string(err));
+		return psn_step_error(err, PSR_ERR_PSN_CONSOLE);
 	}
 	err = chiaki_holepunch_session_punch_hole(s->holepunch, CHIAKI_HOLEPUNCH_PORT_TYPE_CTRL);
 	if(err != CHIAKI_ERR_SUCCESS)
 	{
-		CHIAKI_LOGE(&g_log, "PSN: failed to punch the hole for the control connection");
-		return (int)err;
+		CHIAKI_LOGE(&g_log, "PSN: failed to punch the hole for the control connection: %s", chiaki_error_string(err));
+		return psn_step_error(err, PSR_ERR_PSN_CONSOLE);
 	}
 	CHIAKI_LOGI(&g_log, "PSN: control connection established");
 	return CHIAKI_ERR_SUCCESS;
@@ -988,7 +1051,7 @@ PSR_API int PSR_CALL psr_session_request_idr(psr_session *s)
 {
 	if(!s)
 		return CHIAKI_ERR_INVALID_DATA;
-	return request_idr(s);
+	return request_idr(s, false);
 }
 
 PSR_API int PSR_CALL psr_session_goto_bed(psr_session *s)
@@ -996,9 +1059,21 @@ PSR_API int PSR_CALL psr_session_goto_bed(psr_session *s)
 	return s ? (int)chiaki_session_goto_bed(&s->session) : CHIAKI_ERR_INVALID_DATA;
 }
 
+/* CTRL_MESSAGE_TYPE_GO_HOME in the library's ctrl.c, with the payload of its
+ * ctrl_message_go_home. */
+#define PSR_CTRL_MESSAGE_GO_HOME 0x14
+
 PSR_API int PSR_CALL psr_session_go_home(psr_session *s)
 {
-	return s ? (int)chiaki_session_go_home(&s->session) : CHIAKI_ERR_INVALID_DATA;
+	if(!s)
+		return CHIAKI_ERR_INVALID_DATA;
+	/* chiaki_session_go_home writes on the control connection from the calling
+	 * thread, while the control thread writes its own messages there (heartbeat
+	 * replies): the message counter is not locked and header and payload go out
+	 * in two writes, so the two could mix and the console lose the control
+	 * channel. Queued, the control thread sends it like goto_bed or the keyboard. */
+	static const uint8_t home[0x10] = { 0x00, 0xff };
+	return (int)chiaki_ctrl_send_message(&s->session.ctrl, PSR_CTRL_MESSAGE_GO_HOME, home, sizeof(home));
 }
 
 PSR_API int PSR_CALL psr_session_keyboard_set_text(psr_session *s, const char *text)

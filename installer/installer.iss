@@ -20,10 +20,13 @@ AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 VersionInfoVersion={#MyAppVersion4}
-DefaultDirName={autopf}\{#MyAppName}
+; Le dossier de l'installation precedente quand il y en a une (voir PsrDefaultDir) :
+; une mise a jour, y compris celle que Distalink lance lui-meme, remplace la copie
+; installee la ou l'utilisateur l'a mise, au lieu d'en creer une seconde.
 ; Jusqu'a la version 0.2, le programme s'appelait PSRemote et s'installait dans
-; {autopf}\PSRemote : une mise a jour va dans le dossier du nouveau nom, et
-; l'ancien dossier est retire (voir [InstallDelete]).
+; {autopf}\PSRemote : une mise a jour de celle-la va dans le dossier du nouveau nom,
+; et l'ancien dossier est retire (voir [InstallDelete]).
+DefaultDirName={code:PsrDefaultDir}
 UsePreviousAppDir=no
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
@@ -129,6 +132,24 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 [Code]
 const
   WebView2ClientKey = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  PsrUninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6F0C8D1E-7B7A-4E55-9C9B-2D7A3E5F1A64}_is1';
+  PsrRunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+
+// Le dossier ou installer : celui de l'installation precedente (lu dans son entree
+// de desinstallation), sauf le dossier de l'ancien nom PSRemote ; sinon le dossier
+// habituel.
+function PsrDefaultDir(Param: String): String;
+var
+  Dir: String;
+begin
+  Result := ExpandConstant('{autopf}\{#MyAppName}');
+  if not RegQueryStringValue(HKLM64, PsrUninstallKey, 'InstallLocation', Dir) then
+    if not RegQueryStringValue(HKLM32, PsrUninstallKey, 'InstallLocation', Dir) then
+      Dir := '';
+  Dir := RemoveBackslashUnlessRoot(Dir);
+  if (Dir <> '') and (CompareText(ExtractFileName(Dir), 'PSRemote') <> 0) and DirExists(Dir) then
+    Result := Dir;
+end;
 
 // Mise a jour automatique : Distalink demande a etre relance une fois installe.
 function RelaunchAsked: Boolean;
@@ -192,7 +213,15 @@ end;
 
 // A la desinstallation, les donnees personnelles ne partent que sur demande.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  RunValue: String;
 begin
+  // Le lancement avec Windows (ecrit par Distalink pour l'utilisateur) pointerait
+  // vers un programme qui n'existe plus. Seulement s'il vise cette installation :
+  // celui d'une copie portable ailleurs reste.
+  if (CurUninstallStep = usPostUninstall) and RegQueryStringValue(HKCU, PsrRunKey, 'Distalink', RunValue)
+    and (Pos(Lowercase(AddBackslash(ExpandConstant('{app}'))), Lowercase(RunValue)) > 0) then
+    RegDeleteValue(HKCU, PsrRunKey, 'Distalink');
   if (CurUninstallStep = usPostUninstall) and (not UninstallSilent) then
   begin
     if MsgBox(CustomMessage('RemoveData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then

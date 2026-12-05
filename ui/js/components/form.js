@@ -35,8 +35,14 @@ export function Switch({ checked, onChange, disabled = false, id, label, labelle
 export function Slider({ value, min = 0, max = 100, step = 1, onInput, onCommit, disabled = false, id, label, labelledBy, valueText, class: cls }) {
   const [local, setLocal] = useState(null);
   const timer = useRef(0);
+  const lastInput = useRef(0);
   useEffect(() => {
-    setLocal(null);
+    // A value that comes back during the gesture (live settings are written while the thumb
+    // moves) must not pull the thumb from under the pointer: it waits for the gesture's end.
+    if (Date.now() - lastInput.current < 400) {
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setLocal(null), 1500);
+    } else setLocal(null);
   }, [value]);
   useEffect(() => () => clearTimeout(timer.current), []);
   const shown = local === null ? value : local;
@@ -56,6 +62,7 @@ export function Slider({ value, min = 0, max = 100, step = 1, onInput, onCommit,
     style=${`--pct:${Math.max(0, Math.min(100, pct))}%`}
     onInput=${(e) => {
       const v = Number(e.target.value);
+      lastInput.current = Date.now();
       clearTimeout(timer.current);
       setLocal(v);
       if (onInput) onInput(v);

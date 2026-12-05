@@ -106,7 +106,7 @@ export function Controllers({ route }) {
           <${EmptyState} icon="gamepad" title=${t('controllers.empty.title')} text=${t('controllers.empty.text')} />
         </div>`}
 
-    ${testPad ? html`<${TestPanel} key=${testPad.id} pad=${testPad} onStop=${() => setTestId(null)} />` : null}
+    ${testPad ? html`<${TestPanel} key=${testPad.id} pad=${testPad} onStop=${() => toggleTest(testPad.id)} />` : null}
 
     <${Notice} icon="info" title=${t('controllers.tips.title')}>
       <ul class="bullets" style="padding-left:1.8rem">

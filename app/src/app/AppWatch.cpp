@@ -241,6 +241,14 @@ void App::OnWatchTick(int64_t now)
 	}
 }
 
+void App::WatchHandOverFailed()
+{
+	if(!rearmWatch_)
+		return;
+	rearmWatch_ = false;
+	WatchFired("lost");
+}
+
 void App::WatchStreamGone()
 {
 	if(!watch_.Armed())

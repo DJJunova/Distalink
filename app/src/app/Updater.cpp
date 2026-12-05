@@ -272,6 +272,10 @@ int Updater::CompareVersions(const std::string &a, const std::string &b)
 	for(size_t i = 0; i < x.size(); i++)
 		if(x[i] != y[i])
 			return x[i] < y[i] ? -1 : 1;
+	// The same numbers: a pre-release ("0.7.0-rc.1") comes before the release itself.
+	auto preRelease = [](const std::string &text) { return text.find('-') != std::string::npos; };
+	if(preRelease(a) != preRelease(b))
+		return preRelease(a) ? -1 : 1;
 	return 0;
 }
 
@@ -283,6 +287,7 @@ void Updater::Check(bool manual)
 		return;
 	errorCode_.clear();
 	errorMessage_.clear();
+	readyBeforeCheck_ = phase_ == Phase::Ready;
 	Set(Phase::Checking);
 	LogInfo("update", "Looking for a new version{}", manual ? " (asked)" : "");
 	const std::shared_ptr<std::atomic<bool>> cancel = cancel_;
@@ -321,7 +326,8 @@ Updater::CheckResult Updater::FetchLatest(const std::string &currentVersion, con
 	Release &out = result.release;
 	out.version = VersionOfTag(JsonString(release, "tag_name"));
 	out.pageUrl = JsonString(release, "html_url");
-	out.notes = TruncateUtf8(JsonString(release, "body"), kMaxNotes);
+	const std::string fullNotes = JsonString(release, "body");
+	out.notes = TruncateUtf8(fullNotes, kMaxNotes);
 	out.publishedAtMs = ParseIsoTime(JsonString(release, "published_at"));
 	if(out.version.empty())
 	{
@@ -343,7 +349,7 @@ Updater::CheckResult Updater::FetchLatest(const std::string &currentVersion, con
 			if(StartsWith(digest, "sha256:") && IsHex64(std::string_view(digest).substr(7)))
 				item.sha256 = ToLower(digest.substr(7));
 			else
-				item.sha256 = Sha256FromNotes(out.notes, item.name);
+				item.sha256 = Sha256FromNotes(fullNotes, item.name);
 			if(!StartsWith(item.url, "https://"))
 				continue;
 			if(SameName(item.name, programName))
@@ -359,10 +365,16 @@ Updater::CheckResult Updater::FetchLatest(const std::string &currentVersion, con
 void Updater::OnChecked(const CheckResult &result, bool manual)
 {
 	checkedAtMs_ = EpochMs();
+	const bool wasReady = readyBeforeCheck_;
+	readyBeforeCheck_ = false;
 	if(!result.ok)
 	{
 		LogWarn("update", "The check failed: {}", result.message);
-		Fail(result.error, result.message);
+		// The version downloaded before is still there and still checked.
+		if(wasReady)
+			Set(Phase::Ready);
+		else
+			Fail(result.error, result.message);
 		return;
 	}
 	if(CompareVersions(result.release.version, CurrentVersion()) <= 0)
@@ -374,7 +386,7 @@ void Updater::OnChecked(const CheckResult &result, bool manual)
 	}
 	const bool same = release_.version == result.release.version;
 	// The files downloaded for this version are still good.
-	const bool keepReady = same && phase_ == Phase::Ready;
+	const bool keepReady = same && wasReady;
 	release_ = result.release;
 	LogInfo("update", "Version {} is available (installer {}, NVIDIA module {})", release_.version,
 			release_.program.name.empty() ? "missing" : "published", release_.module.name.empty() ? "not published" : "published");
@@ -384,8 +396,8 @@ void Updater::OnChecked(const CheckResult &result, bool manual)
 		downloadedBytes_ = 0;
 		Set(Phase::Available);
 	}
-	else if(callbacks_.changed)
-		callbacks_.changed();
+	else
+		Set(Phase::Ready);
 	if(callbacks_.found)
 		callbacks_.found(release_.version, manual);
 }
@@ -596,13 +608,15 @@ bool LaunchUpdateInstaller(const UpdateInstall &install)
 	// The same file as the one checked after the download, or nothing.
 	if(install.sha256.empty() || FileSha256(install.installer) != install.sha256)
 		return false;
+	// (kept alive until the call: parent_path() is a temporary)
+	const std::wstring directory = install.installer.parent_path().wstring();
 	SHELLEXECUTEINFOW info{};
 	info.cbSize = sizeof(info);
 	info.fMask = SEE_MASK_NOASYNC;
 	info.lpVerb = L"open";
 	info.lpFile = install.installer.c_str();
 	info.lpParameters = install.parameters.c_str();
-	info.lpDirectory = install.installer.parent_path().c_str();
+	info.lpDirectory = directory.c_str();
 	info.nShow = SW_SHOWNORMAL;
 	return ShellExecuteExW(&info) != FALSE;
 }

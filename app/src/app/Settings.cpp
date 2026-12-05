@@ -3,6 +3,7 @@
 #include "util/Files.h"
 #include "util/Log.h"
 #include "util/Strings.h"
+#include "util/Text.h"
 
 #include <algorithm>
 #include <cctype>
@@ -168,6 +169,15 @@ bool Settings::Load(const std::filesystem::path &schemaFile, const std::filesyst
 		std::filesystem::path broken = configFile_;
 		broken += L".broken";
 		std::filesystem::rename(configFile_, broken, ec);
+		if(ec)
+		{
+			// Not set aside: then it is not written over either (it may still be
+			// repaired by hand). Defaults for this run.
+			LogError("settings", "settings.json is unreadable and could not be set aside ({}); defaults are used and nothing is saved this time",
+					ec.message());
+			readFailed_ = true;
+			return true;
+		}
 		LogWarn("settings", "settings.json was unreadable and has been set aside; defaults are used");
 		firstRun_ = true;
 		needsInitialWrite_ = true;
@@ -681,9 +691,13 @@ bool Settings::ResetProfile(const std::string &id)
 	return false;
 }
 
-void Settings::Flush()
+void Settings::Flush(bool force)
 {
 	if(readFailed_ || (!dirty_ && !needsInitialWrite_))
+		return;
+	// A file another program holds for a while is not retried every second (each
+	// failure writes an error to the log): the last write before closing always is.
+	if(!force && retryAtMs_ != 0 && SteadyMs() < retryAtMs_)
 		return;
 	json profiles = json::array();
 	// Built-in profiles: only what differs from the schema is written, so a later
@@ -718,6 +732,13 @@ void Settings::Flush()
 	{
 		dirty_ = false;
 		needsInitialWrite_ = false;
+		retryAtMs_ = 0;
+		failedWrites_ = 0;
+	}
+	else
+	{
+		failedWrites_ = std::min(failedWrites_ + 1, 6);
+		retryAtMs_ = SteadyMs() + (1000LL << failedWrites_);
 	}
 }
 

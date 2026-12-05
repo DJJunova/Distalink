@@ -123,6 +123,9 @@ private:
 	bool moduleInstalled_ = false;
 	bool canInstall_ = false;
 	bool installAtExit_ = false;
+	/// A download was ready when the current check started: what the check finds
+	/// (the same version, or no answer) does not throw it away.
+	bool readyBeforeCheck_ = false;
 	int64_t checkedAtMs_ = 0;
 	int64_t downloadedBytes_ = 0;
 	int64_t totalBytes_ = 0;

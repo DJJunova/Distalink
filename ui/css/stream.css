@@ -350,6 +350,14 @@
 .qm-window { padding: 0 0.4rem; -webkit-app-region: no-drag; app-region: no-drag; }
 /* A picture that fills the screen is not a window to move. */
 .qm[data-fullscreen] .qm-strip { -webkit-app-region: no-drag; app-region: no-drag; }
+/* The strip must not lie under the menu itself: its tiles have no region of their own (they
+   animate in, see controls.css), so what the strip covers moves the window instead of taking
+   the click. The right panel starts at the top: the strip stops at its edge, and gives up
+   moving the window where the panel takes nearly all the width. */
+.qm[data-layout="list"] .qm-strip { right: calc(min(38rem, 100vw - 3.2rem) + 1.6rem); }
+@container qm (max-width: 42rem) {
+  .qm[data-layout="list"] .qm-strip { -webkit-app-region: no-drag; app-region: no-drag; }
+}
 
 .qm-panel { animation: rise-in var(--dur-2) var(--ease) both; }
 :root[data-motion="none"] .qm-panel { animation: none; }
@@ -367,7 +375,8 @@
   overflow: hidden auto;
   padding: 0.3rem;
 }
-:root[data-menu="center"] .qm[data-layout="grid"] .qm-panel { bottom: auto; top: 50%; translate: 0 -50%; animation-name: fade-in; }
+/* (centred, it keeps clear of the strip at the top as the docked one does: 10.2rem each side) */
+:root[data-menu="center"] .qm[data-layout="grid"] .qm-panel { bottom: auto; top: 50%; translate: 0 -50%; max-height: calc(100vh - 20.4rem); animation-name: fade-in; }
 
 .qm-tile {
   display: flex;

@@ -2,6 +2,7 @@
 // captures (their only place: the schema gives their section this page).
 import { html, useState, useEffect } from '../lib/preact.js';
 import { call } from '../bridge.js';
+import { useApp } from '../store.js';
 import { t, tn } from '../lib/i18n.js';
 import { fmtBytes, fmtDateTime } from '../lib/format.js';
 import { run, openPath, reportError } from '../lib/actions.js';
@@ -33,6 +34,9 @@ function CaptureCard({ capture, onDelete, onReveal }) {
 
 export function Captures({ route }) {
   const [state, setState] = useState({ status: 'loading', items: [] });
+  // The list is that of one folder: when the setting names another one (on this very page),
+  // the files listed are no longer the host's captures, nor what its thumbnails show.
+  const folder = useApp((s) => s.settings['capture.folder']);
 
   const load = async () => {
     setState((s) => ({ ...s, status: 'loading' }));
@@ -45,8 +49,9 @@ export function Captures({ route }) {
     }
   };
   useEffect(() => {
+    setState({ status: 'loading', items: [] });
     load();
-  }, []);
+  }, [folder]);
 
   const remove = async (capture) => {
     const ok = await confirmDialog({

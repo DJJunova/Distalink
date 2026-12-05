@@ -34,6 +34,26 @@ function useTypeahead() {
   };
 }
 
+/**
+ * While a popover is open, a scroll of what holds its button closes it. Anchored, it would
+ * follow its button, and the region of the title bar it keeps (see controls.css) with it:
+ * WebView2 rebuilds every title-bar window each time a region moves, so on every frame of the
+ * scroll. Its own list scrolling is not such a scroll.
+ */
+function useCloseOnScroll(open, pop) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onScroll = (e) => {
+      const el = pop.current;
+      const scroller = e.target;
+      if (!el || !scroller || !scroller.contains || el.contains(scroller) || !scroller.contains(el)) return;
+      if (el.matches(':popover-open')) el.hidePopover();
+    };
+    document.addEventListener('scroll', onScroll, true);
+    return () => document.removeEventListener('scroll', onScroll, true);
+  }, [open]);
+}
+
 function listKeyDown(e, container, typeahead) {
   switch (e.key) {
     case 'ArrowDown':
@@ -74,6 +94,7 @@ export function Menu({ items: entries, trigger, label, buttonClass = 'btn btn--i
   useEffect(() => {
     if (open && pop.current) moveFocus(pop.current, 0, 'first');
   }, [open]);
+  useCloseOnScroll(open, pop);
   return html`
     <button
       type="button"
@@ -155,6 +176,7 @@ export function Select({ value, options, onChange, label, labelledBy, disabled =
     if (selected) selected.focus();
     else moveFocus(pop.current, 0, 'first');
   }, [open]);
+  useCloseOnScroll(open, pop);
   return html`
     <button
       type="button"

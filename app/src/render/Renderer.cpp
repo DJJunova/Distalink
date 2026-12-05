@@ -92,6 +92,38 @@ int Even(int value)
 	return value & ~1;
 }
 
+/// Whether the picture's samples have more than 8 bits, from the format the
+/// decoder really produced (for a picture on the graphics card, the one behind it).
+bool TenBitFrame(const AVFrame *frame)
+{
+	AVPixelFormat format = static_cast<AVPixelFormat>(frame->format);
+	if(format == AV_PIX_FMT_D3D11 && frame->hw_frames_ctx)
+		format = reinterpret_cast<AVHWFramesContext *>(frame->hw_frames_ctx->data)->sw_format;
+	const AVPixFmtDescriptor *descriptor = av_pix_fmt_desc_get(format);
+	return descriptor && descriptor->comp[0].depth > 8;
+}
+
+/// An SDR colour (gamma 2.2, BT.709) turned, in place, into the values of an
+/// HDR10 picture (PQ, BT.2020) with its white at whiteNits: what the shaders'
+/// SdrToHdr does, for a colour the processor fills a target with.
+void SdrToHdr10(float color[3], float whiteNits)
+{
+	double linear[3];
+	for(int i = 0; i < 3; i++)
+		linear[i] = std::pow(std::clamp(static_cast<double>(color[i]), 0.0, 1.0), 2.2);
+	const double wide[3] = {
+		0.6274 * linear[0] + 0.3293 * linear[1] + 0.0433 * linear[2],
+		0.0691 * linear[0] + 0.9195 * linear[1] + 0.0114 * linear[2],
+		0.0164 * linear[0] + 0.0880 * linear[1] + 0.8956 * linear[2],
+	};
+	constexpr double m1 = 0.1593017578125, m2 = 78.84375, c1 = 0.8359375, c2 = 18.8515625, c3 = 18.6875;
+	for(int i = 0; i < 3; i++)
+	{
+		const double p = std::pow(std::max(wide[i] * whiteNits / 10000.0, 0.0), m1);
+		color[i] = static_cast<float>(std::pow((c1 + c2 * p) / (1.0 + c3 * p), m2));
+	}
+}
+
 /// A screenshot asked for as a ".raw" file: the values as they go to the
 /// display, 10 bits and HDR included (a development aid, to check them).
 bool IsRawShot(const std::filesystem::path &file)
@@ -158,6 +190,7 @@ bool Renderer::Start(HWND window, D3DDevice *device, std::wstring rtxDataDir)
 	// for the stream that was on screen still holds (the accurate timer among them,
 	// which each stream asks for when its first picture comes).
 	preparedForStream_ = false;
+	prepareVsr_ = false;
 	timerPeriodSet_ = false;
 	wideRefused_ = hdrRefused_ = false;
 	rtxHdrFailed_ = false;
@@ -523,6 +556,30 @@ bool Renderer::RequestStreamGraphics()
 	return true;
 }
 
+void Renderer::PrepareStreamVsr()
+{
+	// Once per stream, as soon as it is known whether NVIDIA's SDK is there: the
+	// stream may be what starts it, a turn after its own start (Xbox sessions say
+	// they stream before they connect), and the network then still loads before
+	// the first picture instead of holding it up.
+	if(!prepareVsr_ || rtxPending_ || deviceLost_)
+		return;
+	prepareVsr_ = false;
+	if(!streaming_ || !vsrSdkAvailable_)
+		return;
+	bool wanted;
+	{
+		std::lock_guard lock(stateMutex_);
+		const auto method = RequestedUpscaler(config_);
+		wanted = method == "auto" || method == "vsr_sdk";
+	}
+	if(wanted)
+	{
+		std::lock_guard d3d(device_->Lock());
+		rtx_.PrepareVsr();
+	}
+}
+
 void Renderer::ThreadMain()
 {
 	SetThreadDescription(GetCurrentThread(), L"Distalink render");
@@ -534,38 +591,61 @@ void Renderer::ThreadMain()
 	// wait ends with a short spin instead).
 	paceTimer_ = CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
 
-	bool ready;
+	// A start that fails must not leave the window black for good: the window can
+	// still hold, for a moment, the swap chain of a device that went away (it
+	// refuses a new one until then), and a new device can go too while it starts.
+	// So the start is tried again every second, and a device lost meanwhile goes
+	// back to the owner, which rebuilds everything once more.
+	const bool rtxWanted = rtxPending_;
+	bool ready = false;
+	for(int attempt = 0;; attempt++)
 	{
-		std::lock_guard d3d(device_->Lock());
-		ready = CreateSwapChain() && CreatePipeline();
-		if(ready && rtxPending_)
 		{
-			// NVIDIA's upscalers write their result into a texture opened for unordered access.
-			UINT support = 0;
-			const bool writable = SUCCEEDED(device_->Device()->CheckFormatSupport(DXGI_FORMAT_B8G8R8A8_UNORM, &support))
-					&& (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW) != 0;
-			// The same for 10-bit pictures (HDR, or an SDR picture kept in 10 bits).
-			support = 0;
-			wideWritable_ = SUCCEEDED(device_->Device()->CheckFormatSupport(kWideFormat, &support))
-					&& (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW) != 0;
-			if(!writable)
+			std::lock_guard d3d(device_->Lock());
+			if(!deviceLost_)
+				ready = (swapChain_ || CreateSwapChain()) && CreatePipeline();
+			rtxPending_ = ready && rtxWanted;
+			if(rtxPending_)
 			{
-				rtxPending_ = false;
-				LogInfo("render", "This graphics card cannot be used with NVIDIA's upscalers (no writable BGRA textures)");
+				// NVIDIA's upscalers write their result into a texture opened for unordered access.
+				UINT support = 0;
+				const bool writable = SUCCEEDED(device_->Device()->CheckFormatSupport(DXGI_FORMAT_B8G8R8A8_UNORM, &support))
+						&& (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW) != 0;
+				// The same for 10-bit pictures (HDR, or an SDR picture kept in 10 bits).
+				support = 0;
+				wideWritable_ = SUCCEEDED(device_->Device()->CheckFormatSupport(kWideFormat, &support))
+						&& (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW) != 0;
+				if(!writable)
+				{
+					rtxPending_ = false;
+					LogInfo("render", "This graphics card cannot be used with NVIDIA's upscalers (no writable BGRA textures)");
+				}
 			}
 		}
-	}
-	if(!ready)
-	{
-		rtxPending_ = false;
-		LogError("render", "The renderer could not start; no video will be shown");
-	}
-	if(capabilitiesChanged_)
-	{
-		MainThread::Post([callback = capabilitiesChanged_] {
-			if(callback)
-				callback();
-		});
+		if(!ready && attempt == 0)
+			LogError("render", "The renderer could not start; no video will be shown until it can");
+		else if(ready && attempt > 0)
+			LogInfo("render", "The renderer started at attempt {}", attempt + 1);
+		// (what the graphics card can do is told after the first attempt, and again
+		// when a later one succeeds)
+		if((ready || attempt == 0) && capabilitiesChanged_)
+		{
+			MainThread::Post([callback = capabilitiesChanged_] {
+				if(callback)
+					callback();
+			});
+		}
+		if(ready || !running_)
+			break;
+		if(!deviceLost_)
+		{
+			const HRESULT removed = device_->Device()->GetDeviceRemovedReason();
+			if(removed != S_OK)
+				ReportDeviceLost(removed);
+		}
+		// Nothing is drawn meanwhile: a screenshot asked for gets its answer at once.
+		FailScreenshots();
+		WaitForSingleObject(wakeEvent_, 1000);
 	}
 
 	while(running_ && ready)
@@ -595,18 +675,19 @@ void Renderer::ThreadMain()
 			displayFps_ = 0;
 			fgCeiling_ = 6;
 			fgLateCycles_ = 0;
-			// Get the AI upscaler ready before the first picture.
-			bool prepareVsr;
+			// (so do the counts it shows, and nothing of the stream before is reported
+			// while this one has no picture drawn yet)
+			presented_ = 0;
+			dropped_ = 0;
+			cadenceDropped_ = 0;
 			{
 				std::lock_guard lock(stateMutex_);
-				const auto wanted = RequestedUpscaler(config_);
-				prepareVsr = wanted == "auto" || wanted == "vsr_sdk";
+				stats_ = RenderStats{};
 			}
-			if(vsrSdkAvailable_ && prepareVsr)
-			{
-				std::lock_guard d3d(device_->Lock());
-				rtx_.PrepareVsr();
-			}
+			// Get the AI upscaler ready before the first picture: now, or as soon as
+			// NVIDIA's SDK has started (this very stream may be what starts it, below).
+			prepareVsr_ = true;
+			PrepareStreamVsr();
 		}
 
 		DWORD waitMs = 1000;
@@ -643,11 +724,14 @@ void Renderer::ThreadMain()
 			if(capabilitiesChanged_)
 				MainThread::Post(capabilitiesChanged_);
 		}
+		PrepareStreamVsr();
 
 		// (first the picture the last turn took from the queue itself, if any: see
-		// SkipRepeatedPictures)
+		// SkipRepeatedPictures. One held without being judged, of another size or
+		// coding, is judged when it is drawn.)
 		AVFrame *frame = heldFrame_ ? heldFrame_ : streaming_ ? TakeDueFrame() : nullptr;
 		const bool held = frame != nullptr && frame == heldFrame_;
+		const bool judged = held && heldJudged_;
 		heldFrame_ = nullptr;
 		if(frame && (deviceLost_ || !streaming_))
 		{
@@ -668,13 +752,20 @@ void Renderer::ThreadMain()
 					occluded_ = false;
 			}
 			if(!occluded_)
-				DrawFrame(frame, held);
+				DrawFrame(frame, judged);
 			else
 			{
 				FailScreenshots(); // nothing is drawn for a window that is not shown
 				// (whoever watches the stream still gets its picture)
 				if(probing_)
 					ProbeHidden(frame);
+				// A picture of the stream the game's cadence never sees: counted all the
+				// same (as one never seen, see JudgePicture), the cadence is counted in
+				// pictures of the stream.
+				if(cadenceOn_)
+					cadenceUnseen_++;
+				// (and the figures say that nothing is shown)
+				ExpireFigures();
 			}
 			ForgetSource(frame);
 			av_frame_free(&frame);
@@ -699,6 +790,7 @@ void Renderer::ThreadMain()
 			if(preparedForStream_ || haveScaled_ || !vpInputViews_.empty() || dlssInUse_)
 			{
 				preparedForStream_ = false;
+				prepareVsr_ = false;
 				if(timerPeriodSet_)
 				{
 					timeEndPeriod(1);
@@ -734,6 +826,8 @@ void Renderer::ThreadMain()
 			if(redraw)
 				DrawIdle();
 		}
+		else
+			ExpireFigures(); // (no picture this turn: a stream that stalls shows as such)
 	}
 
 	if(heldFrame_)
@@ -1059,15 +1153,22 @@ void Renderer::DrawIdle()
 	if(deviceLost_)
 		return;
 	float color[4];
+	int sdrWhiteNits;
 	{
 		std::lock_guard lock(stateMutex_);
 		std::memcpy(color, idleColor_, sizeof(color));
+		sdrWhiteNits = config_.displaySdrWhiteNits;
 	}
 	{
 		std::lock_guard d3d(device_->Lock());
 		// The idle colour is the page's own, an SDR colour: without a picture the
 		// window is an ordinary one again.
 		EnsureOutput(false, false);
+		// (should the way back have been refused, the swap chain still takes HDR10
+		// values: the colour is placed among them at the level of SDR white instead
+		// of being read as PQ codes, which would light the window at full peak)
+		if(outputHdr_)
+			SdrToHdr10(color, sdrWhiteNits > 0 ? static_cast<float>(sdrWhiteNits) : kSdrWhiteNits);
 		auto *target = WindowTarget();
 		if(!target)
 			return;
@@ -1540,9 +1641,11 @@ bool Renderer::IssueMeasure(AVFrame *frame, int width, int height, bool tenBit, 
 	context->CopyResource(read.staging.get(), cadenceGrid_.texture.get());
 	read.skipped = skipped;
 	read.unmeasured = cadenceUnmeasured_;
+	read.unmeasuredSkipped = cadenceUnmeasuredSkipped_;
 	read.guess = CadenceDetector::Kind::New;
 	read.guessed = false;
 	cadenceUnmeasured_ = 0;
+	cadenceUnmeasuredSkipped_ = 0;
 	cadenceReadCount_++;
 	return true;
 }
@@ -1560,6 +1663,7 @@ int Renderer::ReadMeasure(double &change, CadenceRead &entry)
 		return 0;
 	entry.skipped = read.skipped;
 	entry.unmeasured = read.unmeasured;
+	entry.unmeasuredSkipped = read.unmeasuredSkipped;
 	entry.guess = read.guess;
 	entry.guessed = read.guessed;
 	cadenceReadFirst_ = (cadenceReadFirst_ + 1) % static_cast<int>(std::size(cadenceReads_));
@@ -1604,8 +1708,11 @@ CadenceDetector::Kind Renderer::JudgePicture(AVFrame *frame, int width, int heig
 		const int answer = ReadMeasure(change, entry);
 		if(answer == 0)
 			break;
+		// (the pictures never seen before those that could not be measured are told
+		// with the first of them: lost along with its measurement, they would leave
+		// the count of pictures of the stream short)
 		for(int i = 0; i < entry.unmeasured; i++)
-			cadence_.Missed(0);
+			cadence_.Missed(i == 0 ? entry.unmeasuredSkipped : 0);
 		const bool locked = cadence_.Locked();
 		const CadenceDetector::Kind truth = answer > 0 ? cadence_.Feed(change, entry.skipped) : cadence_.Missed(entry.skipped);
 		// (the guess that costs something: a new picture taken for a copy, left out
@@ -1620,16 +1727,22 @@ CadenceDetector::Kind Renderer::JudgePicture(AVFrame *frame, int width, int heig
 
 	// ---- this picture: asked now
 	// Pictures the queue gave up since the last one judged (they came while this
-	// thread was busy) were never seen: the detector is told how many, the
-	// cadence is counted in pictures of the stream.
+	// thread was busy), and those that went to a window that is not shown, were
+	// never seen: the detector is told how many, the cadence is counted in
+	// pictures of the stream.
 	const uint64_t dropped = dropped_.load();
-	const int skipped = cadenceHavePrevious_ ? static_cast<int>(std::min<uint64_t>(dropped - cadenceDropped_, 1000)) : 0;
+	const int skipped = cadenceHavePrevious_
+			? static_cast<int>(std::min<uint64_t>(dropped - cadenceDropped_ + static_cast<uint64_t>(cadenceUnseen_), 1000))
+			: 0;
 	cadenceDropped_ = dropped;
+	cadenceUnseen_ = 0;
 	cadenceSkipped_ += skipped;
 	const bool issued = IssueMeasure(frame, width, height, tenBit, skipped);
 	if(!issued)
 	{
 		cadenceUnmeasured_++;
+		// (its pictures never seen are kept for the next measurement, see above)
+		cadenceUnmeasuredSkipped_ += skipped;
 		cadenceMissed_++;
 	}
 	// After pictures that were never seen, which picture is a copy of which is not
@@ -1659,11 +1772,11 @@ CadenceDetector::Kind Renderer::JudgePicture(AVFrame *frame, int width, int heig
 		{
 			const CadenceRead &read = cadenceReads_[(cadenceReadFirst_ + i) % static_cast<int>(std::size(cadenceReads_))];
 			for(int j = 0; j < read.unmeasured; j++)
-				step(0);
+				step(j == 0 ? read.unmeasuredSkipped : 0);
 			step(read.skipped);
 		}
 		for(int j = 0; j < cadenceUnmeasured_; j++)
-			step(0);
+			step(j == 0 ? cadenceUnmeasuredSkipped_ : 0);
 		kind = cadence_.Predict(steps, count);
 		if(issued)
 		{
@@ -1755,16 +1868,41 @@ void Renderer::CountRepeatedPicture()
 	fpsWindowFrames_++;
 }
 
-bool Renderer::SkipRepeatedPictures(int width, int height, bool tenBit)
+void Renderer::ExpireFigures()
+{
+	// No picture shown for a while (the stream stalled, or every picture went to a
+	// window that is not shown): the figures say so, instead of keeping the rate
+	// of the last second that had pictures until the next one is drawn.
+	if(fpsWindowStartUs_ == 0)
+		return;
+	const int64_t now = NowUs();
+	if(now - fpsWindowStartUs_ < 1500000)
+		return;
+	const double seconds = static_cast<double>(now - fpsWindowStartUs_) / 1.0e6;
+	fps_ = fpsWindowFrames_ / seconds;
+	displayFps_ = shownWindowPictures_ / seconds;
+	fpsWindowFrames_ = 0;
+	shownWindowPictures_ = 0;
+	fpsWindowStartUs_ = now;
+	std::lock_guard lock(stateMutex_);
+	stats_.fps = fps_;
+	stats_.displayFps = displayFps_ > 0 ? displayFps_ : fps_;
+}
+
+bool Renderer::SkipRepeatedPictures(int width, int height, bool tenBit, int format)
 {
 	while(AVFrame *next = TakeWaitingFrame())
 	{
-		// (a stream that changes size: nothing to compare, and not this turn's business)
-		const bool sameSize = Even(next->width) == width && Even(next->height) == height;
+		// (a stream that changes size or coding: nothing to compare, and not this
+		// turn's business. Its planes are not even loaded the way this picture's are:
+		// judged with this picture's precision, a software picture would be copied
+		// with the wrong number of bytes per sample.)
+		const bool sameKind = Even(next->width) == width && Even(next->height) == height && next->format == format
+				&& TenBitFrame(next) == tenBit;
 		cadenceInLoop_ = true;
-		const CadenceDetector::Kind kind = sameSize ? JudgePicture(next, width, height, tenBit) : CadenceDetector::Kind::New;
+		const CadenceDetector::Kind kind = sameKind ? JudgePicture(next, width, height, tenBit) : CadenceDetector::Kind::New;
 		cadenceInLoop_ = false;
-		if(sameSize && ExpectedRepeat(kind))
+		if(sameKind && ExpectedRepeat(kind))
 		{
 			CountRepeatedPicture();
 			ForgetSource(next);
@@ -1773,6 +1911,12 @@ bool Renderer::SkipRepeatedPictures(int width, int height, bool tenBit)
 		}
 		heldFrame_ = next;
 		heldKind_ = kind;
+		// One of another kind is judged when it is drawn (it is not counted yet), and
+		// which of the pictures after it are copies is not known until the answers
+		// about them are in: those are drawn as they come.
+		heldJudged_ = sameKind;
+		if(!sameKind)
+			cadenceUnsure_ = cadence_.Ratio() + 1;
 		return false;
 	}
 	return true;
@@ -1790,6 +1934,8 @@ void Renderer::StopCadence()
 		read = {};
 	cadenceReadFirst_ = cadenceReadCount_ = 0;
 	cadenceUnmeasured_ = 0;
+	cadenceUnmeasuredSkipped_ = 0;
+	cadenceUnseen_ = 0;
 	cadenceUnsure_ = 0;
 	cadenceFollowing_ = false;
 	cadenceHavePrevious_ = false;
@@ -2421,14 +2567,19 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	}
 	outWidth = std::clamp(Even(outWidth), 16, kMaxOutputWidth);
 	outHeight = std::clamp(Even(outHeight), 16, kMaxOutputHeight);
-	// A one pixel rounding gap would show as a line at the window edge.
-	if(std::abs(outWidth - backWidth_) <= 2)
+	// A one pixel rounding gap would show as a line at the window edge. (The
+	// picture is made at an even size: for a window of odd size the final pass
+	// draws it over that one pixel more, one column or row shown twice, rather
+	// than leave a black line.)
+	const bool fullWidth = std::abs(outWidth - backWidth_) <= 2;
+	const bool fullHeight = std::abs(outHeight - backHeight_) <= 2;
+	if(fullWidth)
 		outWidth = Even(backWidth_);
-	if(std::abs(outHeight - backHeight_) <= 2)
+	if(fullHeight)
 		outHeight = Even(backHeight_);
 	const bool enlarged = magnify > 1.001;
-	const int shownWidth = enlarged ? static_cast<int>(std::lround(outWidth * magnify)) : outWidth;
-	const int shownHeight = enlarged ? static_cast<int>(std::lround(outHeight * magnify)) : outHeight;
+	const int shownWidth = enlarged ? static_cast<int>(std::lround(outWidth * magnify)) : fullWidth ? backWidth_ : outWidth;
+	const int shownHeight = enlarged ? static_cast<int>(std::lround(outHeight * magnify)) : fullHeight ? backHeight_ : outHeight;
 	RECT dest{};
 	dest.left = (backWidth_ - shownWidth) / 2;
 	dest.top = (backHeight_ - shownHeight) / 2;
@@ -2602,7 +2753,20 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 
 	// ---- upscaling
 	if(method != "dlss" && dlssInUse_)
+	{
 		StopDlss(); // another method was chosen: give the video memory back
+		// (the motion estimator's too, unless frame generation still works from it)
+		if(fgFactor <= 1)
+		{
+			motion_.Release();
+			lastMotionUs_ = 0;
+		}
+	}
+	// The same for the driver's scaler: its views keep the decoder's surfaces alive
+	// (those of a decoder replaced since included, when decoding fell back to the
+	// CPU) and the picture it last wrote to.
+	if(method != "vsr_driver" && (videoProcessor_ || !vpInputViews_.empty()))
+		ReleaseVideoProcessor();
 	BeginGpuTimer();
 	bool upscaled = useNativeRgb;
 	// With DLSS, another method draws the picture first and DLSS is laid over it
@@ -2619,6 +2783,11 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 			dlssFailed_ = true;
 			dlssFailedNotice_ = true;
 			StopDlss();
+			if(fgFactor <= 1)
+			{
+				motion_.Release(); // (nothing else works from it)
+				lastMotionUs_ = 0;
+			}
 			method = EffectiveUpscaler(config, width, height, outWidth, outHeight);
 			if(method == "vsr_driver")
 				method = "lanczos";
@@ -2902,13 +3071,17 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	fgOwnMotion_ = false;
 	if(fgFactor > 1)
 	{
+		// The picture changed its coding (HDR10 <-> SDR: the display's HDR mode or RTX
+		// Video HDR was switched): the one before can neither be compared with it nor
+		// blended into it, even when both are held in the same format.
+		const bool sameCoding = fgPreviousHdr_ == hdrOut;
 		if(!motionThisFrame_)
 		{
 			fgOwnMotion_ = true;
 			BeginGpu(fgMotionTimer_);
 			// (after a pause, what arrives no longer follows from the last picture)
 			const int64_t nowUs = NowUs();
-			if(lastMotionUs_ != 0 && nowUs - lastMotionUs_ > 250000)
+			if((lastMotionUs_ != 0 && nowUs - lastMotionUs_ > 250000) || (fgHavePrevious_ && !sameCoding))
 			{
 				motion_.Reset();
 				frameGen_.Reset();
@@ -2922,8 +3095,9 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 			EndGpu(fgMotionTimer_);
 		}
 		field = motion_.LastField();
-		generating = motionThisFrame_ && fgHavePrevious_ && fgPrevious_.texture && fgPrevious_.width == outWidth && fgPrevious_.height == outHeight
-				&& fgPrevious_.format == shown.format && EnsureTarget(fgPicture_, outWidth, outHeight, false, shown.format)
+		generating = motionThisFrame_ && fgHavePrevious_ && sameCoding && fgPrevious_.texture && fgPrevious_.width == outWidth
+				&& fgPrevious_.height == outHeight && fgPrevious_.format == shown.format
+				&& EnsureTarget(fgPicture_, outWidth, outHeight, false, shown.format)
 				&& frameGen_.Begin(field, fgPrevious_.resource.get(), shown.resource.get(), outWidth, outHeight);
 	}
 
@@ -2937,6 +3111,7 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	int picturesShown = 0;
 	bool shotsTaken = false;
 	bool rushed = false; // the interval was cut short: the next picture of the stream was already there
+	int64_t rushedBehindUs = 0; // how far past its slot the next generated picture was when it was given up
 	if(generating)
 	{
 		frameGen_.SetDebugView(config.debugView == "fg:vectors" ? 1 : config.debugView == "fg:sides" ? 2 : 0);
@@ -2981,15 +3156,17 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 				// every slot (left in the queue, a copy would be pushed out by the
 				// next picture and counted as a picture shown late). Anything else
 				// cuts the interval short, like any picture that waits.
-				if(NextPictureDue() && !SkipRepeatedPictures(width, height, tenBit) && j + 1 < perPicture)
+				if(NextPictureDue() && !SkipRepeatedPictures(width, height, tenBit, frame->format) && j + 1 < perPicture)
 				{
 					rushed = true;
+					rushedBehindUs = NowUs() - (cycleStart + static_cast<int64_t>(j * slotUs));
 					break;
 				}
 			}
 			else if(j + 1 < perPicture && NextPictureDue())
 			{
 				rushed = true;
+				rushedBehindUs = NowUs() - (cycleStart + static_cast<int64_t>(j * slotUs));
 				break;
 			}
 		}
@@ -3008,14 +3185,21 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		{
 			context->CopyResource(fgPrevious_.texture.get(), shown.texture.get());
 			fgHavePrevious_ = true;
+			fgPreviousHdr_ = hdrOut;
 		}
 		else
 			fgHavePrevious_ = false;
 	}
 	else if(fgHavePrevious_ || fgPrevious_.texture)
 	{
-		// Switched off: give the memory back.
-		frameGen_.Reset();
+		// Switched off: give the memory back, the generator's surfaces included, and
+		// the motion estimator's unless DLSS still works from it.
+		frameGen_.Release();
+		if(!dlssInUse_)
+		{
+			motion_.Release();
+			lastMotionUs_ = 0;
+		}
 		fgPrevious_ = {};
 		fgPicture_ = {};
 		fgHavePrevious_ = false;
@@ -3026,9 +3210,14 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	if(generating)
 	{
 		// A graphics card that cannot produce the pictures in time shows them late
-		// and bunched: after a second and a half of that, one picture fewer.
+		// and bunched: after a second and a half of that, one picture fewer. (An
+		// interval cut short is late too when it was already behind its slots: the
+		// next picture of the stream did not come early, the generated ones came
+		// late. Counted as on time, a card too slow to reach the end of an interval
+		// would never be given fewer pictures to make.)
 		const int64_t lastSlot = rushed ? NowUs() : cycleStart + static_cast<int64_t>((perPicture - 1) * slotUs);
-		const bool late = !rushed && NowUs() - lastSlot > static_cast<int64_t>(slotUs * 0.75);
+		const bool late = rushed ? rushedBehindUs > static_cast<int64_t>(slotUs * 0.75)
+				: NowUs() - lastSlot > static_cast<int64_t>(slotUs * 0.75);
 		fgLateCycles_ = late ? fgLateCycles_ + 1 : std::max(0, fgLateCycles_ - 2);
 		if(fgLateCycles_ > 90)
 		{

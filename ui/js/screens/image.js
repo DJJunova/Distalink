@@ -33,8 +33,9 @@ function MethodCard({ option, selected, resolved, system, onUse }) {
   const block = optionBlock(option, system);
   const id = option.value;
   const isAuto = id === 'auto';
-  const checking = (isAuto && system.gpu.rtxPending) || (block === 'needs' && capabilityPending(system, option.needs));
-  const active = !isAuto && !system.gpu.rtxPending && resolved === id;
+  // (`resolved` stays "auto" only while the probe decides it: the pacing can settle it before)
+  const checking = (isAuto && resolved === 'auto') || (block === 'needs' && capabilityPending(system, option.needs));
+  const active = !isAuto && resolved === id;
   return html`<article class=${cx('method', selected && 'method--selected')} aria-label=${pick(option.label)}>
     <header class="method-head">
       <h3 class="method-name">${pick(option.label)}</h3>

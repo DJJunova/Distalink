@@ -1,7 +1,7 @@
 # Distalink.exe -- native host: window, WebView2 interface, Direct3D 11 video
 # pipeline, audio, controllers. Built with MSVC; dependencies come from vcpkg.
 cmake_minimum_required(VERSION 3.24)
-project(Distalink VERSION 0.6.0 LANGUAGES CXX)
+project(Distalink VERSION 0.6.1 LANGUAGES CXX)
 
 if(NOT MSVC)
 	message(FATAL_ERROR "Distalink.exe is built with MSVC. Use scripts/build.ps1.")

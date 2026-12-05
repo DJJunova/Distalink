@@ -241,7 +241,7 @@ export function PairingFlow({ consoleId, onDone, onCancel, doneLabel }) {
       <h2 class="wizard-title display">${t('pair.success.title', { name: cons.name })}</h2>
       <p class="muted pretty">${t('pair.success.text')}</p>
       <div class="row row--wrap" style="justify-content:center">
-        <${Button} variant="primary" size="lg" icon="play" onClick=${() => { startStream(cons.id); onDone(cons.id); }}>
+        <${Button} variant="primary" size="lg" icon="play" onClick=${() => { startStream(cons.id, cons.status === 'standby' ? { wake: true } : undefined); onDone(cons.id); }}>
           ${cons.status === 'standby' ? t('action.wakeAndPlay') : t('action.connect')}
         <//>
         <${Button} size="lg" onClick=${() => onDone(cons.id)}>${doneLabel || t('common.done')}<//>

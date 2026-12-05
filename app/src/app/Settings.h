@@ -99,7 +99,8 @@ public:
 	bool ReadFailed() const { return readFailed_; }
 	void MarkDirty() { dirty_ = true; }
 	/// Writes the file when something changed since the last call.
-	void Flush();
+	/// force: also during the wait that follows a failed write (when closing).
+	void Flush(bool force = false);
 
 private:
 	bool Normalize(const SettingDef &def, const json &value, json &out, std::string &error) const;
@@ -114,6 +115,10 @@ private:
 	bool readFailed_ = false;
 	bool needsInitialWrite_ = false;
 	bool dirty_ = false;
+	/// After a failed write: when the next one is tried (SteadyMs), and how many
+	/// failed in a row (the wait doubles, up to a minute).
+	int64_t retryAtMs_ = 0;
+	int failedWrites_ = 0;
 };
 
 } // namespace psr

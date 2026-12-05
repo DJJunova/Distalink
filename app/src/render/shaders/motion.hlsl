@@ -165,10 +165,19 @@ float4 PSSolve(VSOut i) : SV_Target
 	float4 b = Blur5(tex0, i.uv, float2(0, size0.w));
 	float3 t = tex1.SampleLevel(sampPoint, i.uv, 0).xyz;
 	float2 f = tex3.SampleLevel(sampLinear, i.uv, 0).xy * args.xy;
+	// The tensor's three terms are each rounded to 16 bits: along a sharp oblique
+	// edge the cross term can come out a little larger than the other two allow,
+	// and the system is then indefinite (the step points anywhere, or is infinite).
+	// It is brought back within what they allow, which changes nothing elsewhere.
+	float most = sqrt(max(t.x * t.z, 0.0));
+	t.y = clamp(t.y, -most, most);
 	float a = t.x + args.z;
 	float c = t.z + args.z;
 	float det = a * c - t.y * t.y;
-	float2 d = -float2(c * b.x - t.y * b.y, a * b.y - t.y * b.x) / det;
+	// (no regularisation and no texture: nothing to solve, the motion so far is kept)
+	float2 d = float2(0.0, 0.0);
+	if(det > 1.0e-20)
+		d = -float2(c * b.x - t.y * b.y, a * b.y - t.y * b.x) / det;
 	float len = length(d);
 	if(len > args.w)
 		d *= args.w / len;

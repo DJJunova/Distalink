@@ -59,6 +59,16 @@ PSR_API const char *PSR_CALL psr_core_protocol_version(void);
 /* Human readable text for an error code returned by any psr_* function. */
 PSR_API const char *PSR_CALL psr_error_string(int code);
 
+/* Errors of psr_session_psn_connect: which step of the connection through PSN
+ * failed. Outside chiaki's own codes (0..21), which keep coming back as they
+ * are for everything else, a cancellation included (psr_session_psn_cancel). */
+enum {
+	PSR_ERR_PSN_UPNP = 1001,    /* the router could not be asked for a port (UPnP) */
+	PSR_ERR_PSN_SESSION = 1002, /* no PSN session: PSN refused it or could not be reached */
+	PSR_ERR_PSN_LOCAL = 1003,   /* this PC could not prepare its side of the connection */
+	PSR_ERR_PSN_CONSOLE = 1004  /* the console did not answer through PSN */
+};
+
 /* Console generations / firmware families (values are chiaki's). */
 enum {
 	PSR_TARGET_PS4_UNKNOWN = 0,
@@ -104,6 +114,13 @@ PSR_API void PSR_CALL psr_discovery_stop(psr_discovery *discovery);
 
 /* Sends one wake-up packet. regist_key is the text key obtained at pairing. */
 PSR_API int PSR_CALL psr_wakeup(const char *host, const char *regist_key, int ps5);
+
+/* The same packet, sent from the socket of a running discovery (the one of
+ * psr_discovery_start_host for that console). psr_wakeup opens a throwaway
+ * socket, which first has to find a free port past the discovery sockets
+ * already open (and the library logs each port it skips). Call it from the
+ * thread that started and will stop that discovery. */
+PSR_API int PSR_CALL psr_discovery_wakeup(psr_discovery *discovery, const char *host, const char *regist_key, int ps5);
 
 /* ------------------------------------------------------------- registration */
 
@@ -298,7 +315,9 @@ typedef struct psr_session psr_session;
 PSR_API psr_session *PSR_CALL psr_session_create(const psr_session_config *config, const psr_session_callbacks *callbacks, void *user, int *error);
 
 /* Internet play only, before psr_session_start: negotiates with PSN and punches
- * the control hole. Blocks for several seconds; call it from a worker thread. */
+ * the control hole. Blocks for several seconds; call it from a worker thread.
+ * A failed step is told by PSR_ERR_PSN_*; after psr_session_psn_cancel, chiaki's own
+ * "canceled" code comes back instead. */
 PSR_API int PSR_CALL psr_session_psn_connect(psr_session *session, const uint8_t *console_uid, size_t console_uid_size);
 PSR_API void PSR_CALL psr_session_psn_cancel(psr_session *session, int stop_thread);
 
@@ -313,6 +332,7 @@ PSR_API void PSR_CALL psr_session_destroy(psr_session *session);
 
 PSR_API int PSR_CALL psr_session_set_controller(psr_session *session, const psr_controller_state *state);
 PSR_API int PSR_CALL psr_session_login_pin(psr_session *session, const char *pin);
+/* Only sent while the stream is up: otherwise returns a non-zero code and sends nothing. */
 PSR_API int PSR_CALL psr_session_request_idr(psr_session *session);
 PSR_API int PSR_CALL psr_session_goto_bed(psr_session *session);
 PSR_API int PSR_CALL psr_session_go_home(psr_session *session);

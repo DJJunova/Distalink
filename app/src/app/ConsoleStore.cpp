@@ -107,6 +107,14 @@ void ConsoleStore::Load(const std::filesystem::path &file)
 		std::filesystem::path broken = file_;
 		broken += L".broken";
 		std::filesystem::rename(file_, broken, ec);
+		if(ec)
+		{
+			// Not set aside: not written over either (the pairing keys may be in it).
+			LogError("consoles", "consoles.json is unreadable and could not be set aside ({}); the list is empty and nothing is saved this time",
+					ec.message());
+			readFailed_ = true;
+			return;
+		}
 		LogWarn("consoles", "consoles.json was unreadable and has been set aside; starting with an empty list");
 		return;
 	}
@@ -152,7 +160,10 @@ void ConsoleStore::Load(const std::filesystem::path &file)
 				console.registered = true;
 			}
 			else
+			{
 				LogWarn("consoles", "The pairing keys of '{}' cannot be read on this Windows account; pair it again", console.name);
+				console.unreadableAuth = auth;
+			}
 		}
 		const std::string pin = JsonString(item, "pin");
 		if(!pin.empty())
@@ -160,6 +171,8 @@ void ConsoleStore::Load(const std::filesystem::path &file)
 			std::vector<uint8_t> secret;
 			if(UnprotectFromBase64(pin, secret) && !secret.empty() && secret.size() <= 8)
 				console.loginPin.assign(secret.begin(), secret.end());
+			else
+				console.unreadablePin = pin;
 		}
 
 		if(item.contains("lastSession") && item["lastSession"].is_object())
@@ -194,14 +207,17 @@ bool ConsoleStore::MarkUnseenOffline()
 	return changed;
 }
 
-void ConsoleStore::Flush()
+void ConsoleStore::Flush(bool force)
 {
 	if(!dirty_ || readFailed_)
+		return;
+	// (as for the settings: a held file is tried again later, not every second)
+	if(!force && retryAtMs_ != 0 && SteadyMs() < retryAtMs_)
 		return;
 	json list = json::array();
 	for(const auto &console : consoles_)
 	{
-		if(!console.Persistent())
+		if(!console.Persistent() || console.transient)
 			continue;
 		json item = { { "id", console.id }, { "name", console.name }, { "customName", console.customName }, { "hostName", console.hostName },
 			{ "ps5", console.ps5 },
@@ -229,12 +245,16 @@ void ConsoleStore::Flush()
 				return;
 			}
 		}
+		else if(!console.unreadableAuth.empty())
+			item["auth"] = console.unreadableAuth;
 		if(!console.loginPin.empty())
 		{
 			const std::string pin = ProtectToBase64(reinterpret_cast<const uint8_t *>(console.loginPin.data()), console.loginPin.size());
 			if(!pin.empty())
 				item["pin"] = pin;
 		}
+		else if(!console.unreadablePin.empty() && !console.registered)
+			item["pin"] = console.unreadablePin;
 		if(console.lastSession.valid)
 		{
 			item["lastSession"] = { { "startedAt", console.lastSession.startedAtMs }, { "durationSec", console.lastSession.durationSec },
@@ -245,7 +265,16 @@ void ConsoleStore::Flush()
 	}
 	json document = { { "version", 1 }, { "consoles", std::move(list) } };
 	if(WriteFileAtomic(file_, document.dump(2, ' ', false, json::error_handler_t::replace)))
+	{
 		dirty_ = false;
+		retryAtMs_ = 0;
+		failedWrites_ = 0;
+	}
+	else
+	{
+		failedWrites_ = std::min(failedWrites_ + 1, 6);
+		retryAtMs_ = SteadyMs() + (1000LL << failedWrites_);
+	}
 }
 
 ConsoleEntry *ConsoleStore::Find(std::string_view id)

@@ -107,6 +107,11 @@ private:
 	void AskKeyframe(int64_t nowMs);
 
 	Callbacks callbacks_;
+	// Held by Push and Tick from before the state's lock until their callbacks are
+	// done: the access units reach the decoder in their order even when the
+	// network thread and the pump both have some (RequestKeyframe never takes it,
+	// so the callbacks may call it).
+	std::mutex deliverMutex_;
 	std::mutex mutex_;
 	std::set<int> h264_;
 	std::map<int, int> rtx_;
@@ -127,8 +132,16 @@ private:
 	int64_t unitArrivalMs_ = 0;
 	bool needKeyframe_ = true;
 	int64_t lastKeyframeAskMs_ = 0;
-	// jitter (RFC 3550, in 90 kHz units)
-	double transit_ = 0;
+	// packets given up while no picture was open: the next picture misses its start
+	bool brokenNext_ = false;
+	/// The picture being put together had packets with data (not only padding).
+	bool unitHadPayload_ = false;
+	// the parameter sets were seen once: before that, a keyframe cannot be decoded
+	bool haveSps_ = false;
+	bool havePps_ = false;
+	// jitter (RFC 3550, in 90 kHz units; the transit in 32-bit arithmetic, which
+	// the timestamp's wrap leaves continuous)
+	uint32_t transit_ = 0;
 	bool haveTransit_ = false;
 	double jitter_ = 0;
 	Stats stats_;

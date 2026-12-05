@@ -169,6 +169,16 @@
   .search-field { flex: 0 0 var(--hit); padding: 0; justify-content: center; margin: 0 auto 0 0; }
   .search-field > span { display: none; }
 }
+/* Narrow windows (the host lets the window shrink to 360 px): the window's own buttons, the
+   way to the settings and the "more" menu must stay in the bar, which does not wrap. The
+   status chips make room first (the Consoles page says the same), then the search button
+   (Ctrl K still opens it) and the brand (Home is in the menu). */
+@container shell (max-width: 62rem) {
+  .topbar-status { display: none; }
+}
+@container shell (max-width: 42rem) {
+  .topbar > .brand, .topbar-search { display: none; }
+}
 
 /* ------------------------------------------------------------ body: rail + main */
 .shell-body {
@@ -283,6 +293,10 @@
 }
 .titlestrip a, .titlestrip button { -webkit-app-region: no-drag; app-region: no-drag; }
 .titlestrip-mid { display: flex; align-items: center; justify-content: center; gap: 1rem; min-width: 0; }
+/* (a narrow window keeps room for its own buttons: the brand shows its mark only) */
+@container flow (max-width: 40rem) {
+  .titlestrip .brand-name { display: none; }
+}
 
 /* A new version of the application is waiting: a dot on the way to it (the settings). */
 .settings-link { position: relative; }

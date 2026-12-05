@@ -3,8 +3,8 @@
 // here is specific to a setting, everything comes from the schema.
 import { html, cx, useState, useEffect, useRef, useUid } from '../lib/preact.js';
 import { t, tn, pick } from '../lib/i18n.js';
-import { itemState, optionBlock, missingCapability, capabilityPending, unmetRequires, formatValue, describeRequires, getSections } from '../lib/schema.js';
-import { comboFromEvent, isUsableCombo, sameCombo } from '../lib/hotkeys.js';
+import { itemState, optionBlock, missingCapability, capabilityPending, unmetRequires, formatValue, describeRequires, getSections, getItem } from '../lib/schema.js';
+import { comboFromEvent, isUsableCombo, sameCombo, splitCombo } from '../lib/hotkeys.js';
 import { Badge, IconButton, Kbd } from './ui.js';
 import { Icon } from './icon.js';
 import { Switch, Slider, Segmented, TextField } from './form.js';
@@ -196,13 +196,25 @@ function singleKeyHotkey(code, getValue) {
   return null;
 }
 
-/** Returns the label of another shortcut already using `combo`, or null. */
+/**
+ * Returns the label of another shortcut already using `combo`, or null. A key alone (F5,
+ * Home...) cannot also play: the shortcut would take it from the game, so a key of the game
+ * ("keyboard.bindings") counts too, as the key editor does the other way round.
+ */
 export function hotkeyConflict(combo, ownKey, getValue) {
   for (const section of getSections()) {
     for (const group of section.groups) {
       for (const other of group.items) {
         if (other.type === 'hotkey' && other.key !== ownKey && sameCombo(getValue(other.key), combo)) return pick(other.label);
       }
+    }
+  }
+  const keys = getItem('keyboard.bindings');
+  const bindings = getValue('keyboard.bindings');
+  if (keys && bindings && typeof bindings === 'object' && splitCombo(combo).length === 1) {
+    for (const action of Object.keys(bindings)) {
+      const code = bindings[action];
+      if (typeof code === 'string' && code && code.toLowerCase() === combo.toLowerCase()) return `${pick(keys.label)} · ${t(`bind.${action}`)}`;
     }
   }
   return null;
@@ -228,6 +240,7 @@ export function SettingItem({ item, value, onChange, onReset, system, getValue, 
   const rowRef = useRef(null);
   const [preview, setPreview] = useState(null);
   const lastSent = useRef(0);
+  const lastInput = useRef(0);
   const state = itemState(item, system, getValue);
   const disabled = readOnly || !state.editable;
   const isDefault = sameValue(value, item.default);
@@ -235,7 +248,8 @@ export function SettingItem({ item, value, onChange, onReset, system, getValue, 
   const help = item.help ? pick(item.help) : '';
 
   useEffect(() => {
-    setPreview(null);
+    // (a live value echoed during the gesture does not pull the figure back)
+    if (Date.now() - lastInput.current >= 400) setPreview(null);
   }, [value]);
 
   useEffect(() => {
@@ -301,6 +315,7 @@ export function SettingItem({ item, value, onChange, onReset, system, getValue, 
         valueText=${(v) => formatValue(item, snap(item, v))}
         onInput=${(v) => {
           const clean = snap(item, v);
+          lastInput.current = Date.now();
           setPreview(clean);
           // Live settings follow the gesture (throttled); the others wait for the release.
           if (item.live && Date.now() - lastSent.current > 140) {

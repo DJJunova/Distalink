@@ -36,6 +36,11 @@ constexpr int64_t kProvisionTimeoutMs = 90 * 1000;
 constexpr int64_t kAnswerTimeoutMs = 30 * 1000;
 constexpr int64_t kConnectTimeoutMs = 25 * 1000;
 constexpr int64_t kSilenceTimeoutMs = 8 * 1000;
+// No new picture for this long (from the start, or since the last one): a
+// keyframe is asked for; for the longer one, the session is ended rather than
+// left on a black screen (the sound alone keeps the silence watch above content).
+constexpr int64_t kPictureNudgeMs = 3 * 1000;
+constexpr int64_t kNoPictureTimeoutMs = 20 * 1000;
 // What the session asks the console for when the profile leaves the bitrate on
 // "automatic" (the console's own choice stays the limit).
 constexpr uint64_t kDefaultRembBps = 30'000'000;
@@ -196,19 +201,39 @@ std::string MessageText(const rtc::message_variant &message)
 	return text;
 }
 
+// The network library throws from send() when the channel closed after the
+// check (its threads close it while ours are sending), or for a message above
+// the peer's size limit: neither may end the program from the pump or the
+// controller thread, which have nothing above them to catch it.
 bool SendText(const std::shared_ptr<rtc::DataChannel> &channel, const std::string &text)
 {
 	if(!channel || !channel->isOpen())
 		return false;
 	// Every client sends its messages as bytes (UTF-8), never as text frames.
-	return channel->send(reinterpret_cast<const std::byte *>(text.data()), text.size());
+	try
+	{
+		return channel->send(reinterpret_cast<const std::byte *>(text.data()), text.size());
+	}
+	catch(const std::exception &e)
+	{
+		LogInfo("xbox", "A message could not be sent: {}", e.what());
+		return false;
+	}
 }
 
 bool SendBytes(const std::shared_ptr<rtc::DataChannel> &channel, const std::vector<uint8_t> &bytes)
 {
 	if(!channel || !channel->isOpen())
 		return false;
-	return channel->send(reinterpret_cast<const std::byte *>(bytes.data()), bytes.size());
+	// (no log: the controls go out hundreds of times a second while a session closes)
+	try
+	{
+		return channel->send(reinterpret_cast<const std::byte *>(bytes.data()), bytes.size());
+	}
+	catch(const std::exception &)
+	{
+		return false;
+	}
 }
 
 uint32_t RandomSsrc()
@@ -224,11 +249,21 @@ uint32_t RandomSsrc()
 /// and the threads, so a stop never pulls it from under a callback.
 struct XboxSession::Link : std::enable_shared_from_this<XboxSession::Link>
 {
-	Link(XboxSession *owner, uint64_t generation, StreamRequest request) : owner(owner), generation(generation), request(std::move(request)) {}
+	Link(XboxSession *owner, uint64_t generation, StreamRequest request)
+		: owner(owner), generation(generation), request(std::move(request)), device(owner->device_), renderer(owner->renderer_),
+		  audioOut(owner->audio_), inputHub(owner->input_)
+	{
+	}
 
 	XboxSession *owner;
 	const uint64_t generation;
 	const StreamRequest request;
+	// What the threads use of the application, copied here: a control thread left
+	// to finish on its own (application exit) never reads the session object again.
+	D3DDevice *const device;
+	Renderer *const renderer;
+	AudioOutput *const audioOut;
+	InputHub *const inputHub;
 	const int64_t startMs = SteadyMs();
 	double Now() const { return static_cast<double>(SteadyMs() - startMs); }
 
@@ -249,6 +284,10 @@ struct XboxSession::Link : std::enable_shared_from_this<XboxSession::Link>
 	std::atomic<bool> broken{ false };
 	std::atomic<bool> handshaken{ false };
 	std::atomic<bool> live{ false };
+	/// The control channel's first messages went out (see GreetControl).
+	std::atomic<bool> controlGreeted{ false };
+	/// The console warned that the player is idle: a keep-alive now.
+	std::atomic<bool> keepaliveNow{ false };
 	std::string endCode;
 	std::string endMessage;
 
@@ -257,6 +296,9 @@ struct XboxSession::Link : std::enable_shared_from_this<XboxSession::Link>
 	std::unique_ptr<OpusReceiver> audioRx;
 	VideoDecoder decoder;
 	std::atomic<bool> audioOpen{ false };
+	// Held by the sound's sink while it checks the halt and plays; CloseMedia passes
+	// through it (as the decoder's own lock does for the picture).
+	std::mutex audioSinkMutex;
 	std::atomic<int64_t> lastMediaMs{ 0 };
 	std::atomic<uint32_t> videoSsrc{ 0 };
 	std::atomic<uint32_t> audioSsrc{ 0 };
@@ -271,6 +313,8 @@ struct XboxSession::Link : std::enable_shared_from_this<XboxSession::Link>
 	XboxInputEncoder encoder;
 	XboxPad pad;
 	bool padSent = false;
+	/// The input channel's first packet went out: the controls only follow it.
+	bool inputGreeted = false;
 	int64_t lastInputMs = 0;
 	std::vector<XboxFrameTiming> timings;
 	// rumble: on until, next start, starts left
@@ -297,6 +341,8 @@ struct XboxSession::Link : std::enable_shared_from_this<XboxSession::Link>
 				task(*self);
 		});
 	}
+	// The flags the control thread waits on change under the mutex: one set between
+	// its check and its wait would otherwise go unnoticed until the wait times out.
 	void End(const std::string &code, const std::string &text)
 	{
 		{
@@ -306,8 +352,17 @@ struct XboxSession::Link : std::enable_shared_from_this<XboxSession::Link>
 				endCode = code;
 				endMessage = text;
 			}
+			broken = true;
 		}
-		broken = true;
+		wake.notify_all();
+	}
+	/// Asks the threads to stop.
+	void Halt()
+	{
+		{
+			std::lock_guard lock(mutex);
+			stop = true;
+		}
 		wake.notify_all();
 	}
 	bool Wait(int64_t ms)
@@ -317,17 +372,67 @@ struct XboxSession::Link : std::enable_shared_from_this<XboxSession::Link>
 	}
 	bool Halted() const { return stop.load() || broken.load(); }
 
-	void SendInput(const std::vector<XboxPad> &pads)
+	/// The picture and the sound stop here, once the session is halted: the
+	/// connection is closed (its threads stop calling back) and so is the decoder;
+	/// once this returns, no picture or sound of this session reaches the renderer
+	/// or the sound output. Any thread, as often as needed.
+	void CloseMedia()
 	{
-		std::vector<uint8_t> packet;
+		std::shared_ptr<rtc::PeerConnection> peer;
 		{
-			std::lock_guard lock(inputMutex);
-			if(!live.load())
-				return;
-			packet = encoder.Report(Now(), pads, timings);
-			timings.clear();
-			lastInputMs = SteadyMs();
+			std::lock_guard lock(mutex);
+			peer = pc;
 		}
+		if(peer)
+		{
+			try
+			{
+				peer->close();
+			}
+			catch(const std::exception &)
+			{
+			}
+		}
+		// (waits for a picture being decoded: after it, Submit hands nothing on)
+		decoder.Close();
+		// (and for a sound packet being played: any later one sees the halt)
+		{
+			std::lock_guard sink(audioSinkMutex);
+		}
+	}
+
+	// Each channel opens on its own acknowledgement: the first messages of the
+	// control and input channels go out once the message channel has shaken hands
+	// and that channel is open, whichever comes last (both sides call these).
+	void GreetControl()
+	{
+		if(!handshaken.load() || !control || !control->isOpen() || controlGreeted.exchange(true))
+			return;
+		SendText(control, JsonDump({ { "message", "authorizationRequest" }, { "accessKey", kAccessKey } }));
+		SendText(control, JsonDump({ { "message", "gamepadChanged" }, { "gamepadIndex", 0 }, { "wasAdded", true } }));
+	}
+	void GreetInput()
+	{
+		if(!handshaken.load() || !input || !input->isOpen())
+			return;
+		std::lock_guard lock(inputMutex);
+		if(inputGreeted)
+			return;
+		inputGreeted = true;
+		SendBytes(input, encoder.ClientMetadata(Now(), 1));
+	}
+
+	/// One report of the controls: the pad as it is now, with the pictures'
+	/// timings. Numbered and sent under one lock, so the reports reach the console
+	/// in their order and none carries an older pad than the one before it.
+	void SendInput()
+	{
+		std::lock_guard lock(inputMutex);
+		if(!live.load() || !inputGreeted || Halted())
+			return;
+		const std::vector<uint8_t> packet = encoder.Report(Now(), { pad }, timings);
+		timings.clear();
+		lastInputMs = SteadyMs();
 		SendBytes(input, packet);
 	}
 };
@@ -380,6 +485,10 @@ void XboxSession::Start(StreamRequest request)
 	if(Active())
 		Abort();
 	request_ = std::move(request);
+	// A session of ours still ending on this console (its polite ending ran late)
+	// must not put it to sleep under the new one.
+	if(auto previous = previous_.lock(); previous && previous->request.xbox.serverId == request_.xbox.serverId)
+		previous->sleepConsole = false;
 	errorCode_.clear();
 	errorMessage_.clear();
 	errorCanRetry_ = false;
@@ -408,7 +517,32 @@ void XboxSession::Start(StreamRequest request)
 			request_.xbox.wake ? ", waking it first" : "");
 	if(control_.joinable())
 		control_.detach();
-	control_ = std::thread([this, link] { ControlMain(link); });
+	control_ = std::thread([this, link] {
+		try
+		{
+			ControlMain(link);
+		}
+		catch(const std::exception &e)
+		{
+			// Last resort (nothing there is expected to throw): the session ends with
+			// an error, not the whole program. The pump is stopped and joined first:
+			// a thread still joinable when the link goes would end the program too.
+			LogError("xbox", "The session's control thread failed: {}", e.what());
+			link->End("failed", Tr("La session Xbox s'est arrêtée sur une erreur inattendue.", "The Xbox session stopped on an unexpected error."));
+			if(link->pump.joinable())
+				link->pump.join();
+			link->CloseMedia();
+			std::string code, message;
+			{
+				std::lock_guard lock(link->mutex);
+				code = link->stop.load() ? std::string() : link->endCode;
+				message = link->endMessage;
+			}
+			link->finished = true;
+			const uint64_t generation = link->generation;
+			link->Post([generation, code, message](XboxSession &self) { self.OnEnded(generation, code, message); });
+		}
+	});
 	Changed();
 }
 
@@ -417,8 +551,7 @@ void XboxSession::Stop(bool sleepConsole)
 	if(!link_ || phase_ == StreamPhase::Idle || phase_ == StreamPhase::Error)
 		return;
 	link_->sleepConsole = sleepConsole;
-	link_->stop = true;
-	link_->wake.notify_all();
+	link_->Halt();
 	if(phase_ != StreamPhase::Ending)
 	{
 		if(phase_ == StreamPhase::Streaming && callbacks_.streaming)
@@ -436,17 +569,28 @@ void XboxSession::ReleaseOutputs()
 	audio_->Close();
 	input_->SetStateSink(nullptr);
 	input_->StopFeedback();
+	// (the console's keyboard belonged to the session too)
+	keyboardOpen_ = false;
+	keyboardText_.clear();
 }
 
 void XboxSession::Abort()
 {
 	if(!link_)
 		return;
+	// Its threads are told first, so none of them starts anything (a vibration, a
+	// picture) once the outputs are given back below; the connection and the
+	// decoder close now, not after the servers are told, as the next session may
+	// take the renderer and the sound at once. An aborted session never puts the
+	// console to sleep: another one follows.
+	link_->sleepConsole = false;
+	link_->Halt();
+	link_->CloseMedia();
 	ReleaseOutputs();
-	link_->stop = true;
-	link_->wake.notify_all();
 	const bool wasStreaming = phase_ == StreamPhase::Streaming;
 	input_->SetStateSink(nullptr);
+	Summarize();
+	previous_ = link_;
 	link_.reset();
 	if(control_.joinable())
 		control_.detach();
@@ -462,16 +606,19 @@ void XboxSession::Shutdown()
 	std::shared_ptr<Link> link = link_;
 	if(link)
 	{
-		link->stop = true;
-		link->wake.notify_all();
+		link->Halt();
+		// The picture and the sound stop now: if the control thread is left to finish
+		// on its own below, nothing of this session reaches the renderer or the sound
+		// the application is about to destroy.
+		link->CloseMedia();
 	}
 	ReleaseOutputs();
 	link_.reset();
 	if(control_.joinable())
 	{
-		// The polite ending (the server told, the connection closed) takes a moment:
-		// waited for, a little, so the console is not left with a session that
-		// only expires later.
+		// The polite ending (the server told; the connection is closed already) takes
+		// a moment: waited for, a little, so the console is not left with a session
+		// that only expires later.
 		for(int i = 0; i < 40 && link && !link->finished.load(); i++)
 			Sleep(50);
 		if(link && link->finished.load())
@@ -529,7 +676,7 @@ void XboxSession::OnLive(uint64_t generation)
 			link->pad = pad;
 			link->padSent = true;
 		}
-		link->SendInput({ pad });
+		link->SendInput();
 	});
 	SetPhase(StreamPhase::Streaming);
 	LogInfo("xbox", "Streaming");
@@ -550,28 +697,35 @@ void XboxSession::LogFigures() const
 			link_->audioRx ? link_->audioRx->Packets() : 0, link_->audioRx ? link_->audioRx->Lost() : 0, render.fps);
 }
 
+void XboxSession::Summarize()
+{
+	// The summary of a session that showed something, once: every way a session
+	// ends comes through here (the control thread's report, an abort, an ending
+	// that ran late).
+	if(streamingSinceMs_ == 0 || !callbacks_.summary)
+		return;
+	SessionSummary summary;
+	summary.valid = true;
+	summary.startedAtMs = startedAtEpochMs_;
+	summary.durationSec = static_cast<int>((SteadyMs() - streamingSinceMs_) / 1000);
+	summary.profileName = request_.profileName;
+	if(statSamples_ > 0)
+	{
+		summary.avgLatencyMs = sumLatencyMs_ / statSamples_;
+		summary.lossPct = sumLossPct_ / statSamples_;
+		summary.avgBitrateMbps = sumBitrateMbps_ / statSamples_;
+	}
+	streamingSinceMs_ = 0;
+	callbacks_.summary(request_.console.id, summary);
+}
+
 void XboxSession::OnEnded(uint64_t generation, const std::string &code, const std::string &message)
 {
 	if(!link_ || link_->generation != generation)
 		return;
 	const StreamPhase phase = phase_;
 	LogFigures();
-	// The summary of a session that showed something.
-	if(streamingSinceMs_ != 0 && callbacks_.summary)
-	{
-		SessionSummary summary;
-		summary.valid = true;
-		summary.startedAtMs = startedAtEpochMs_;
-		summary.durationSec = static_cast<int>((SteadyMs() - streamingSinceMs_) / 1000);
-		summary.profileName = request_.profileName;
-		if(statSamples_ > 0)
-		{
-			summary.avgLatencyMs = sumLatencyMs_ / statSamples_;
-			summary.lossPct = sumLossPct_ / statSamples_;
-			summary.avgBitrateMbps = sumBitrateMbps_ / statSamples_;
-		}
-		callbacks_.summary(request_.console.id, summary);
-	}
+	Summarize();
 	if(phase == StreamPhase::Ending || code.empty())
 	{
 		Finish();
@@ -584,7 +738,11 @@ void XboxSession::OnEnded(uint64_t generation, const std::string &code, const st
 void XboxSession::Finish()
 {
 	const bool wasStreaming = phase_ == StreamPhase::Streaming;
+	// (closed by the control thread already, unless its polite ending ran late)
+	if(link_)
+		link_->CloseMedia();
 	ReleaseOutputs();
+	previous_ = link_;
 	link_.reset();
 	SetPhase(StreamPhase::Idle);
 	LogInfo("xbox", "Session ended");
@@ -652,6 +810,7 @@ void XboxSession::Tick()
 	if(phase_ == StreamPhase::Ending && endingSinceMs_ != 0 && now - endingSinceMs_ > 8000)
 	{
 		// The server did not answer the polite ending in time: the session is over anyway.
+		Summarize();
 		Finish();
 		return;
 	}
@@ -857,6 +1016,13 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 					link->End("failed", Tr("La session a été refusée par les serveurs Xbox.", "The session was refused by the Xbox servers."));
 					break;
 				}
+				// The account's token refused: asking again until the deadline would only
+				// end as "the console did not answer".
+				if(state.status == 401 || state.status == 403)
+				{
+					authFailure(state);
+					break;
+				}
 				if(!link->Wait(1000))
 					break;
 				continue;
@@ -873,7 +1039,16 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 				// The server wants proof of the account once more (a short-lived token).
 				std::string token, error;
 				if(XboxAccount::TransferToken(target.refreshToken, token, error))
-					gssv("POST", sessionPath + "/connect", JsonDump({ { "userToken", token } }));
+				{
+					const HttpsResponse connected = gssv("POST", sessionPath + "/connect", JsonDump({ { "userToken", token } }));
+					if(connected.status == 401 || connected.status == 403)
+					{
+						authFailure(connected);
+						break;
+					}
+					if(!connected.Ok())
+						LogWarn("xbox", "The streaming servers did not take the account's proof: {}", describe(connected));
+				}
 				else
 					LogWarn("xbox", "The transfer token could not be obtained: {}", error);
 			}
@@ -922,7 +1097,9 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 		const HttpsResponse config = gssv("GET", sessionPath + "/configuration", {});
 		if(config.Ok())
 		{
-			const json details = json::parse(config.body, nullptr, false).value("serverDetails", json::object());
+			// (JsonValue: a body that is not an object, even with a success status, must
+			// not throw out of this thread)
+			const json details = JsonValue<json>(json::parse(config.body, nullptr, false), "serverDetails", json::object());
 			for(const auto &[address, port] : { std::pair{ "ipAddress", "port" }, std::pair{ "ipV4Address", "ipV4Port" }, std::pair{ "ipV6Address", "ipV6Port" } })
 			{
 				const std::string ip = JsonString(details, address);
@@ -935,7 +1112,11 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 				}
 			}
 		}
-
+	}
+	// (told to stop during that call: nothing more is built, as the application may
+	// be closing and its renderer and sound going away)
+	if(provisioned && !link->Halted())
+	{
 		rtc::Configuration config2;
 		config2.iceServers.emplace_back("stun:stun.l.google.com:19302");
 		config2.disableAutoNegotiation = true;
@@ -1027,13 +1208,17 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 
 		// ---- the picture: RTP to access units to the decoder
 		const bool hardware = request.hardwareDecode;
-		Renderer *renderer = renderer_;
-		if(!link->decoder.Open(false, hardware, device_, [renderer](AVFrame *frame) { renderer->SubmitFrame(frame); }))
+		Renderer *renderer = link->renderer;
+		// (not once halted: the graphics device may be being rebuilt, and CloseMedia
+		// may already have run)
+		if(!link->Halted() && !link->decoder.Open(false, hardware, link->device, [renderer](AVFrame *frame) { renderer->SubmitFrame(frame); }))
 			link->End("decoder", Tr("Le décodeur vidéo n'a pas pu démarrer.", "The video decoder could not start."));
 		link->videoRx = std::make_unique<H264Receiver>(H264Receiver::Callbacks{
 				[weak](const uint8_t *data, size_t size, uint32_t timestamp, int64_t arrivalMs, bool) {
 					auto l = weak.lock();
-					if(!l)
+					// (a session being stopped shows nothing more: the renderer may already
+					// be the next session's)
+					if(!l || l->Halted())
 						return;
 					const int64_t submitted = SteadyMs();
 					l->decoder.Submit(data, size);
@@ -1097,10 +1282,14 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 		});
 
 		// ---- the sound
-		AudioOutput *audioOut = audio_;
+		AudioOutput *audioOut = link->audioOut;
 		link->audioRx = std::make_unique<OpusReceiver>([weak, audioOut](const int16_t *pcm, size_t frames, int channels, int rate) {
 			auto l = weak.lock();
-			if(!l || l->request.disableAudio)
+			if(!l)
+				return;
+			// (nor plays anything: the sound may already be the next session's)
+			std::lock_guard sink(l->audioSinkMutex);
+			if(l->request.disableAudio || l->Halted())
 				return;
 			if(!l->audioOpen.exchange(true))
 				audioOut->Open(static_cast<uint32_t>(channels), static_cast<uint32_t>(rate));
@@ -1127,6 +1316,15 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 			if(auto l = weak.lock())
 				SendText(l->message, JsonDump({ { "type", "Handshake" }, { "version", "messageV1" }, { "id", XboxApi::NewUuid() }, { "cv", "" } }));
 		});
+		// (opened after the handshake: their first messages go out then)
+		link->control->onOpen([weak] {
+			if(auto l = weak.lock())
+				l->GreetControl();
+		});
+		link->input->onOpen([weak] {
+			if(auto l = weak.lock())
+				l->GreetInput();
+		});
 		link->message->onMessage([weak](rtc::message_variant data) {
 			auto l = weak.lock();
 			if(!l)
@@ -1138,12 +1336,9 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 				if(l->handshaken.exchange(true))
 					return;
 				LogInfo("xbox", "Handshake done");
-				SendText(l->control, JsonDump({ { "message", "authorizationRequest" }, { "accessKey", kAccessKey } }));
-				SendText(l->control, JsonDump({ { "message", "gamepadChanged" }, { "gamepadIndex", 0 }, { "wasAdded", true } }));
-				{
-					std::lock_guard lock(l->inputMutex);
-					SendBytes(l->input, l->encoder.ClientMetadata(l->Now(), 1));
-				}
+				// (each goes out now if its channel is open, else when it opens)
+				l->GreetControl();
+				l->GreetInput();
 				// 10: the console hands its on-screen keyboard to this PC.
 				const json systemUis = l->request.xbox.keyboard ? json::array({ 10 }) : json::array();
 				SendText(l->message, MessageEnvelope("/streaming/systemUi/configuration", { { "version", json::array({ 0, 1, 0 }) }, { "systemUis", systemUis } }));
@@ -1157,7 +1352,10 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 				SendText(l->message, MessageEnvelope("/streaming/characteristics/dimensionschanged",
 											 { { "horizontal", w }, { "vertical", h }, { "preferredWidth", w }, { "preferredHeight", h }, { "safeAreaLeft", 0 },
 													 { "safeAreaTop", 0 }, { "safeAreaRight", w }, { "safeAreaBottom", h }, { "supportsCustomResolution", true } }));
-				l->live = true;
+				{
+					std::lock_guard lock(l->mutex);
+					l->live = true;
+				}
 				l->wake.notify_all();
 				l->Post([gen = l->generation](XboxSession &self) { self.OnLive(gen); });
 				return;
@@ -1173,7 +1371,8 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 				if(reason == "WarningForBeingIdle")
 				{
 					LogInfo("xbox", "The console warns about idleness: keeping the session alive");
-					l->wake.notify_all();
+					// (the keep-alive loop sends one at its next turn, within a second)
+					l->keepaliveNow = true;
 					return;
 				}
 				LogInfo("xbox", "The console ends the session ({})", reason);
@@ -1215,7 +1414,17 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 			l->rumbleNextAtMs = SteadyMs();
 		});
 
-		pc->setLocalDescription(rtc::Description::Type::Offer);
+		// (the network library throws when it cannot start its transport, e.g. no
+		// socket available: the session ends with the message below, not the program)
+		try
+		{
+			pc->setLocalDescription(rtc::Description::Type::Offer);
+		}
+		catch(const std::exception &e)
+		{
+			LogWarn("xbox", "The offer could not be made: {}", e.what());
+			link->End("failed", Tr("La connexion n'a pas pu être préparée.", "The connection could not be prepared."));
+		}
 		{
 			std::unique_lock lock(link->mutex);
 			link->wake.wait_for(lock, std::chrono::seconds(5), [&] { return !link->offer.empty() || link->Halted(); });
@@ -1387,14 +1596,34 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 	if(link->live.load() && !link->Halted())
 	{
 		// The pump: controls heartbeat, frame timings, rumble, receiver reports, loss timers.
-		link->pump = std::thread([weak, input = input_, bitrate = request.bitrateKbps] {
+		link->pump = std::thread([weak, input = link->inputHub, bitrate = request.bitrateKbps] {
 			SetThreadDescription(GetCurrentThread(), L"Distalink Xbox pump");
 			int64_t lastReport = 0;
+			// (the receiver reports: what was lost since the previous one)
+			uint64_t reportedExpected = 0;
+			uint64_t reportedLost = 0;
+			// (the picture watch: when the decoder last delivered a new picture)
+			uint64_t decodedSeen = 0;
+			int64_t pictureAtMs = SteadyMs();
+			int64_t nudgedAtMs = 0;
 			while(true)
 			{
 				auto l = weak.lock();
 				if(!l || l->Halted())
+				{
+					// A vibration in progress stops with the session: the motors would
+					// otherwise only stop once the servers have been told, seconds later.
+					if(l)
+					{
+						std::lock_guard lock(l->rumbleMutex);
+						if(l->rumbling)
+						{
+							input->Rumble(0, 0);
+							l->rumbling = false;
+						}
+					}
 					break;
+				}
 				const int64_t now = SteadyMs();
 				l->videoRx->Tick(now);
 				bool heartbeat = false;
@@ -1403,14 +1632,7 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 					heartbeat = now - l->lastInputMs >= kInputHeartbeatMs || l->timings.size() >= 5;
 				}
 				if(heartbeat)
-				{
-					XboxPad pad;
-					{
-						std::lock_guard lock(l->inputMutex);
-						pad = l->pad;
-					}
-					l->SendInput({ pad });
-				}
+					l->SendInput();
 				{
 					std::lock_guard lock(l->rumbleMutex);
 					if(l->rumbleNextAtMs != 0 && now >= l->rumbleNextAtMs)
@@ -1435,8 +1657,17 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 					{
 						const int64_t srAt = l->lastSrAtMs.load();
 						const uint32_t dlsr = srAt ? static_cast<uint32_t>((now - srAt) * 65536 / 1000) : 0;
-						std::vector<uint8_t> packet = rtp::ReceiverReport(l->ourVideoSsrc, video, 0, static_cast<uint32_t>(stats.lost),
-								stats.highestSequence, static_cast<uint32_t>(stats.jitterMs * 90.0), l->lastSr.load(), dlsr);
+						// The share lost since the previous report, in 256ths (RFC 3550 A.3): a
+						// sender that adapts its rate to the reports has to see the losses.
+						const uint64_t expectedDelta = stats.expected - std::min(stats.expected, reportedExpected);
+						const uint64_t lostDelta = stats.lost - std::min(stats.lost, reportedLost);
+						reportedExpected = stats.expected;
+						reportedLost = stats.lost;
+						const uint8_t fractionLost = expectedDelta > 0 ? static_cast<uint8_t>(std::min<uint64_t>(255, lostDelta * 256 / expectedDelta)) : 0;
+						// (the cumulative count is a signed 24-bit field)
+						std::vector<uint8_t> packet = rtp::ReceiverReport(l->ourVideoSsrc, video, fractionLost,
+								static_cast<uint32_t>(std::min<uint64_t>(stats.lost, 0x7FFFFF)), stats.highestSequence,
+								static_cast<uint32_t>(stats.jitterMs * 90.0), l->lastSr.load(), dlsr);
 						const uint64_t bps = bitrate > 0 ? static_cast<uint64_t>(bitrate) * 1000 : kDefaultRembBps;
 						const std::vector<uint8_t> remb = rtp::Remb(l->ourVideoSsrc, video, bps);
 						packet.insert(packet.end(), remb.begin(), remb.end());
@@ -1452,6 +1683,22 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 					const int64_t lastMedia = l->lastMediaMs.load();
 					if(lastMedia != 0 && now - lastMedia > kSilenceTimeoutMs)
 						l->End("lost", Tr("La console n'envoie plus rien : la connexion a été perdue.", "The console sends nothing any more: the connection was lost."));
+					// No new picture (none at all yet, packets that never make one, or the
+					// sound alone still coming): a keyframe is asked for now and then, and
+					// after a long while the session ends instead of staying on a black screen.
+					const uint64_t decoded = l->decoder.DecodedFrames();
+					if(decoded != decodedSeen)
+					{
+						decodedSeen = decoded;
+						pictureAtMs = now;
+					}
+					else if(!l->request.disableVideo && now - pictureAtMs > kNoPictureTimeoutMs)
+						l->End("lost", Tr("La console n'envoie pas d'image : la session a été arrêtée.", "The console sends no picture: the session was stopped."));
+					else if(!l->request.disableVideo && now - pictureAtMs > kPictureNudgeMs && now - nudgedAtMs > kPictureNudgeMs)
+					{
+						nudgedAtMs = now;
+						l->videoRx->RequestKeyframe(now);
+					}
 				}
 				l.reset();
 				Sleep(4);
@@ -1465,19 +1712,27 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 			link->Wait(1000);
 			if(link->Halted())
 				break;
-			if(SteadyMs() - lastKeepalive >= kKeepaliveMs)
+			// (at once when the console warned that the player is idle)
+			const bool asked = link->keepaliveNow.exchange(false);
+			if(asked || SteadyMs() - lastKeepalive >= kKeepaliveMs)
 			{
 				lastKeepalive = SteadyMs();
 				const HttpsResponse alive = gssv("POST", sessionPath + "/keepalive", "{}");
 				if(alive.status == 404)
 					link->End("console", Tr("La session a pris fin sur les serveurs Xbox.", "The session ended on the Xbox servers."));
+				// (anything else refused is at least said: the session's token may have run out)
+				else if(!alive.Ok())
+					LogWarn("xbox", "The keep-alive was not accepted: {}", describe(alive));
 			}
 		}
 	}
 
-	// ---- 6. the end: the server told, the console put to sleep if asked, all closed
+	// ---- 6. the end: all closed, the server told, the console put to sleep if asked
 	if(link->pump.joinable())
 		link->pump.join();
+	// (before the calls below, which can take seconds: nothing of this session may
+	// reach the renderer or the sound meanwhile, they may be the next session's)
+	link->CloseMedia();
 	if(!sessionPath.empty())
 		gssv("DELETE", sessionPath, {}, 5000);
 	if(link->sleepConsole.load() && !target.webToken.empty())
@@ -1486,22 +1741,6 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 		if(!XboxApi::Command(target.webToken, target.serverId, "Power", "TurnOff", error))
 			LogWarn("xbox", "The turn-off command failed: {}", error);
 	}
-	std::shared_ptr<rtc::PeerConnection> pc;
-	{
-		std::lock_guard lock(link->mutex);
-		pc = link->pc;
-	}
-	if(pc)
-	{
-		try
-		{
-			pc->close();
-		}
-		catch(const std::exception &)
-		{
-		}
-	}
-	link->decoder.Close();
 	std::string code, message;
 	{
 		std::lock_guard lock(link->mutex);

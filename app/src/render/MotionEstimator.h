@@ -89,6 +89,9 @@ public:
 	Field LastField() const { return field_; }
 
 	bool Init(ID3D11Device *device, ID3D11DeviceContext *context);
+	/// Frees everything Init and Estimate created (shaders, surfaces, read-backs):
+	/// Ready() is false until Init is called again, and every Result and Field
+	/// handed out before points to freed textures.
 	void Release();
 	bool Ready() const { return ready_; }
 	/// Forgets the previous picture: the next result reports a reset.

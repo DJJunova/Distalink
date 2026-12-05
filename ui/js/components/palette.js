@@ -57,7 +57,7 @@ function buildEntries(state) {
       run: () => {
         if (action.kind === 'pair') navigate(href('pair', cons.id));
         else if (action.kind === 'retry') { navigate(href('consoles')); scanConsoles(); }
-        else startStream(cons.id);
+        else startStream(cons.id, action.kind === 'wake' ? { wake: true } : undefined);
       },
     });
     if (cons.registered && cons.status === 'standby') {
@@ -133,6 +133,7 @@ export function CommandPalette() {
     if (entry) entry.run();
   };
 
+  // (Home and End are left to the text being typed: they move the caret)
   const onKeyDown = (e) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -140,12 +141,6 @@ export function CommandPalette() {
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setIndex(results.length ? (active - 1 + results.length) % results.length : 0);
-    } else if (e.key === 'Home' && results.length) {
-      e.preventDefault();
-      setIndex(0);
-    } else if (e.key === 'End' && results.length) {
-      e.preventDefault();
-      setIndex(results.length - 1);
     } else if (e.key === 'Enter') {
       e.preventDefault();
       runEntry(results[active]);

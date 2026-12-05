@@ -71,6 +71,8 @@ private:
 	void Fail(const std::string &code, const std::string &message, bool canRetry);
 	void OnLive(uint64_t generation);
 	void OnEnded(uint64_t generation, const std::string &code, const std::string &message);
+	/// The session summary, once per session that showed something.
+	void Summarize();
 	void Finish();
 	void EmitStats(int64_t now);
 	void LogFigures() const;
@@ -114,6 +116,9 @@ private:
 
 	/// The session in progress (shared with its threads, which may outlive a stop).
 	std::shared_ptr<Link> link_;
+	/// The one before, while its control thread still ends it: a new session on the
+	/// same console cancels the sleep it may still be about to ask for.
+	std::weak_ptr<Link> previous_;
 	std::thread control_;
 };
 

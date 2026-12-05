@@ -71,9 +71,16 @@ struct ConsoleEntry
 	std::string runningAppTitleId;
 	bool seenOnLan = false;
 	bool seenByHost = false;
+	/// The pretend console of development runs: never written to the file.
+	bool transient = false;
+	/// The pairing keys (and login passcode) as saved, when Windows could not
+	/// decrypt them at start-up: written back as they are, so a passing failure (or
+	/// a profile restored later) does not lose the pairing for good.
+	std::string unreadableAuth;
+	std::string unreadablePin;
 
 	bool Placeholder() const { return id.rfind("manual-", 0) == 0; }
-	bool Persistent() const { return registered || manual || hidden || xbox; }
+	bool Persistent() const { return registered || manual || hidden || xbox || !unreadableAuth.empty(); }
 	std::string RegistKeyText() const;
 };
 
@@ -84,7 +91,8 @@ class ConsoleStore
 {
 public:
 	void Load(const std::filesystem::path &file);
-	void Flush();
+	/// force: also during the wait that follows a failed write (when closing).
+	void Flush(bool force = false);
 	void MarkDirty() { dirty_ = true; }
 	/// The list is there and could not be read: nothing is written over it this run.
 	bool ReadFailed() const { return readFailed_; }
@@ -124,6 +132,10 @@ private:
 	std::vector<ConsoleEntry> consoles_;
 	bool dirty_ = false;
 	bool readFailed_ = false;
+	/// After a failed write: when the next one is tried (SteadyMs), and how many
+	/// failed in a row (the wait doubles, up to a minute).
+	int64_t retryAtMs_ = 0;
+	int failedWrites_ = 0;
 };
 
 const char *ConsoleStatusName(ConsoleStatus status);

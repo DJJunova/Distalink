@@ -340,6 +340,8 @@ void MotionEstimator::ReleaseSurfaces()
 		readback = {};
 	summaryStaging_.reset();
 	settled_ = nullptr;
+	// (the last field points into the surfaces just freed: it must never be handed out again)
+	field_ = {};
 	width_ = height_ = 0;
 	havePrevious_ = false;
 }

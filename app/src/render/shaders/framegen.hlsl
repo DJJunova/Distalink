@@ -4,7 +4,8 @@ cbuffer FrameGenParams : register(b0)
 	float4 outSize;   // same for the picture produced
 	float4 args;      // x: t, y: 1 - t, z: reach of the search (field texels), w: leftover that tells a change of scene
 	float4 args2;     // x: 1 when the motion of the interval before is known, y: debug view, z: lonely, w: zeroCost
-	float4 args3;     // x: agreeLow, y: agreeHigh, z: cubic, w: unused
+	float4 args3;     // x: agreeLow, y: agreeHigh, z: cubic, w: edgeLow
+	float4 args4;     // x: edgeHigh, yzw: unused (same layout as FrameGenerator::Constants)
 };
 
 Texture2D texFlow : register(t0);     // motion of the current picture towards the previous one, in field texels
@@ -288,7 +289,7 @@ float4 PSCompose(VSOut i) : SV_Target
 			pick = v;
 		}
 	}
-	float edge = smoothstep(args3.w, args3.w * 2.667, max(hi.x - lo.x, hi.y - lo.y));
+	float edge = smoothstep(args3.w, args4.x, max(hi.x - lo.x, hi.y - lo.y));
 	float2 f = lerp(mean, pick.xy, edge);
 
 	float2 d = f * fieldSize.zw;

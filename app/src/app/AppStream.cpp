@@ -82,7 +82,10 @@ bool ParseCombo(const std::string &combo, unsigned &virtualKey, unsigned &modifi
 			return true;
 		}
 	}
-	if(lower.size() >= 2 && lower[0] == 'f' && std::all_of(lower.begin() + 1, lower.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))
+	// (two digits at most: "F99999999999" in a hand-edited file must not throw out
+	// of range at every start)
+	if(lower.size() >= 2 && lower.size() <= 3 && lower[0] == 'f'
+			&& std::all_of(lower.begin() + 1, lower.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))
 	{
 		const int number = std::stoi(lower.substr(1));
 		if(number >= 1 && number <= 24)
@@ -279,7 +282,7 @@ bool App::StartStream(const std::string &consoleId, const std::string &profileId
 	request.dualsense = value("stream.dualsense").get<bool>() && console->ps5;
 	request.idrOnFecFailure = value("stream.idrOnFecFailure").get<bool>();
 	request.packetLossMax = value("stream.packetLossMax").get<double>();
-	request.wakeOnConnect = settings_.GetBool("session.wakeOnConnect");
+	request.wakeOnConnect = settings_.GetBool("session.wakeOnConnect") || startWake_;
 	request.wakeTimeoutSec = settings_.GetInt("net.wakeTimeoutSec");
 	request.autoReconnect = settings_.GetBool("net.autoReconnect");
 	request.reconnectAttempts = settings_.GetInt("net.reconnectAttempts");
@@ -308,6 +311,8 @@ bool App::StartStream(const std::string &consoleId, const std::string &profileId
 		return false;
 	}
 
+	// What the user asks now replaces what was waiting (a launch waiting for its PSN
+	// token, the resume after sleep), even when it is refused below.
 	resumeConsoleId_.clear();
 	resumeAtMs_ = 0;
 	const uint64_t launch = ++launchEpoch_;
@@ -347,26 +352,30 @@ bool App::StartStream(const std::string &consoleId, const std::string &profileId
 	}
 
 	// The session token expired: renew it first.
+	LogInfo("psn", "Renewing the PSN session before connecting");
 	const std::string refreshToken = psn_.RefreshToken();
-	ioWorker_.Post([this, launch, refreshToken, request = std::move(request)]() mutable {
+	const std::array<uint8_t, 8> accountId = psn_.AccountId();
+	ioWorker_.Post([this, launch, refreshToken, accountId, request = std::move(request)]() mutable {
 		PsnTokens tokens;
 		std::string error;
-		const bool ok = PsnAccount::Refresh(refreshToken, tokens, error);
-		MainThread::Post([this, launch, refreshToken, ok, tokens, error, request = std::move(request)]() mutable {
-			// The account changed hands meanwhile: these tokens belong to nobody here.
-			const bool sameAccount = psn_.SignedIn() && psn_.RefreshToken() == refreshToken;
-			if(ok && sameAccount)
-			{
-				psn_.ApplyTokens(tokens);
-				PushState({ "psn" });
-			}
-			// Another launch, a stop or a sign-out came in between: this one is void.
-			if(launch != launchEpoch_ || !sameAccount)
+		bool refused = false;
+		const bool ok = PsnAccount::Refresh(refreshToken, tokens, error, &refused);
+		MainThread::Post([this, launch, refreshToken, accountId, ok, refused, tokens, error, request = std::move(request)]() mutable {
+			ApplyPsnRefresh(refreshToken, ok, refused, tokens, error);
+			// Another launch, a stop or a sign-out came in between, or another account
+			// is signed in now: this launch is void. (The account is told apart by its
+			// id: a second click may have renewed the session meanwhile, which changes
+			// the refresh token but not the account.)
+			if(launch != launchEpoch_ || !psn_.SignedIn() || !psn_.HasAccountId() || psn_.AccountId() != accountId)
 				return;
 			if(!ok)
 			{
-				Toast("error", std::string(Tr("La session PlayStation Network a expiré. Reconnecte-toi. ", "The PlayStation Network session expired. Sign in again. "))
-									   + error);
+				WatchHandOverFailed();
+				// (a session refused for good has its own message, from ApplyPsnRefresh)
+				if(!refused)
+					Toast("error", std::string(Tr("Impossible de renouveler la connexion à PlayStation Network. Vérifie la connexion Internet du PC, puis réessaie. ",
+												  "The PlayStation Network session could not be renewed. Check the PC's Internet connection, then try again. "))
+										   + error);
 				return;
 			}
 			request.psnToken = tokens.accessToken;
@@ -374,6 +383,33 @@ bool App::StartStream(const std::string &consoleId, const std::string &profileId
 		});
 	});
 	return true;
+}
+
+void App::ApplyPsnRefresh(const std::string &sentRefreshToken, bool ok, bool refused, const PsnTokens &tokens, const std::string &error)
+{
+	// Signed out, another account, or another renewal already replaced the session
+	// this one renewed: what came back is not kept (it could only be older).
+	if(!psn_.SignedIn() || psn_.RefreshToken() != sentRefreshToken)
+		return;
+	if(ok)
+	{
+		psn_.ApplyTokens(tokens);
+		PushState({ "psn" });
+		return;
+	}
+	if(!refused)
+	{
+		LogWarn("psn", "The PSN session could not be renewed: {}", error);
+		return;
+	}
+	// Expired, revoked, or the password changed: retrying cannot help. The account
+	// id stays (pairing), the session goes, and the interface shows it signed out.
+	LogWarn("psn", "PlayStation Network refused the saved session ({}); signing in again is needed", error);
+	psn_.DropSession();
+	PushState({ "psn" });
+	Toast("error",
+			Tr("Ta connexion à PlayStation Network a expiré : reconnecte-toi (menu PSN en haut de la fenêtre).",
+					"Your PlayStation Network sign-in expired: sign in again (PSN menu at the top of the window)."));
 }
 
 std::string App::PsnTokenForStream()
@@ -388,19 +424,11 @@ std::string App::PsnTokenForStream()
 	ioWorker_.Post([this, refreshToken] {
 		PsnTokens tokens;
 		std::string error;
-		const bool ok = PsnAccount::Refresh(refreshToken, tokens, error);
-		MainThread::Post([this, refreshToken, ok, tokens, error] {
+		bool refused = false;
+		const bool ok = PsnAccount::Refresh(refreshToken, tokens, error, &refused);
+		MainThread::Post([this, refreshToken, ok, refused, tokens, error] {
 			psnRefreshRunning_ = false;
-			if(!ok)
-			{
-				LogWarn("psn", "The PSN session could not be renewed: {}", error);
-				return;
-			}
-			if(psn_.SignedIn() && psn_.RefreshToken() == refreshToken)
-			{
-				psn_.ApplyTokens(tokens);
-				PushState({ "psn" });
-			}
+			ApplyPsnRefresh(refreshToken, ok, refused, tokens, error);
 		});
 	});
 	return {};
@@ -409,6 +437,14 @@ std::string App::PsnTokenForStream()
 void App::LaunchStream(StreamRequest request)
 {
 	compare_ = false;
+	// A stream started over the one under way (a lower profile on an unstable
+	// network, another console): the old one is ended from here, which is no news
+	// for the lookout; on the same console it keeps watching the new stream.
+	if(stream_->Active())
+	{
+		streamEndAsked_ = true;
+		rearmWatch_ = watch_.Armed() && stream_->Request().console.id == request.console.id;
+	}
 	stream_->Start(std::move(request));
 	// (after the start: the rate of the stream asked for is part of it)
 	ApplyRenderConfig();
@@ -431,6 +467,11 @@ void App::OnStreamChanged()
 	}
 	// (not for a session without picture: there is nothing to fill the screen with)
 	// (decided once per session: after a reconnection the window stays as the user left it)
+	if(streaming && !wasStreaming_ && rearmWatch_)
+	{
+		rearmWatch_ = false;
+		SetWatch(true);
+	}
 	if(streaming && !wasStreaming_ && !fullscreenDecided_)
 	{
 		fullscreenDecided_ = true;
@@ -455,7 +496,12 @@ void App::OnStreamChanged()
 	{
 		boost_.End();
 		// (a lookout still set says why the session ended, unless it was ended from here)
+		const bool watched = watch_.Armed();
 		WatchStreamGone();
+		// (the session that was to take the lookout over ended before its picture came:
+		// the stream that was watched is gone for good, which is news)
+		if(!watched)
+			WatchHandOverFailed();
 		rumbleNow_ = 0;
 		PushRumble();
 		SetMouseCaptured(false);
@@ -511,7 +557,11 @@ void App::OnStreamUnstable()
 		Toast("warning", std::string(Tr("Réseau instable : passage au profil « ", "Unstable network: switching to the \"")) + name
 								 + Tr(" ».", "\" profile."));
 		std::string code, message;
-		StartStream(consoleId, fallback, internet ? "internet" : "lan", code, message);
+		if(!StartStream(consoleId, fallback, internet ? "internet" : "lan", code, message))
+		{
+			LogWarn("session", "The lighter profile could not be started: {}", message);
+			Toast("error", message);
+		}
 		return;
 	}
 	Toast("warning", Tr("Le réseau est instable depuis un moment.", "The network has been unstable for a while."),
@@ -706,7 +756,12 @@ void App::RunHotkey(const std::string &action)
 	}
 	else if(action == "disconnect")
 	{
+		LogInfo("session", "Stop asked for by the keyboard shortcut");
 		streamEndAsked_ = true;
+		rearmWatch_ = false;
+		resumeConsoleId_.clear();
+		resumeAtMs_ = 0;
+		++launchEpoch_; // (a launch still waiting for its PSN token is called off too)
 		stream_->Stop(settings_.GetString("session.onDisconnect") == "sleep");
 	}
 	else if(action == "psButton")
@@ -877,8 +932,17 @@ void App::CmdStreamStart(int64_t id, const json &args)
 {
 	std::string code, message;
 	const std::string via = JsonString(args, "via", "auto");
-	if(!StartStream(JsonString(args, "consoleId"), JsonString(args, "profileId"), via, code, message))
+	startWake_ = JsonValue<bool>(args, "wake", false);
+	// (a stream the user starts is not one the lookout follows by itself; a restart of
+	// the stream being watched sets it again below, in LaunchStream)
+	rearmWatch_ = false;
+	LogInfo("session", "Stream asked for from the interface (via {}{})", via, startWake_ ? ", waking the console first" : "");
+	autoConnectAtMs_ = 0; // the user chose: no automatic connection after this
+	const bool started = StartStream(JsonString(args, "consoleId"), JsonString(args, "profileId"), via, code, message);
+	startWake_ = false;
+	if(!started)
 	{
+		LogInfo("session", "The stream was not started: {}", message);
 		ReplyError(id, code, message);
 		return;
 	}
@@ -888,8 +952,11 @@ void App::CmdStreamStart(int64_t id, const json &args)
 void App::CmdStreamStop(int64_t id, const json &args)
 {
 	const bool sleep = args.contains("sleep") ? JsonValue<bool>(args, "sleep", false) : settings_.GetString("session.onDisconnect") == "sleep";
+	LogInfo("session", "Stop asked for from the interface{}", sleep ? " (and the console put to sleep)" : "");
+	rearmWatch_ = false;
 	resumeConsoleId_.clear();
 	resumeAtMs_ = 0;
+	autoConnectAtMs_ = 0;
 	++launchEpoch_; // a launch still waiting for its PSN token is called off too
 	streamEndAsked_ = true;
 	if(devPlayback_)

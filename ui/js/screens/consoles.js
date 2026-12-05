@@ -214,7 +214,8 @@ function ConsoleRow({ cons, onDialog }) {
     else if (action.kind === 'retry') scanConsoles();
     else {
       setBusy(true);
-      await startStream(cons.id);
+      // ("wake and play" wakes the console even when automatic waking is off)
+      await startStream(cons.id, action.kind === 'wake' ? { wake: true } : undefined);
       setBusy(false);
     }
   };
@@ -269,7 +270,7 @@ function ConsoleRow({ cons, onDialog }) {
         </div>
         <p class="muted console-facts">${cons.model}${facts.map((f) => html` · ${f}`)}</p>
         <p class="muted small">
-          ${cons.runningApp ? `${t('home.hero.running', { name: cons.runningApp.name })} · ` : ''}
+          ${cons.runningApp && cons.runningApp.name ? `${t('home.hero.running', { name: cons.runningApp.name })} · ` : ''}
           ${cons.lastSession
             ? t('consoles.lastSession', { when: fmtDateTime(cons.lastSession.startedAt), duration: fmtDuration(cons.lastSession.durationSec), profile: cons.lastSession.profileName })
             : cons.lastSeen

@@ -30,6 +30,8 @@ bool SaveBgraImage(const std::filesystem::path &file, const uint8_t *pixels, uin
 	hr = factory->CreateStream(&stream);
 	if(SUCCEEDED(hr))
 		hr = stream->InitializeFromFilename(file.c_str(), GENERIC_WRITE);
+	// (from here on the file exists, created for this picture)
+	const bool created = SUCCEEDED(hr);
 	wil::com_ptr<IWICBitmapEncoder> encoder;
 	if(SUCCEEDED(hr))
 		hr = factory->CreateEncoder(jpeg ? GUID_ContainerFormatJpeg : bmp ? GUID_ContainerFormatBmp : GUID_ContainerFormatPng, nullptr, &encoder);
@@ -79,7 +81,17 @@ bool SaveBgraImage(const std::filesystem::path &file, const uint8_t *pixels, uin
 		hr = encoder->Commit();
 
 	if(FAILED(hr))
+	{
 		LogError("capture", "Cannot write {}: {}", Narrow(file.wstring()), HresultText(hr));
+		// The stream had already created the file: an empty or cut picture must not
+		// stay in the captures (the file is closed first, then removed).
+		frame.reset();
+		properties.reset();
+		encoder.reset();
+		stream.reset();
+		if(created)
+			DeleteFileW(file.c_str());
+	}
 	return SUCCEEDED(hr);
 }
 

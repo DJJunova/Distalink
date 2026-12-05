@@ -3,7 +3,6 @@ import { html, cx } from '../lib/preact.js';
 import { useApp, useSession } from '../store.js';
 import { t, tn } from '../lib/i18n.js';
 import { psnStatus } from '../lib/domain.js';
-import { fmtDay } from '../lib/format.js';
 import { Menu } from './popover.js';
 import { Icon } from './icon.js';
 import { run } from '../lib/actions.js';
@@ -52,10 +51,10 @@ export function PsnChip() {
   const status = psnStatus(psn);
   const items = [
     {
+      // (no date: tokenExpiresAt is that of the access token, renewed every hour or so, not
+      // of the link, which lasts until Sony refuses the session)
       title: psn.signedIn
-        ? psn.tokenExpiresAt > 0
-          ? t('psn.menu.linkedUntil', { day: fmtDay(psn.tokenExpiresAt, true) })
-          : t('psn.menu.linked')
+        ? t('psn.menu.linked')
         : psn.hasAccountId
           ? t('psn.menu.idOnly')
           : t('psn.menu.notLinked'),

@@ -34,7 +34,7 @@ Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps yo
 
 ## Features
 
-- **Finds and wakes your PlayStation** on the local network, or adds it by address; playing away from home through PSN is in (not yet tried on a real console).
+- **Finds and wakes your PlayStation** on the local network, or adds it by address; playing away from home through PSN is in, but does not work yet: on a real PS5, PlayStation Network refuses the session (HTTP 403 on its notification connection), cause under investigation.
 - **Xbox too** (One, Series X|S), at home or away, through Microsoft's servers: sign in with a code on microsoft.com/link, your consoles are listed and woken from here, the picture (H.264, 1080p or 720p at 60 fps) goes through the same 4K upscaling and frame generation as a PS5's, with sound, controller and rumble. Checked end to end against a pretend console; not tried on a real Xbox yet.
 - **Up to 1080p at 60 frames per second**, H.264 or HEVC, HDR 10-bit included, bitrate up to 100 Mb/s, decoded on the GPU (D3D11VA), with a receive path hardened for high bitrates.
 - **4K upscaling**: RTX Video Super Resolution (driven by Distalink with four quality levels, or by the driver), an experimental **DLSS** mode fed with motion estimated from the video, Lanczos, bicubic.
@@ -85,7 +85,7 @@ Distalink itself contains no NVIDIA code. Everything it does with NVIDIA's SDKs 
 
 ## Status
 
-Version 0.6. Distalink is used every day on a PS5: sign-in, pairing, waking from rest mode, 1080p HEVC stream, controller and keyboard. Not tried on a real console yet: playing away from home through PSN, DualSense effects in games, HDR output on an HDR display, Xbox remote play (checked end to end against a pretend console only), and what is new in 0.6: frame generation following the game's own frame rate, the lookout, rumble on screen and gyro mouse aiming were measured and checked on test streams and a pretend console. The [French README](README.fr.md#état-du-projet) lists what was verified, and how.
+Version 0.6. Distalink is used every day on a PS5: sign-in, pairing, waking from rest mode, 1080p HEVC stream, controller and keyboard. Playing away from home through PSN was tried on a real PS5 and does not work yet (see above). Not tried on a real console yet: DualSense effects in games, HDR output on an HDR display, Xbox remote play (checked end to end against a pretend console only), and what is new in 0.6: frame generation following the game's own frame rate, the lookout, rumble on screen and gyro mouse aiming were measured and checked on test streams and a pretend console. The [French README](README.fr.md#état-du-projet) lists what was verified, and how.
 
 ## Building from source
 

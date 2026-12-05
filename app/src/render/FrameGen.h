@@ -41,9 +41,13 @@ class FrameGenerator
 {
 public:
 	bool Init(ID3D11Device *device, ID3D11DeviceContext *context);
+	/// Frees everything Init created and every surface made since (motion of the
+	/// in-between pictures, motion of the interval before): Ready() is false until
+	/// Init is called again.
 	void Release();
 	bool Ready() const { return ready_; }
 	/// Forgets the interval before: the next one has no "motion one interval earlier".
+	/// Also drops what Begin was given (nothing more is generated until the next Begin).
 	void Reset();
 
 	/// Once per stream picture, after the motion estimate and before Generate.
@@ -72,6 +76,7 @@ private:
 		int height = 0;
 	};
 
+	/// Same layout as the cbuffer FrameGenParams of framegen.hlsl.
 	struct Constants
 	{
 		float fieldSize[4];
@@ -79,6 +84,7 @@ private:
 		float args[4];
 		float args2[4];
 		float args3[4];
+		float args4[4];
 	};
 
 	bool CreateSurface(Surface &surface, int width, int height, DXGI_FORMAT format);

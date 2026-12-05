@@ -266,6 +266,8 @@ CadenceDetector::Kind CadenceDetector::Feed(double change, int skipped)
 		news_.clear();
 		repeats_.clear();
 		gaps_.clear();
+		// (a hole seen under this cadence says nothing about the gaps of the next one)
+		unsureGaps_ = 0;
 		return Kind::New;
 	}
 	return kind;

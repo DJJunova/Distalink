@@ -4,11 +4,15 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <exception>
 #include <mutex>
 
 namespace psr {
@@ -25,6 +29,8 @@ struct LogState
 	FILE *file = nullptr;
 	std::deque<LogLine> ring;
 	std::function<void(const LogLine &)> sink;
+	/// When the file was last written through (GetTickCount64), for Debug lines.
+	uint64_t flushedAtMs = 0;
 };
 
 LogState &State()
@@ -349,7 +355,115 @@ std::string SanitizeLine(std::string_view text)
 	return out;
 }
 
+// ---- the last line of a crash
+//
+// Written with as little as possible (no allocation, a lock only if it can be had
+// quickly: the thread that crashed may be the one holding it).
+
+LPTOP_LEVEL_EXCEPTION_FILTER g_previousFilter = nullptr;
+std::atomic<bool> g_crashWritten{ false };
+
+void WriteCrashLine(const char *message)
+{
+	LogState &state = State();
+	bool locked = false;
+	for(int attempt = 0; attempt < 50 && !locked; attempt++)
+	{
+		locked = state.mutex.try_lock();
+		if(!locked)
+			Sleep(2);
+	}
+	SYSTEMTIME st;
+	GetLocalTime(&st);
+	char line[768];
+	const int length = std::snprintf(line, sizeof(line), "%04u-%02u-%02u %02u:%02u:%02u.%03u E app: %s\n", st.wYear, st.wMonth, st.wDay,
+			st.wHour, st.wMinute, st.wSecond, st.wMilliseconds, message);
+	if(state.file && length > 0)
+	{
+		std::fwrite(line, 1, std::min<size_t>(static_cast<size_t>(length), sizeof(line) - 1), state.file);
+		std::fflush(state.file);
+	}
+	if(locked)
+		state.mutex.unlock();
+}
+
+LONG WINAPI CrashFilter(EXCEPTION_POINTERS *info)
+{
+	if(info && info->ExceptionRecord && !g_crashWritten.exchange(true))
+	{
+		const EXCEPTION_RECORD &record = *info->ExceptionRecord;
+		// Where: the module's file name (not its folder: it may hold the account name)
+		// and the offset in it, enough to find the function with the matching symbols.
+		char where[300] = "an unknown module";
+		HMODULE module = nullptr;
+		if(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+				   static_cast<LPCWSTR>(record.ExceptionAddress), &module)
+				&& module)
+		{
+			wchar_t path[MAX_PATH];
+			const DWORD length = GetModuleFileNameW(module, path, MAX_PATH);
+			if(length > 0 && length < MAX_PATH)
+			{
+				const wchar_t *name = path;
+				for(const wchar_t *c = path; *c; c++)
+					if(*c == L'\\' || *c == L'/')
+						name = c + 1;
+				char narrow[MAX_PATH * 3];
+				if(WideCharToMultiByte(CP_UTF8, 0, name, -1, narrow, static_cast<int>(sizeof(narrow)), nullptr, nullptr) > 0)
+					std::snprintf(where, sizeof(where), "%s+0x%llX", narrow,
+							static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(record.ExceptionAddress) - reinterpret_cast<uintptr_t>(module)));
+			}
+		}
+		char message[512];
+		std::snprintf(message, sizeof(message), "Crash: exception 0x%08lX in %s (thread %lu)", static_cast<unsigned long>(record.ExceptionCode), where,
+				GetCurrentThreadId());
+		WriteCrashLine(message);
+	}
+	return g_previousFilter ? g_previousFilter(info) : EXCEPTION_CONTINUE_SEARCH;
+}
+
+[[noreturn]] void OnTerminate()
+{
+	if(!g_crashWritten.exchange(true))
+	{
+		char message[512] = "Crash: the program was stopped by an unhandled error";
+		if(std::exception_ptr error = std::current_exception())
+		{
+			try
+			{
+				std::rethrow_exception(error);
+			}
+			catch(const std::exception &e)
+			{
+				std::snprintf(message, sizeof(message), "Crash: unhandled exception (%s)", e.what());
+			}
+			catch(...)
+			{
+				std::snprintf(message, sizeof(message), "Crash: unhandled exception of an unknown type");
+			}
+		}
+		WriteCrashLine(message);
+	}
+	std::abort();
+}
+
+/// abort() on any thread: std::terminate on a thread other than the main one (its
+/// handler is per thread in this C library) ends there, and so does an explicit
+/// abort. The signal handler is the process's own, whatever the thread.
+void OnAbortSignal(int)
+{
+	if(!g_crashWritten.exchange(true))
+		WriteCrashLine("Crash: the program was aborted (an unhandled error, perhaps on a thread other than the window's)");
+}
+
 } // namespace
+
+void Log::InstallCrashHandler()
+{
+	g_previousFilter = SetUnhandledExceptionFilter(CrashFilter);
+	std::set_terminate(OnTerminate);
+	std::signal(SIGABRT, OnAbortSignal);
+}
 
 const char *LogLevelName(LogLevel level)
 {
@@ -376,15 +490,39 @@ void Log::Init(const std::filesystem::path &directory)
 
 	const auto path = directory / L"distalink.log";
 	// Keep one previous file so a crash right after start does not erase the evidence.
+	// (replaced in one step: when the file cannot be moved, the previous one stays)
 	if(std::filesystem::exists(path, ec) && std::filesystem::file_size(path, ec) > kMaxFileBytes)
 	{
 		const auto previous = directory / L"distalink.previous.log";
-		std::filesystem::remove(previous, ec);
-		std::filesystem::rename(path, previous, ec);
+		MoveFileExW(path.c_str(), previous.c_str(), MOVEFILE_REPLACE_EXISTING);
 	}
 	if(state.file)
 		fclose(state.file);
-	state.file = _wfsopen(path.c_str(), L"ab", _SH_DENYWR);
+	state.file = _wfsopen(path.c_str(), L"ab+", _SH_DENYWR);
+	if(state.file)
+	{
+		// The previous run was cut off in the middle of a line (Windows restarted, a
+		// crash, the power went): that line is ended, so the next one starts clean.
+		if(_fseeki64(state.file, -1, SEEK_END) == 0)
+		{
+			const int last = std::fgetc(state.file);
+			_fseeki64(state.file, 0, SEEK_END);
+			if(last != EOF && last != '\n')
+				std::fputs(" [the program ended abruptly here]\n", state.file);
+		}
+		_fseeki64(state.file, 0, SEEK_END);
+		std::fflush(state.file);
+	}
+	state.flushedAtMs = GetTickCount64();
+}
+
+void Log::Flush()
+{
+	LogState &state = State();
+	std::lock_guard lock(state.mutex);
+	if(state.file)
+		std::fflush(state.file);
+	state.flushedAtMs = GetTickCount64();
 }
 
 void Log::Shutdown()
@@ -441,20 +579,27 @@ void Log::Write(LogLevel level, std::string_view source, std::string_view messag
 	std::snprintf(prefix, sizeof(prefix), "%04u-%02u-%02u %02u:%02u:%02u.%03u %c ", st.wYear, st.wMonth, st.wDay, st.wHour,
 			st.wMinute, st.wSecond, st.wMilliseconds, "EWID"[static_cast<int>(level)]);
 
+	std::string text;
+	text.reserve(std::strlen(prefix) + line.source.size() + line.message.size() + 3);
+	text.append(prefix).append(line.source).append(": ").append(line.message).push_back('\n');
+
 	std::function<void(const LogLine &)> sink;
 	{
 		LogState &state = State();
 		std::lock_guard lock(state.mutex);
 		if(state.file)
 		{
-			std::fputs(prefix, state.file);
-			std::fwrite(line.source.data(), 1, line.source.size(), state.file);
-			std::fputs(": ", state.file);
-			std::fwrite(line.message.data(), 1, line.message.size(), state.file);
-			std::fputc('\n', state.file);
-			// Errors and warnings must survive a crash.
-			if(level <= LogLevel::Warning)
+			// One write per line, and through to the file at once: a line kept in the
+			// C library's buffer is lost when the program ends without closing it
+			// (Windows restarting, a crash), and the file ends in the middle of a line.
+			// Only the Debug lines, which can come by hundreds, wait up to a second.
+			std::fwrite(text.data(), 1, text.size(), state.file);
+			const uint64_t now = GetTickCount64();
+			if(level <= LogLevel::Info || now - state.flushedAtMs >= 1000)
+			{
 				std::fflush(state.file);
+				state.flushedAtMs = now;
+			}
 		}
 		state.ring.push_back(line);
 		if(state.ring.size() > kRingCapacity)

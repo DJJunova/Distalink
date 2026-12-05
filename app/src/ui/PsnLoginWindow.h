@@ -29,6 +29,9 @@ public:
 	void Close();
 	bool IsOpen() const { return hwnd_ != nullptr; }
 	void BringToFront();
+	/// The last window closed because Sony's page could not be shown, not because
+	/// the user closed it (read from the Done callback).
+	bool Failed() const { return failed_; }
 
 private:
 	static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -41,6 +44,7 @@ private:
 	std::wstring url_;
 	Done done_;
 	uint64_t epoch_ = 0;
+	bool failed_ = false;
 	wil::com_ptr<ICoreWebView2Controller> controller_;
 	wil::com_ptr<ICoreWebView2> webview_;
 	EventRegistrationToken navigationToken_{};

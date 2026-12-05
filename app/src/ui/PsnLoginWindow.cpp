@@ -78,6 +78,7 @@ bool PsnLoginWindow::Open(HINSTANCE instance, HWND owner, ICoreWebView2Environme
 	}
 	url_ = url;
 	done_ = std::move(done);
+	failed_ = false;
 	const uint64_t epoch = ++epoch_;
 	UpdateTitle(url_);
 	ShowWindow(hwnd_, SW_SHOW);
@@ -92,6 +93,9 @@ bool PsnLoginWindow::Open(HINSTANCE instance, HWND owner, ICoreWebView2Environme
 	if(FAILED(hr))
 	{
 		LogError("psn", "Cannot create the sign-in page: {}", HresultText(hr));
+		// The caller answers this failure itself (return false): the callback, which
+		// would answer "cancelled by the user" for the same request, is not called.
+		done_ = nullptr;
 		Finish(false, {});
 		return false;
 	}
@@ -110,6 +114,7 @@ void PsnLoginWindow::OnControllerCreated(HRESULT result, ICoreWebView2Controller
 	if(FAILED(result) || !controller)
 	{
 		LogError("psn", "The sign-in page could not be created: {}", HresultText(result));
+		failed_ = true;
 		Finish(false, {});
 		return;
 	}
@@ -117,6 +122,8 @@ void PsnLoginWindow::OnControllerCreated(HRESULT result, ICoreWebView2Controller
 	controller_->get_CoreWebView2(&webview_);
 	if(!webview_)
 	{
+		LogError("psn", "The sign-in page could not be created");
+		failed_ = true;
 		Finish(false, {});
 		return;
 	}

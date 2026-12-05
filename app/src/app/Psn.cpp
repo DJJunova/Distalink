@@ -39,8 +39,13 @@ std::string ErrorFromBody(const HttpResult &response)
 	return detail;
 }
 
-bool ParseTokenResponse(const HttpResult &response, PsnTokens &out, std::string &error)
+/// previousRefresh: the refresh token sent (a renewal), kept when the answer
+/// gives no new one, as OAuth allows.
+bool ParseTokenResponse(const HttpResult &response, PsnTokens &out, std::string &error, const std::string &previousRefresh = {},
+		bool *refused = nullptr)
 {
+	if(refused)
+		*refused = false;
 	if(!response.ok)
 	{
 		error = response.error.empty() ? "network error" : response.error;
@@ -49,18 +54,31 @@ bool ParseTokenResponse(const HttpResult &response, PsnTokens &out, std::string 
 	if(response.status != 200)
 	{
 		error = ErrorFromBody(response);
+		// 400 "invalid_grant" (or a 401): the session itself was refused, not the network.
+		const json body = json::parse(response.body, nullptr, false);
+		const std::string code = JsonString(body, "error");
+		if(refused && (response.status == 401 || code == "invalid_grant" || code == "invalid_token"))
+			*refused = true;
 		return false;
 	}
 	json body = json::parse(response.body, nullptr, false);
 	out.accessToken = JsonString(body, "access_token");
 	out.refreshToken = JsonString(body, "refresh_token");
-	const int64_t expiresIn = JsonValue<int64_t>(body, "expires_in", 3600);
+	if(out.refreshToken.empty())
+		out.refreshToken = previousRefresh;
+	int64_t expiresIn = JsonValue<int64_t>(body, "expires_in", 3600);
+	if(expiresIn <= 0)
+		expiresIn = 3600;
 	out.expiresAtMs = EpochMs() + expiresIn * 1000;
 	if(out.accessToken.empty() || out.refreshToken.empty())
 	{
 		error = "unexpected answer from the sign-in server";
 		return false;
 	}
+	// (not secret, and it settles whether Sony granted what remote play needs)
+	const std::string scope = JsonString(body, "scope");
+	if(!scope.empty())
+		LogInfo("psn", "Session granted for: {}", scope);
 	return true;
 }
 
@@ -95,8 +113,18 @@ void PsnAccount::Load(const std::filesystem::path &file)
 {
 	file_ = file;
 	std::string text;
-	if(!ReadFileText(file_, text))
-		return;
+	switch(ReadFileTextChecked(file_, text))
+	{
+		case FileRead::Missing:
+			return;
+		case FileRead::Failed:
+			// The session is in there: nothing is written over it this run.
+			LogError("psn", "psn.json exists but cannot be read; the PSN account is not saved this time");
+			readFailed_ = true;
+			return;
+		case FileRead::Ok:
+			break;
+	}
 	json document = json::parse(text, nullptr, false);
 	if(!document.is_object())
 		return;
@@ -126,7 +154,7 @@ void PsnAccount::Load(const std::filesystem::path &file)
 
 void PsnAccount::Save()
 {
-	if(file_.empty())
+	if(file_.empty() || readFailed_)
 		return;
 	json document = { { "version", 1 } };
 	if(haveAccountId_)
@@ -149,7 +177,11 @@ void PsnAccount::Save()
 
 std::string PsnAccount::ValidAccessToken() const
 {
-	if(accessToken_.empty() || EpochMs() + 60000 >= expiresAtMs_)
+	// A connection through PSN keeps using the token for tens of seconds (the
+	// console woken, ports tried, attempts repeated): one about to expire is
+	// renewed first rather than cut off in the middle.
+	constexpr int64_t kMarginMs = 5 * 60 * 1000;
+	if(accessToken_.empty() || EpochMs() + kMarginMs >= expiresAtMs_)
 		return {};
 	return accessToken_;
 }
@@ -175,6 +207,14 @@ void PsnAccount::ApplyTokens(const PsnTokens &tokens)
 		accountId_ = tokens.accountId;
 		haveAccountId_ = true;
 	}
+	Save();
+}
+
+void PsnAccount::DropSession()
+{
+	accessToken_.clear();
+	refreshToken_.clear();
+	expiresAtMs_ = 0;
 	Save();
 }
 
@@ -246,12 +286,12 @@ bool PsnAccount::ExchangeCode(const std::string &code, PsnTokens &out, std::stri
 	return FetchAccountId(out, error);
 }
 
-bool PsnAccount::Refresh(const std::string &refreshToken, PsnTokens &out, std::string &error)
+bool PsnAccount::Refresh(const std::string &refreshToken, PsnTokens &out, std::string &error, bool *refused)
 {
 	const std::string body = "grant_type=refresh_token&refresh_token=" + UrlEncode(refreshToken) + "&scope=" + UrlEncode(kScope)
 			+ "&redirect_uri=" + UrlEncode(kRedirectUrl) + "&";
 	const HttpResult response = HttpRequest("POST", kTokenUrl, { BasicAuthHeader(), "Content-Type: application/x-www-form-urlencoded" }, body);
-	return ParseTokenResponse(response, out, error);
+	return ParseTokenResponse(response, out, error, refreshToken, refused);
 }
 
 } // namespace psr

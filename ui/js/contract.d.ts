@@ -210,10 +210,13 @@ export interface SessionSummary {
 }
 
 export interface PsnState {
+  /** Tokens are held. Back to false when Sony refuses the saved session (the host clears the
+   *  tokens; hasAccountId stays true). */
   signedIn: boolean;
   /** An account id is known (enough for pairing on the home network). */
   hasAccountId: boolean;
-  /** Epoch ms, 0 when not signed in. */
+  /** Epoch ms, 0 when not signed in: the access token's, renewed about every hour, not the end
+   *  of the link (the interface shows no date). */
   tokenExpiresAt: number;
 }
 
@@ -384,8 +387,10 @@ export interface Commands {
 
   /** profileId: only when the user asked for a particular profile. Left out, the host picks:
    *  through PSN the one of "session.internetProfile" when set, else the console's own, else
-   *  the default one. */
-  "stream.start": { args: { consoleId: string; profileId?: string; via?: "auto" | "lan" | "internet" }; result: void };
+   *  the default one.
+   *  wake: true wakes a console in rest mode first even when "session.wakeOnConnect" is off
+   *  (the "wake and play" buttons); left out, that setting decides. */
+  "stream.start": { args: { consoleId: string; profileId?: string; via?: "auto" | "lan" | "internet"; wake?: boolean }; result: void };
   "stream.stop": { args: { sleep?: boolean }; result: void };
   "stream.sendPin": { args: { pin: string }; result: void };
   "stream.button": { args: { button: "ps" | "share" | "options" | "touchpad"; action?: "tap" | "down" | "up" }; result: void };

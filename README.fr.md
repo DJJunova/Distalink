@@ -40,7 +40,7 @@ Version 0.6, en cours de développement.
 | Mises à jour automatiques depuis les versions publiées sur GitHub, bouton « Rechercher les mises à jour », module NVIDIA mis à jour avec le programme | fait ; recherche, téléchargement et vérification SHA-256 essayés contre la version 0.3.0 publiée, **l'installation silencieuse elle-même sera vue à la première mise à jour réelle** |
 | Diagnostic réseau (latence, gigue et pertes par ping, vérification que la Lecture à distance répond) | fait, vérifié face à une vraie PS5 : 2,8 ms mesurés en Ethernet |
 | Flux sans image ou sans son, action à la mise en veille du PC, consoles masquées, mode diffusion, journal nettoyé | fait |
-| Jeu hors domicile par PSN (profil à part, aide pour les réseaux mobiles) | écrit, jamais essayé |
+| Jeu hors domicile par PSN (profil à part, aide pour les réseaux mobiles) | écrit ; essayé sur une vraie PS5 : PlayStation Network refuse pour l’instant la session (erreur HTTP 403 de sa connexion de notifications), cause pas encore trouvée. Depuis la 0.6.1, l’application dit quelle étape a échoué au lieu d’« erreur réseau » |
 | Enregistrement vidéo, rediffusion, micro, haptique DualSense natif, réduction dans la zone de notification | à venir : rien dans l'interface ne les propose tant qu'ils n'existent pas |
 
 ## Utilisation

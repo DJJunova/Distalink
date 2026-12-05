@@ -10,6 +10,7 @@
 #include <shellapi.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 
@@ -62,6 +63,30 @@ void ShowPlacement(HWND hwnd, WINDOWPLACEMENT placement, bool minimized)
 	SetWindowPlacement(hwnd, &placement);
 }
 
+/// Lines the protocol library writes at its "info" level that only say the link
+/// is alive (four every five seconds of a session: the console's heartbeat and the
+/// dump of its bytes) or repeat many times a second while a console changes state:
+/// kept for the verbose log, out of the everyday one, where they buried the lines
+/// that tell what happened.
+bool RoutineCoreLine(std::string_view message)
+{
+	if(message == "CTRL RECEIVED" || message == "Ctrl received Heartbeat, sending reply" || message == "Discovery Response invalid"
+			|| message.starts_with("Discovery failed to bind port ") || message.starts_with("offset 0  1  2  3"))
+		return true;
+	// A row of a byte dump: "     0 00 00 00 00 00 fe 00 00   ..." (spaces, the
+	// offset in hexadecimal, a space, a byte in hexadecimal)
+	auto hex = [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; };
+	size_t i = 0;
+	while(i < message.size() && message[i] == ' ')
+		i++;
+	if(i < 3)
+		return false;
+	size_t j = i;
+	while(j < message.size() && hex(message[j]))
+		j++;
+	return j > i && j + 3 <= message.size() && message[j] == ' ' && hex(message[j + 1]) && hex(message[j + 2]);
+}
+
 void PSR_CALL CoreLog(int level, const char *message, void *)
 {
 	if(!message)
@@ -70,7 +95,7 @@ void PSR_CALL CoreLog(int level, const char *message, void *)
 		LogError("core", "{}", message);
 	else if(level & PSR_LOG_WARNING)
 		LogWarn("core", "{}", message);
-	else if(level & PSR_LOG_INFO)
+	else if((level & PSR_LOG_INFO) && !RoutineCoreLine(message))
 		LogInfo("core", "{}", message);
 	else
 		LogDebug("core", "{}", message);
@@ -158,6 +183,7 @@ bool App::Init(int showCommand)
 		console.name = "PS5-Simulee";
 		console.host = options_.devConsoleHost.empty() ? "127.0.0.1" : options_.devConsoleHost;
 		console.registered = true;
+		console.transient = true; // (never saved: it must not reach the real list)
 		std::memcpy(console.registKey.data(), "1a2b3c4d", 8);
 		console.morning.fill(0x42);
 		consoles_.All().push_back(console);
@@ -229,6 +255,11 @@ bool App::Init(int showCommand)
 	// (an empty window would be all there is without the interface)
 	RegisterCommands();
 	InitUpdates();
+	// The entry that starts Distalink with Windows follows the setting and the place
+	// of this copy (an upgrade from PSRemote never wrote it; a copy may have moved).
+	// Only for an installed copy, never for a test run.
+	if(updater_.CanInstall() && !AutomatedRun() && !Paths::DataOverridden() && !settings_.ReadFailed())
+		SyncLaunchAtLogin(settings_.GetBool("system.launchAtLogin"));
 	if(!options_.noUi)
 	{
 		if(!CreateWeb())
@@ -526,10 +557,21 @@ void App::Shutdown()
 	if(shuttingDown_)
 		return;
 	shuttingDown_ = true;
-	LogInfo("app", "Shutting down");
+	LogInfo("app", "Shutting down{}", window_.SessionEnding() ? " (Windows is closing the session)" : "");
+	// Windows ends the program a few seconds after telling it the session closes,
+	// whatever it is doing: what must not be lost is written before the rest.
+	if(window_.SessionEnding())
+	{
+		if(options_.overrides.empty())
+			settings_.Flush(true);
+		consoles_.Flush(true);
+		Log::Flush();
+	}
 	// (before the sessions end: closing the application is not news for the lookout)
 	StopWatching();
 	PrepareInstallAtExit();
+	if(pendingInstall_ && !updatingEvent_)
+		updatingEvent_ = CreateEventW(nullptr, TRUE, TRUE, L"Local\\Distalink.Updating");
 	updater_.Stop();
 	if(window_.Handle())
 		KillTimer(window_.Handle(), kTickTimer);
@@ -569,8 +611,9 @@ void App::Shutdown()
 	web_.Destroy();
 	// Settings forced from the command line are for that run only.
 	if(options_.overrides.empty())
-		settings_.Flush();
-	consoles_.Flush();
+		settings_.Flush(true);
+	consoles_.Flush(true);
+	Log::Flush();
 }
 
 // ------------------------------------------------------------- periodic work
@@ -595,6 +638,12 @@ void App::UpdateTickRate()
 void App::OnTick()
 {
 	const int64_t now = SteadyMs();
+	// (tasks from other threads normally run on their wake-up message; this catches
+	// any whose message could not be posted)
+	MainThread::Drain();
+	// (one of them may have closed the application)
+	if(shuttingDown_)
+		return;
 	if(psSession_)
 		psSession_->Tick();
 	if(xboxSession_)
@@ -750,9 +799,10 @@ void App::OnSlowTick(int64_t now)
 			PushState({ "stream" });
 	}
 
-	// Network adapters change rarely; never query them during a stream (Wi-Fi
-	// drivers can hiccup when asked for details).
-	if(!streaming && now - lastNetworkRefreshMs_ > 15000)
+	// Network adapters change rarely; never query them while a stream is under way,
+	// connecting and reconnecting included (Wi-Fi drivers can hiccup when asked for
+	// details, and the queries block this thread).
+	if(!(stream_ && stream_->Active()) && now - lastNetworkRefreshMs_ > 15000)
 	{
 		lastNetworkRefreshMs_ = now;
 		auto adapters = ListNetworkAdapters();
@@ -768,9 +818,14 @@ void App::OnSlowTick(int64_t now)
 	{
 		resumeAtMs_ = 0;
 		std::string code, message;
-		if(!resumeConsoleId_.empty() && !stream_->Active())
-			StartStream(resumeConsoleId_, resumeProfileId_, "auto", code, message);
+		const std::string consoleId = resumeConsoleId_;
 		resumeConsoleId_.clear();
+		if(!consoleId.empty() && !stream_->Active() && !StartStream(consoleId, resumeProfileId_, "auto", code, message))
+		{
+			LogWarn("session", "The stream could not resume: {}", message);
+			Toast("error", message);
+			WatchHandOverFailed();
+		}
 	}
 
 	if(options_.devConnect && options_.devXbox.empty() && !devConnectDone_ && discoveryStartedMs_ != 0 && now - discoveryStartedMs_ > 2000)
@@ -791,7 +846,11 @@ void App::OnSlowTick(int64_t now)
 				if(console.pinned && console.registered && !console.hidden)
 				{
 					std::string code, message;
-					StartStream(console.id, "", "auto", code, message);
+					if(!StartStream(console.id, "", "auto", code, message))
+					{
+						LogWarn("session", "The automatic connection could not start: {}", message);
+						Toast("error", message);
+					}
 					break;
 				}
 			}
@@ -990,6 +1049,10 @@ void App::OnGraphicsLost()
 	{
 		consoleId = stream_->Request().console.id;
 		profileId = stream_->Request().profileId;
+		// Ended from here, to be resumed: no alert from the lookout, which follows
+		// the resumed stream.
+		streamEndAsked_ = true;
+		rearmWatch_ = watch_.Armed();
 		stream_->Abort();
 	}
 	if(devPlayback_)

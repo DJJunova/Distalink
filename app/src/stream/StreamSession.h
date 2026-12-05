@@ -230,7 +230,10 @@ private:
 	void CancelPsnNegotiation();
 	void RequestStop();
 	void OnCoreEvent(uint64_t generation, const CoreEvent &event);
-	void OnAttemptFailed(uint64_t generation, const std::string &detail);
+	/// error: what psr_session_create / psr_session_psn_connect / psr_session_start returned.
+	void OnAttemptFailed(uint64_t generation, int error);
+	/// The state the probe of this waking phase last reported (see probeAnswer_).
+	int ProbeState() const;
 	void OnConnected();
 	void HandleEnd(int reason, bool isError, const std::string &detail);
 	void ScheduleRetry(int delayMs);
@@ -253,6 +256,10 @@ private:
 	Callbacks callbacks_;
 	VideoDecoder decoder_;
 	Worker worker_{ L"Distalink session" };
+	/// Probing and waking the console. Not on worker_: ending a session there can
+	/// wait many seconds for the library (it keeps a lock through its link test),
+	/// and a new start would get no probe answer and no wake-up meanwhile.
+	Worker probeWorker_{ L"Distalink console probe" };
 
 	// ---- main thread
 	StreamRequest request_;
@@ -269,6 +276,13 @@ private:
 	int64_t wakeStartedMs_ = 0;
 	int64_t lastWakePacketMs_ = 0;
 	bool sawStandby_ = false;
+	/// For the log of a stop: when Start was called, how many wake-up packets went out.
+	int64_t startRequestedMs_ = 0;
+	int wakePacketsSent_ = 0;
+	/// What the last attempt that could not even start returned (0: none).
+	int attemptError_ = 0;
+	/// Attempts through PSN whose negotiation failed since the last connection.
+	int psnFailures_ = 0;
 	int64_t connectStartedMs_ = 0;
 	int64_t retryAtMs_ = 0;
 	bool reconnecting_ = false;
@@ -318,10 +332,17 @@ private:
 	std::atomic<uint64_t> unitsReceived_{ 0 };
 	std::atomic<uint64_t> fecFailures_{ 0 };
 
-	// ---- probe (the handle itself belongs to the worker thread)
+	// ---- probe (the handle itself belongs to probeWorker_)
 	Probe *probe_ = nullptr;
 	std::atomic<uint64_t> probeEpoch_{ 0 };
-	std::atomic<int> probeState_{ PSR_HOST_STATE_UNKNOWN };
+	/// The last answer, with the epoch of the probe it is for in the bits above the
+	/// low 8 (the state). One value: an answer of a probe that was just replaced
+	/// cannot pass for one of the new probe (see ProbeState).
+	std::atomic<uint64_t> probeAnswer_{ 0 };
+	/// When the probe really started asking (0: not yet).
+	std::atomic<int64_t> probeStartedMs_{ 0 };
+	/// A wake-up packet is queued or being sent: no other is queued meanwhile.
+	std::atomic<bool> wakeInFlight_{ false };
 };
 
 } // namespace psr

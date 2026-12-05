@@ -202,6 +202,8 @@ void H264Receiver::Reset()
 	unitOpen_ = unitBroken_ = unitKeyframe_ = fuOpen_ = false;
 	needKeyframe_ = true;
 	lastKeyframeAskMs_ = 0;
+	brokenNext_ = haveSps_ = havePps_ = unitHadPayload_ = false;
+	transit_ = 0;
 	haveTransit_ = false;
 	jitter_ = 0;
 	stats_ = Stats{};
@@ -244,6 +246,7 @@ void H264Receiver::Push(const uint8_t *data, size_t size, int64_t nowMs)
 	RtpPacket packet;
 	if(!rtp::Parse(data, size, packet))
 		return;
+	std::lock_guard deliver(deliverMutex_);
 	Outbox outbox;
 	{
 		std::lock_guard lock(mutex_);
@@ -289,6 +292,7 @@ void H264Receiver::Push(const uint8_t *data, size_t size, int64_t nowMs)
 
 void H264Receiver::Tick(int64_t nowMs)
 {
+	std::lock_guard deliver(deliverMutex_);
 	Outbox outbox;
 	{
 		std::lock_guard lock(mutex_);
@@ -342,16 +346,21 @@ void H264Receiver::Accept(const RtpPacket &packet, std::vector<uint8_t> bytes, i
 		return;
 	// One that was missing when the gap was asked for: repaired (resent in its own
 	// stream or in the RTX one, or only late).
-	if(extended < nackedUpTo_)
+	const bool repaired = extended < nackedUpTo_;
+	if(repaired)
 		stats_.recovered++;
 
-	// RFC 3550 jitter, from the arrival times in RTP units.
-	const double arrival = static_cast<double>(nowMs) * 90.0;
-	const double transit = arrival - static_cast<double>(packet.timestamp);
-	if(haveTransit_)
-		jitter_ += (std::fabs(transit - transit_) - jitter_) / 16.0;
-	transit_ = transit;
-	haveTransit_ = true;
+	// RFC 3550 jitter, from the arrival times in RTP units. Modulo 2^32, so the
+	// timestamp's wrap is a step like any other; not for a repaired packet, whose
+	// lateness is the repair's and not the network's.
+	if(!repaired)
+	{
+		const uint32_t transit = static_cast<uint32_t>(nowMs * 90) - packet.timestamp;
+		if(haveTransit_)
+			jitter_ += (std::fabs(static_cast<double>(static_cast<int32_t>(transit - transit_))) - jitter_) / 16.0;
+		transit_ = transit;
+		haveTransit_ = true;
+	}
 
 	Stored stored;
 	stored.packet = packet;
@@ -376,16 +385,25 @@ void H264Receiver::Drain(int64_t nowMs)
 			gapSinceMs_ = 0;
 			continue;
 		}
-		// [expected_, first) are missing: ask for them once, then wait a little.
+		// [expected_, first) are missing, and maybe more further up: every one not
+		// asked for yet is asked for, once, then waited for a little. (What the cap
+		// leaves out is asked for at the next call: nackedUpTo_ stops where it did.)
 		if(gapSinceMs_ == 0)
 			gapSinceMs_ = nowMs;
-		if(tOutbox && it->first > nackedUpTo_)
+		const uint64_t top = pending_.rbegin()->first;
+		if(tOutbox && top > nackedUpTo_)
 		{
-			const uint64_t from = std::max(expected_, nackedUpTo_);
-			for(uint64_t seq = from; seq < it->first && tOutbox->nack.size() < 64; seq++)
+			uint64_t seq = std::max(expected_, nackedUpTo_);
+			for(auto held = pending_.lower_bound(seq); seq < top && tOutbox->nack.size() < 64; seq++)
+			{
+				while(held != pending_.end() && held->first < seq)
+					++held;
+				if(held != pending_.end() && held->first == seq)
+					continue;
 				tOutbox->nack.push_back(static_cast<uint16_t>(seq));
+			}
 			tOutbox->ssrc = ssrc_;
-			nackedUpTo_ = it->first;
+			nackedUpTo_ = seq;
 		}
 		const bool giveUp = nowMs - gapSinceMs_ >= kWaitMs || pending_.size() > 512 || it->first - expected_ > 400;
 		if(!giveUp)
@@ -400,9 +418,12 @@ void H264Receiver::LostBefore(uint64_t until, int64_t nowMs)
 	stats_.lost += until - expected_;
 	expected_ = until;
 	// Whatever picture the missing packets belonged to cannot be decoded, nor
-	// the ones that refer to it: wait for a keyframe.
+	// the ones that refer to it: wait for a keyframe. With no picture open (the
+	// last one ended with its marker), they were the start of the next one.
 	if(unitOpen_)
 		unitBroken_ = true;
+	else
+		brokenNext_ = true;
 	needKeyframe_ = true;
 	AskKeyframe(nowMs);
 }
@@ -431,8 +452,10 @@ void H264Receiver::Process(const Stored &stored, int64_t nowMs)
 	{
 		unit_.clear();
 		unitOpen_ = true;
-		unitBroken_ = false;
+		unitBroken_ = brokenNext_;
+		brokenNext_ = false;
 		unitKeyframe_ = false;
+		unitHadPayload_ = false;
 		fuOpen_ = false;
 		unitTimestamp_ = packet.timestamp;
 		unitArrivalMs_ = stored.arrivalMs;
@@ -443,12 +466,22 @@ void H264Receiver::Process(const Stored &stored, int64_t nowMs)
 			Finish(nowMs);
 		return;
 	}
+	// (a picture of its own, even when nothing of it can be used: its start lost)
+	unitHadPayload_ = true;
 
-	auto appendNal = [this](const uint8_t *nal, size_t length) {
+	// (an IDR slice makes the picture a keyframe; the parameter sets are noted)
+	auto noteNal = [this](int nalType) {
+		if(nalType == 5)
+			unitKeyframe_ = true;
+		else if(nalType == 7)
+			haveSps_ = true;
+		else if(nalType == 8)
+			havePps_ = true;
+	};
+	auto appendNal = [this, &noteNal](const uint8_t *nal, size_t length) {
 		unit_.insert(unit_.end(), std::begin(kStartCode), std::end(kStartCode));
 		unit_.insert(unit_.end(), nal, nal + length);
-		if((nal[0] & 0x1F) == 5)
-			unitKeyframe_ = true;
+		noteNal(nal[0] & 0x1F);
 	};
 	const uint8_t type = payload[0] & 0x1F;
 	if(type >= 1 && type <= 23)
@@ -484,8 +517,7 @@ void H264Receiver::Process(const Stored &stored, int64_t nowMs)
 			{
 				unit_.insert(unit_.end(), std::begin(kStartCode), std::end(kStartCode));
 				unit_.push_back(static_cast<uint8_t>((payload[0] & 0xE0) | (header & 0x1F)));
-				if((header & 0x1F) == 5)
-					unitKeyframe_ = true;
+				noteNal(header & 0x1F);
 				fuOpen_ = true;
 			}
 			if(!fuOpen_)
@@ -507,8 +539,20 @@ void H264Receiver::Finish(int64_t nowMs)
 {
 	unitOpen_ = false;
 	if(unit_.empty())
+	{
+		// Nothing but padding: what went missing belongs to the next picture. (A
+		// picture whose start was lost is a picture of its own, gone: the next one
+		// is whole, and a keyframe among them must not be thrown away; the wait for
+		// a keyframe is already asked by the loss itself.)
+		if(!unitHadPayload_)
+			brokenNext_ = brokenNext_ || unitBroken_;
 		return;
-	if(unitBroken_ || (needKeyframe_ && !unitKeyframe_))
+	}
+	// A keyframe only gives the decoder a fresh start once it has had the parameter
+	// sets: lost or reordered at the very start, another keyframe is asked for
+	// (the decoder would silently show nothing, and nothing would ask again).
+	const bool fresh = unitKeyframe_ && haveSps_ && havePps_;
+	if(unitBroken_ || (needKeyframe_ && !fresh))
 	{
 		stats_.framesDropped++;
 		needKeyframe_ = true;

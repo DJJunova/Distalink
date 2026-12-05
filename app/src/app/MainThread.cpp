@@ -48,9 +48,12 @@ void Post(std::function<void()> task)
 		g_tasks.push_back(std::move(task));
 		window = g_window;
 	}
-	// One wake-up message is enough for any number of queued tasks.
-	if(!g_signalled.exchange(true))
-		PostMessageW(window, g_message, 0, 0);
+	// One wake-up message is enough for any number of queued tasks. When it cannot
+	// be posted (the thread's queue full after a long stall), the next task tries
+	// again rather than every later one waiting for a message that never comes (the
+	// periodic tick drains the queue too).
+	if(!g_signalled.exchange(true) && !PostMessageW(window, g_message, 0, 0))
+		g_signalled.store(false);
 }
 
 void Drain()

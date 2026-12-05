@@ -205,14 +205,22 @@ void App::CmdConsolesUpdate(int64_t id, const json &args)
 		return;
 	}
 	const json patch = args.contains("patch") && args["patch"].is_object() ? args["patch"] : json::object();
+	// Everything that can refuse the change is checked first: a refusal leaves the
+	// console as it was, not half changed.
+	const std::string newHost = patch.contains("host") ? Trim(JsonString(patch, "host")) : std::string();
+	if(patch.contains("host") && !PlausibleHost(newHost))
+	{
+		ReplyError(id, "invalid", Tr("Cette adresse n'est pas valide.", "This address is not valid."));
+		return;
+	}
+	if(patch.contains("hidden") && JsonValue<bool>(patch, "hidden", false) && stream_->Active() && stream_->Request().console.id == console->id)
+	{
+		ReplyError(id, "busy", Tr("Cette console est en cours d'utilisation.", "This console is in use."));
+		return;
+	}
 	if(patch.contains("hidden"))
 	{
 		const bool hidden = JsonValue<bool>(patch, "hidden", false);
-		if(hidden && stream_->Active() && stream_->Request().console.id == console->id)
-		{
-			ReplyError(id, "busy", Tr("Cette console est en cours d'utilisation.", "This console is in use."));
-			return;
-		}
 		console->hidden = hidden;
 		if(hidden)
 			console->pinned = false;
@@ -222,7 +230,7 @@ void App::CmdConsolesUpdate(int64_t id, const json &args)
 		const std::string name = Trim(JsonString(patch, "name"));
 		console->customName = !name.empty();
 		if(!name.empty())
-			console->name = name.substr(0, 64);
+			console->name = TruncateUtf8(name, 64); // (whole characters: never half an accent)
 	}
 	if(patch.contains("pinned"))
 		console->pinned = JsonValue<bool>(patch, "pinned", false);
@@ -233,12 +241,7 @@ void App::CmdConsolesUpdate(int64_t id, const json &args)
 	}
 	if(patch.contains("host"))
 	{
-		const std::string host = Trim(JsonString(patch, "host"));
-		if(!PlausibleHost(host))
-		{
-			ReplyError(id, "invalid", Tr("Cette adresse n'est pas valide.", "This address is not valid."));
-			return;
-		}
+		const std::string &host = newHost;
 		if(console->host != host)
 		{
 			// What the old address said no longer describes this console: the new
@@ -490,10 +493,14 @@ void App::CmdPsnLogin(int64_t id, const json &)
 				psnLoginCallId_ = 0;
 				if(!completed || code.empty())
 				{
+					const bool failed = !completed && psnLogin_.Failed();
 					if(completed)
 						Toast("error", Tr("Sony n'a pas validé la connexion.", "Sony did not validate the sign-in."));
+					else if(failed)
+						Toast("error", Tr("La page de connexion de Sony n'a pas pu s'afficher. Réessaie dans un moment.",
+											   "Sony's sign-in page could not be shown. Try again in a moment."));
 					// cancelled: the user closed the window (a failure has its own message).
-					Reply(callId, { { "signedIn", psn_.SignedIn() }, { "cancelled", !completed } });
+					Reply(callId, { { "signedIn", psn_.SignedIn() }, { "cancelled", !completed && !failed } });
 					return;
 				}
 				// The one-time code becomes tokens on a worker thread (network call).
@@ -560,19 +567,21 @@ void App::LinkPsnDevices()
 		return;
 	const std::string accessToken = psn_.ValidAccessToken();
 	const std::string refreshToken = psn_.RefreshToken();
-	ioWorker_.Post([this, accessToken, refreshToken] {
+	const std::array<uint8_t, 8> accountId = psn_.AccountId();
+	ioWorker_.Post([this, accessToken, refreshToken, accountId] {
 		std::string token = accessToken;
-		PsnTokens refreshed;
-		bool haveRefreshed = false;
 		if(token.empty())
 		{
+			PsnTokens refreshed;
 			std::string error;
-			if(!PsnAccount::Refresh(refreshToken, refreshed, error))
+			bool refused = false;
+			const bool ok = PsnAccount::Refresh(refreshToken, refreshed, error, &refused);
+			if(!ok)
 			{
-				LogWarn("psn", "The PSN session could not be renewed: {}", error);
+				MainThread::Post([this, refreshToken, refused, refreshed, error] { ApplyPsnRefresh(refreshToken, false, refused, refreshed, error); });
 				return;
 			}
-			haveRefreshed = true;
+			MainThread::Post([this, refreshToken, refreshed] { ApplyPsnRefresh(refreshToken, true, false, refreshed, {}); });
 			token = refreshed.accessToken;
 		}
 
@@ -587,8 +596,12 @@ void App::LinkPsnDevices()
 		{
 			psr_psn_device devices[16]{};
 			size_t count = 0;
-			if(psr_psn_list_devices(token.c_str(), ps5, devices, std::size(devices), &count) != 0)
+			if(const int error = psr_psn_list_devices(token.c_str(), ps5, devices, std::size(devices), &count); error != 0)
+			{
+				// (the consoles stay as they were; tried again at the next start)
+				LogWarn("psn", "The {} consoles of the PSN account could not be listed: {}", ps5 ? "PS5" : "PS4", psr_error_string(error));
 				continue;
+			}
 			for(size_t i = 0; i < count && i < std::size(devices); i++)
 			{
 				if(!devices[i].remoteplay_enabled)
@@ -598,15 +611,12 @@ void App::LinkPsnDevices()
 			}
 		}
 
-		MainThread::Post([this, linked, refreshed, haveRefreshed, refreshToken] {
+		MainThread::Post([this, linked, accountId] {
 			// Signed out, or another account, since this was asked: nothing here applies.
-			if(!psn_.SignedIn() || psn_.RefreshToken() != refreshToken)
+			// (told apart by the account's id: a renewal of the session meanwhile
+			// changes the tokens, not the account)
+			if(!psn_.SignedIn() || !psn_.HasAccountId() || psn_.AccountId() != accountId)
 				return;
-			if(haveRefreshed)
-			{
-				psn_.ApplyTokens(refreshed);
-				PushState({ "psn" });
-			}
 			bool changed = false;
 			for(auto &console : consoles_.All())
 			{

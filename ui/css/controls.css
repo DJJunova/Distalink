@@ -328,7 +328,8 @@ textarea.input { padding-block: 1rem; line-height: 1.45; resize: vertical; min-h
   font-weight: 400;
   text-align: left;
   /* A popover can open over the top bar, so it keeps a region of its own; it fades in and
-     out without sliding, since a region that moves is rebuilt on every frame (see above). */
+     out without sliding, since a region that moves is rebuilt on every frame (see above), and
+     it closes when what holds its button scrolls (components/popover.js), which would carry it. */
   opacity: 0;
   transition: opacity var(--dur-1), display var(--dur-1) allow-discrete, overlay var(--dur-1) allow-discrete;
   -webkit-app-region: no-drag;

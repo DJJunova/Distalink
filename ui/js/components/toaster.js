@@ -7,7 +7,7 @@ import { useStoreValue } from '../lib/mini-store.js';
 import { toastStore, dismissToast, pauseToasts } from '../lib/toasts.js';
 import { topModal, onTopModalChange } from '../lib/top-layer.js';
 import { Icon } from './icon.js';
-import { t } from '../lib/i18n.js';
+import { t, useLang } from '../lib/i18n.js';
 
 const ICONS = { info: 'info', success: 'success', warning: 'alert', error: 'error' };
 
@@ -24,6 +24,8 @@ function place() {
 }
 
 function ToastStack() {
+  // (a root of its own: the application's re-mount on a change of language does not reach it)
+  useLang();
   const toasts = useStoreValue(toastStore);
   const ref = useRef(null);
   const lastId = toasts.length ? toasts[toasts.length - 1].id : 0;

@@ -135,8 +135,11 @@ bool VideoDecoder::Open(bool hevc, bool preferHardware, D3DDevice *device, Frame
 	needKeyframe_ = false;
 	decoded_ = 0;
 	errors_ = 0;
-	info_ = {};
-	info_.hevc = hevc;
+	{
+		std::lock_guard infoLock(infoMutex_);
+		info_ = {};
+		info_.hevc = hevc;
+	}
 
 	const bool canUseGpu = device_ && (hevc ? device_->CanDecodeHevc() : device_->CanDecodeH264());
 	if(preferHardware && canUseGpu && OpenLocked(true))
@@ -210,7 +213,10 @@ bool VideoDecoder::OpenLocked(bool hardware)
 		return false;
 	}
 	hardware_ = hardware;
-	info_.hardware = hardware;
+	{
+		std::lock_guard infoLock(infoMutex_);
+		info_.hardware = hardware;
+	}
 	consecutiveErrors_ = 0;
 	LogInfo("decoder", "{} decoder ready ({})", hevc_ ? "HEVC" : "H.264", hardware ? "GPU, D3D11VA" : "CPU");
 	return true;
@@ -236,7 +242,8 @@ void VideoDecoder::CloseLocked()
 
 VideoStreamInfo VideoDecoder::Info() const
 {
-	std::lock_guard lock(mutex_);
+	// (not mutex_: that one is held through the decoding of a whole picture)
+	std::lock_guard lock(infoMutex_);
 	return info_;
 }
 
@@ -258,13 +265,11 @@ void VideoDecoder::DrainLocked()
 		if(format == AV_PIX_FMT_D3D11 && frame->hw_frames_ctx)
 			format = reinterpret_cast<AVHWFramesContext *>(frame->hw_frames_ctx->data)->sw_format;
 		const AVPixFmtDescriptor *descriptor = av_pix_fmt_desc_get(format);
-		info_.width = frame->width;
-		info_.height = frame->height;
-		info_.tenBit = descriptor && descriptor->comp[0].depth > 8;
+		const bool tenBit = descriptor && descriptor->comp[0].depth > 8;
 		// A session asked for with the HDR codec carries HDR10 pictures. Should
 		// the stream leave its colour description out, it is completed here: a
 		// 10-bit HDR picture taken for an SDR one would be shown washed out.
-		if(hdrExpected_ && info_.tenBit && frame->color_trc == AVCOL_TRC_UNSPECIFIED)
+		if(hdrExpected_ && tenBit && frame->color_trc == AVCOL_TRC_UNSPECIFIED)
 		{
 			frame->color_trc = AVCOL_TRC_SMPTE2084;
 			if(frame->colorspace == AVCOL_SPC_UNSPECIFIED)
@@ -272,8 +277,14 @@ void VideoDecoder::DrainLocked()
 			if(frame->color_primaries == AVCOL_PRI_UNSPECIFIED)
 				frame->color_primaries = AVCOL_PRI_BT2020;
 		}
-		info_.hdr = frame->color_trc == AVCOL_TRC_SMPTE2084 || frame->color_trc == AVCOL_TRC_ARIB_STD_B67;
-		info_.hardware = frame->format == AV_PIX_FMT_D3D11;
+		{
+			std::lock_guard infoLock(infoMutex_);
+			info_.width = frame->width;
+			info_.height = frame->height;
+			info_.tenBit = tenBit;
+			info_.hdr = frame->color_trc == AVCOL_TRC_SMPTE2084 || frame->color_trc == AVCOL_TRC_ARIB_STD_B67;
+			info_.hardware = frame->format == AV_PIX_FMT_D3D11;
+		}
 
 		decoded_++;
 		// (handing the picture over is not decoding: its time is taken off the figure)

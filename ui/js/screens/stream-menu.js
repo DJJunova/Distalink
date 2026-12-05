@@ -2,7 +2,7 @@
 // <dialog> with a transparent backdrop: nothing is painted over the video except the tiles.
 // The same items render as a tile grid (dock / centre) or as a list (right panel).
 import { html, cx, useEffect, useRef, useState, useInterval } from '../lib/preact.js';
-import { useApp } from '../store.js';
+import { useApp, getState } from '../store.js';
 import { t, pick } from '../lib/i18n.js';
 import { fmtClock, fmtPct, fmtFps } from '../lib/format.js';
 import { getItem, optionBlock, formatValue } from '../lib/schema.js';
@@ -138,7 +138,11 @@ function Tile({ icon, label, sub, hint, tone, pressed, span, disabled, onClick, 
 function SliderTile({ icon, label, value, min, max, step, format, onChange, span = 2, toggle }) {
   const [preview, setPreview] = useState(null);
   const last = useRef(0);
-  useEffect(() => setPreview(null), [value]);
+  const lastInput = useRef(0);
+  useEffect(() => {
+    // (the value echoed during the gesture does not pull the figure back)
+    if (Date.now() - lastInput.current >= 400) setPreview(null);
+  }, [value]);
   const shown = preview === null ? value : preview;
   return html`<div class="qm-tile qm-tile--slider" data-span=${span}>
     <span class="qm-top">
@@ -157,6 +161,7 @@ function SliderTile({ icon, label, value, min, max, step, format, onChange, span
       step=${step}
       valueText=${format}
       onInput=${(v) => {
+        lastInput.current = Date.now();
         setPreview(v);
         if (Date.now() - last.current > 120) {
           last.current = Date.now();
@@ -424,8 +429,9 @@ export function QuickMenu({ onClose, compare, watch, onOpenKeyboard, lowerProfil
         pressed=${watching}
         onClick=${async () => {
           const res = await run('stream.watch', { enabled: !watching });
-          // Set: the player is about to look elsewhere, the menu is in the way.
-          if (res.ok && !watching) onClose();
+          // Set: the player is about to look elsewhere, the menu is in the way. (The host also
+          // answers yes when it found nothing to watch, and says so: then the menu stays.)
+          if (res.ok && !watching && getState().stream.watch.armed) onClose();
         }}
       />
       ${pickerTile('gamepad', t('qm.pad'), xbox ? t('qm.padSubXbox') : t('qm.padSub'), padItems)}

@@ -24,6 +24,8 @@ public:
 	/// Default folder for screenshots and recordings: Pictures\Distalink.
 	static std::filesystem::path DefaultCapturesDir();
 	static bool Portable();
+	/// DISTALINK_DATA_DIR is set: a test run with data of its own.
+	static bool DataOverridden();
 };
 
 } // namespace psr

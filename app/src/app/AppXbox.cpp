@@ -90,8 +90,14 @@ void App::WithXboxAuthorization(std::function<void(const XboxAuthorization *, co
 			auto waiters = std::move(xboxWaiters_);
 			xboxWaiters_.clear();
 			const XboxAuthorization *current = ok && same ? xbox_.Current(EpochMs()) : nullptr;
+			// (no authorization yet no reason from the servers: the account changed
+			// meanwhile, or what came back is already about to expire; the waiters
+			// show the reason, which must not be empty)
+			std::string failure = ok ? std::string() : error;
+			if(!current && failure.empty())
+				failure = Tr("La connexion au compte Microsoft n'a pas abouti : réessaie.", "The Microsoft sign-in did not go through: try again.");
 			for(auto &waiter : waiters)
-				waiter(current, ok ? std::string() : error);
+				waiter(current, failure);
 		});
 	}).detach();
 }
@@ -384,7 +390,7 @@ bool App::StartXboxStream(const ConsoleEntry &console, const StreamProfile &prof
 	request.hardwareDecode = settings_.GetString("decoder.mode") != "software";
 	const std::string media = settings_.GetString("session.media");
 	request.disableAudio = media == "noAudio" || media == "none";
-	request.wakeOnConnect = settings_.GetBool("session.wakeOnConnect");
+	request.wakeOnConnect = settings_.GetBool("session.wakeOnConnect") || startWake_;
 	request.wakeTimeoutSec = settings_.GetInt("net.wakeTimeoutSec");
 	request.xbox.serverId = console.xboxServerId;
 	request.xbox.osName = hd ? "windows" : "android";

@@ -176,7 +176,7 @@ export function TopBar({ side }) {
       </div>
       ${side
         ? null
-        : html`<${IconButton} icon="search" label=${t('palette.open')} onClick=${openPalette} />
+        : html`<${IconButton} icon="search" class="topbar-search" label=${t('palette.open')} onClick=${openPalette} />
             <a
               class="btn btn--icon btn--ghost settings-link"
               href=${href('settings')}

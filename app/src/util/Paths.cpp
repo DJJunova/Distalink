@@ -138,4 +138,9 @@ bool Paths::Portable()
 	return State().portable;
 }
 
+bool Paths::DataOverridden()
+{
+	return !EnvVar(L"DISTALINK_DATA_DIR").empty();
+}
+
 } // namespace psr

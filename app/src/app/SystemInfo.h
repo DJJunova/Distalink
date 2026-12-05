@@ -102,5 +102,10 @@ private:
 
 /// Adds or removes the "launch when signing in to Windows" entry of the current user.
 bool SetLaunchAtLogin(bool enabled);
+/// At start-up, for an installed copy: the entry follows the setting and points at
+/// this copy (it may have been written by a copy since moved, or not at all by an
+/// upgrade), and the entry of the former name (PSRemote), whose program is gone,
+/// is removed.
+void SyncLaunchAtLogin(bool enabled);
 
 } // namespace psr

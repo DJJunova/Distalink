@@ -53,6 +53,8 @@ export function resolveUpscaler(settings, gpu, lang = 'fr') {
   };
   const usable = (id) => !!labels[id] && (id !== 'vsr_sdk' || gpu.vsrSdk) && (id !== 'vsr_driver' || gpu.vsrDriver);
   let id = settings['image.upscaler'];
+  // (as the host: "auto" with the lowest-latency pacing is the Lanczos filter)
+  if (id === 'auto' && settings['display.pacing'] === 'latency') id = 'lanczos';
   if (id === 'auto' || !usable(id)) id = gpu.vsrSdk ? 'vsr_sdk' : gpu.vsrDriver ? 'vsr_driver' : 'lanczos';
   return { id, label: labels[id][lang] || labels[id].fr };
 }
@@ -284,7 +286,7 @@ export function createCore({ schema, deliver, urlFlags }) {
 
   const useSaved = saved && !urlFlags.has('firstrun') && !firstRun;
   core.state = {
-    app: { name: 'Distalink', version: '0.6.0', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
+    app: { name: 'Distalink', version: '0.6.1', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
     system,
     settings,
     ui: (saved && !urlFlags.has('firstrun') && saved.ui) || {},

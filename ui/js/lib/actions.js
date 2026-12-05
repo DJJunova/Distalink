@@ -6,7 +6,7 @@ import { pushToast, notifySoon } from './toasts.js';
 import { t, has, typo } from './i18n.js';
 import { getItem } from './schema.js';
 import { getPref, setPref } from './prefs.js';
-import { mainConsole } from './domain.js';
+import { mainConsole, isXbox } from './domain.js';
 
 /** Shows the right message for a rejected command. */
 export function reportError(err) {
@@ -72,11 +72,24 @@ export const updateConsole = (id, patch) => run('consoles.update', { id, patch }
 export const removeConsole = (id) => run('consoles.remove', { id });
 
 // ------------------------------------------------------------------ stream
-export function startStream(consoleId, { profileId, via } = {}) {
+// What the user last asked of `stream.start`: a retry asks for the same thing. The host may
+// have chosen the route or the profile by itself (through PSN when the console was not seen on
+// the network): that choice must not stick to the next attempt.
+let lastAsked = null;
+
+/** wake: the console is woken first even when "session.wakeOnConnect" is off ("wake and play"). */
+export function startStream(consoleId, { profileId, via, wake } = {}) {
   const args = { consoleId };
   if (profileId) args.profileId = profileId;
   if (via) args.via = via;
+  if (wake) args.wake = true;
+  lastAsked = args;
   return run('stream.start', args);
+}
+
+/** The error screen's "Retry": what was asked for this console, else the host's own choices. */
+export function retryStream(consoleId) {
+  return startStream(consoleId, lastAsked && lastAsked.consoleId === consoleId ? lastAsked : {});
 }
 
 export const stopStream = (sleep = false) => run('stream.stop', { sleep });
@@ -114,6 +127,8 @@ export async function restartStream(profileId) {
   if (!stream || !stream.consoleId) return;
   const consoleId = stream.consoleId;
   const via = stream.via;
+  // (the session keeps its route; a later retry still asks for the one first asked)
+  const asked = lastAsked && lastAsked.consoleId === consoleId ? lastAsked : { consoleId };
   setSession({ restarting: { consoleId, profileId } });
   const stopped = await run('stream.stop', { sleep: false });
   if (!stopped.ok) {
@@ -122,6 +137,7 @@ export async function restartStream(profileId) {
   }
   await waitForPhase((phase) => phase === 'idle', 15000);
   const started = await startStream(consoleId, { profileId, via });
+  lastAsked = { ...asked, profileId };
   if (started.ok) {
     // Keep the "restarting" wording until the new attempt has an outcome.
     await waitForPhase((phase) => phase !== 'idle', 4000);
@@ -136,10 +152,13 @@ export const windowAction = (action) => run('app.window', { action });
 
 export function runDiagnostic(asked = {}) {
   let target = asked || {};
+  // The diagnostic measures the path to a PlayStation of the home network: an Xbox is reached
+  // through Microsoft's servers, and the host has no address to test for it.
+  const consoles = (getState().consoles || []).filter((c) => !isXbox(c));
+  if (target.consoleId && !consoles.some((c) => c.id === target.consoleId)) target = {};
   if (!target.consoleId && !target.host) {
     // Asked without saying which console (home, command palette): the one measured last
     // time, else the main one.
-    const consoles = getState().consoles || [];
     const last = getPref('lastDiag', null);
     const cons = (last && consoles.find((c) => c.id === last.consoleId)) || mainConsole(consoles, sessionStore.get().selectedConsoleId);
     if (!cons) {

@@ -223,6 +223,9 @@ private:
 	};
 
 	void ThreadMain();
+	/// Loads RTX Video Super Resolution's network for the stream that starts, once
+	/// it is known whether NVIDIA's SDK is there (see prepareVsr_).
+	void PrepareStreamVsr();
 	bool CreateSwapChain();
 	ID3D11RenderTargetView *WindowTarget();
 	bool CreatePipeline();
@@ -284,11 +287,15 @@ private:
 	bool ExpectedRepeat(CadenceDetector::Kind kind) const;
 	/// During the generation: the pictures of the stream that are waiting, as long
 	/// as they repeat the one being shown, are taken and given up. false: one of
-	/// them is something else; it is kept (heldFrame_) to be drawn next.
-	bool SkipRepeatedPictures(int width, int height, bool tenBit);
+	/// them is something else; it is kept (heldFrame_) to be drawn next. width,
+	/// height, tenBit, format: those of the picture being shown (AVFrame::format).
+	bool SkipRepeatedPictures(int width, int height, bool tenBit, int format);
 	/// The next picture of the stream if its time has come, without waiting.
 	AVFrame *TakeWaitingFrame();
 	void CountRepeatedPicture();
+	/// The pictures per second when none was shown for a while: the figures are
+	/// brought down to what really was shown (a stream that stalls, a hidden window).
+	void ExpireFigures();
 	void ReportCadence();
 	void StopCadence();
 	void UpdateColorMatrix(const AVFrame *frame, bool tenBit);
@@ -502,6 +509,9 @@ private:
 	std::string upscalerModel_;
 
 	bool preparedForStream_ = false;
+	/// The stream that started still wants RTX Video Super Resolution's network
+	/// loaded: done as soon as it is known whether NVIDIA's SDK is there.
+	bool prepareVsr_ = false;
 	bool timerPeriodSet_ = false;
 	std::function<void()> capabilitiesChanged_;
 	std::function<void()> deviceLostCallback_;
@@ -536,6 +546,7 @@ private:
 	Target fgPrevious_;  // the previous picture of the stream, as it was shown
 	Target fgPicture_;   // the picture being generated
 	bool fgHavePrevious_ = false;
+	bool fgPreviousHdr_ = false; // fgPrevious_ holds HDR10 values (PQ, BT.2020), not SDR ones
 	bool fgFailed_ = false;      // could not start on this graphics card: not tried again
 	int fgCeiling_ = 6;          // lowered during a stream when the card cannot keep the pace
 	int fgLateCycles_ = 0;
@@ -563,6 +574,7 @@ private:
 		wil::com_ptr<ID3D11Texture2D> staging;
 		int skipped = 0;    // pictures of the stream never seen before this one
 		int unmeasured = 0; // pictures judged before this one that could not be measured
+		int unmeasuredSkipped = 0; // pictures never seen before those (told with the first of them)
 		CadenceDetector::Kind guess = CadenceDetector::Kind::New; // what it was taken for meanwhile
 		bool guessed = false;
 	};
@@ -570,6 +582,8 @@ private:
 	int cadenceReadFirst_ = 0;
 	int cadenceReadCount_ = 0;
 	int cadenceUnmeasured_ = 0; // pictures judged since the last one measured, that could not be
+	int cadenceUnmeasuredSkipped_ = 0; // pictures never seen before those
+	int cadenceUnseen_ = 0;     // pictures of the stream that went to a window not shown, since the last one judged
 	int cadenceUnsure_ = 0;     // pictures to come that are drawn whatever the cadence says (see JudgePicture)
 	bool cadenceFollowing_ = false; // the picture being judged is handled by the game's cadence
 	bool cadenceOn_ = false;
@@ -577,9 +591,11 @@ private:
 	int cadenceRatio_ = 1;   // stream pictures per picture of the game for the picture being drawn
 	double gameFps_ = 0;
 	/// A picture taken from the queue while generating, that turned out not to
-	/// repeat the one on screen: the next to be drawn, already measured.
+	/// repeat the one on screen: the next to be drawn, already measured unless it
+	/// was of another size or coding (heldJudged_ false: judged when drawn).
 	AVFrame *heldFrame_ = nullptr;
 	CadenceDetector::Kind heldKind_ = CadenceDetector::Kind::New;
+	bool heldJudged_ = false;
 	// (for the log: how often the cadence holds, how often it was guessed wrong)
 	int64_t cadenceReportUs_ = 0;
 	int64_t cadenceLogUs_ = 0;

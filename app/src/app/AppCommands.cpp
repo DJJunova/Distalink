@@ -263,6 +263,9 @@ void App::CmdAppReady(int64_t id, const json &)
 {
 	uiReady_ = true;
 	overlayInteractive_ = false;
+	// A page loaded again (its process restarted) left nothing switched on: the
+	// controllers' test mode belonged to the page before.
+	input_.SetTestSink(nullptr);
 	LogInfo("bridge", "Interface ready");
 	json state = json::object();
 	for(const char *slice : { "app", "system", "settings", "ui", "profiles", "consoles", "psn", "xbox", "controllers", "stream" })
@@ -280,6 +283,14 @@ void App::CmdAppReady(int64_t id, const json &)
 		autoConnectDone_ = true;
 		if(settings_.GetBool("session.autoConnect") && !devPlayback_)
 			autoConnectAtMs_ = SteadyMs() + 2500; // after discovery had time to answer
+
+		// A paired console not found among the PSN account's yet (the listing failed
+		// once, or the console was paired before signing in): looked for again, once
+		// per start.
+		if(psn_.SignedIn() && psn_.HasAccountId() && !AutomatedRun()
+				&& std::any_of(consoles_.All().begin(), consoles_.All().end(),
+						[](const ConsoleEntry &console) { return console.registered && !console.xbox && console.psnDeviceUid.empty(); }))
+			LinkPsnDevices();
 	}
 }
 
