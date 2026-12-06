@@ -129,6 +129,15 @@ struct RenderStats
 	int outputBits = 8;
 	/// The HDR picture is made from an SDR stream by RTX Video HDR.
 	bool rtxHdr = false;
+	/// Pictures shown since the stream began, generated ones included, and generated
+	/// pictures given up: the next picture of the stream was already there, or the
+	/// display was a refresh behind (see Renderer::DrawFrame).
+	uint64_t picturesShown = 0;
+	uint64_t picturesGivenUp = 0;
+	/// With frame generation: how long after their time the pictures of the stream
+	/// were presented, summed (microseconds), and how many of them that is.
+	int64_t frameGenWaitUs = 0;
+	uint64_t frameGenWaits = 0;
 };
 
 /// Draws the decoded video into the main window's swap chain, underneath the
@@ -245,10 +254,14 @@ private:
 	/// taken from the queue by the turn before: see SkipRepeatedPictures).
 	void DrawFrame(AVFrame *frame, bool judged = false);
 	void Present();
+	/// In step with the display: waits until it has taken the last presentation.
+	void WaitForRoom(bool vsync);
 	/// Sleeps, then spins for the last fraction of a millisecond, until that instant.
 	void WaitUntil(int64_t whenUs);
 	/// The next picture of the stream is waiting and its time has come.
 	bool NextPictureDue();
+	/// When the picture that waits is to be shown (0: none waits).
+	int64_t NextDueUs();
 	DWORD FrameWaitMsLocked() const;
 	AVFrame *TakeDueFrame();
 	void TrimQueueLocked(size_t limit);
@@ -573,6 +586,11 @@ private:
 	int64_t lastMotionUs_ = 0;
 	HANDLE paceTimer_ = nullptr;
 	uint64_t shownPictures_ = 0;
+	uint64_t fgGivenUp_ = 0; // generated pictures not shown: the next picture of the stream was there, or a refresh was won back
+	int64_t fgWaitSumUs_ = 0; // from the time each picture of the stream was due to its presentation, summed
+	uint64_t fgWaitCount_ = 0;
+	double fgMeasuredDelayMs_ = 0; // the same, per picture, smoothed: the delay the generation adds
+	int fgCatchUpHold_ = 0;   // intervals left before a refresh may be won back again (see DrawFrame)
 	int shownWindowPictures_ = 0;
 	double displayFps_ = 0;
 	int fgFactorInUse_ = 1;
@@ -629,6 +647,7 @@ private:
 	bool cadenceInLoop_ = false; // (for the development trace)
 	int64_t lastPresentUs_ = 0; // when the last presentation returned
 	int64_t lastTakenUs_ = 0;   // when the picture last taken from the queue had come in
+	int64_t lastTakenDueUs_ = 0; // and when it was to be shown
 	uint64_t cadenceDropped_ = 0; // the queue's count of pictures given up, when the last picture was judged
 	int gpuQueryIndex_ = 0;
 	bool gpuTimerOpen_ = false;

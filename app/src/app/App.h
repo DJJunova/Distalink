@@ -500,6 +500,12 @@ private:
 	bool devExitRequested_ = false;
 	/// Pictures dropped while the playback was settling (first two seconds).
 	int64_t devWarmupDropped_ = -1;
+	/// Pictures shown and generated pictures given up by then, and when that was.
+	uint64_t devWarmupShown_ = 0;
+	uint64_t devWarmupGivenUp_ = 0;
+	int64_t devWarmupWaitUs_ = 0;
+	uint64_t devWarmupWaits_ = 0;
+	int64_t devWarmupAtMs_ = 0;
 	bool devConnectDone_ = false;
 	int64_t bridgeTestAtMs_ = 0;
 	bool bridgeTestStarted_ = false;

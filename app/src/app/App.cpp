@@ -864,7 +864,15 @@ void App::OnSlowTick(int64_t now)
 		if(devStartedMs_ == 0)
 			devStartedMs_ = now;
 		if(devPlayback_ && devWarmupDropped_ < 0 && now - devStartedMs_ >= 2000)
-			devWarmupDropped_ = static_cast<int64_t>(renderer_.Stats().framesDropped);
+		{
+			const RenderStats settled = renderer_.Stats();
+			devWarmupDropped_ = static_cast<int64_t>(settled.framesDropped);
+			devWarmupShown_ = settled.picturesShown;
+			devWarmupGivenUp_ = settled.picturesGivenUp;
+			devWarmupWaitUs_ = settled.frameGenWaitUs;
+			devWarmupWaits_ = settled.frameGenWaits;
+			devWarmupAtMs_ = now;
+		}
 		if(!devExitRequested_ && static_cast<double>(now - devStartedMs_) / 1000.0 >= options_.exitAfterSec)
 		{
 			devExitRequested_ = true;
@@ -888,6 +896,21 @@ void App::FinishAutomatedRun()
 				stats.upscalerActive,
 				stats.upscaleMs, stats.renderMs, video.hardware ? "GPU" : "CPU", devPlayback_->DecodeMs(), std::max<int64_t>(devWarmupDropped_, 0),
 				static_cast<int64_t>(stats.framesDropped) - std::max<int64_t>(devWarmupDropped_, 0));
+		// Frame generation over the whole playback once settled, not its last second:
+		// pictures shown, generated ones given up to stay with the stream or with the
+		// display, and how long after its time a picture of the stream is presented on
+		// average (the figure above is that of the last moments).
+		if(stats.frameGen > 1 && devWarmupAtMs_ != 0 && stats.picturesShown >= devWarmupShown_ && stats.picturesGivenUp >= devWarmupGivenUp_
+				&& stats.frameGenWaits > devWarmupWaits_)
+		{
+			const double seconds = std::max(0.001, static_cast<double>(SteadyMs() - devWarmupAtMs_) / 1000.0);
+			const uint64_t shown = stats.picturesShown - devWarmupShown_;
+			const uint64_t givenUp = stats.picturesGivenUp - devWarmupGivenUp_;
+			const double waitMs = static_cast<double>(stats.frameGenWaitUs - devWarmupWaitUs_) / static_cast<double>(stats.frameGenWaits - devWarmupWaits_) / 1000.0;
+			LogInfo("dev", "Generated pictures: {:.1f} pictures shown per second over {:.1f} s, {} given up ({:.2f} %), stream pictures presented {:.2f} ms after their time",
+					static_cast<double>(shown) / seconds, seconds, givenUp,
+					shown + givenUp > 0 ? 100.0 * static_cast<double>(givenUp) / static_cast<double>(shown + givenUp) : 0.0, waitMs);
+		}
 	}
 
 	// Only the application's own layers are ever saved (the rendered video and

@@ -48,6 +48,9 @@ struct Tuning
 	float fixedAlikeHigh = 0.85f;
 	float fixedDetail = 0.02f;
 	float fixedRise = 0.25f;
+	/// (test only) Each generated picture is drawn this many more times, to stand
+	/// for a graphics card that many times slower at it.
+	float again = 0.0f;
 };
 
 Tuning LoadTuning()
@@ -68,6 +71,7 @@ Tuning LoadTuning()
 		{ "plain", &tuning.plain },       { "fixed", &tuning.fixed },       { "fixedAlike", &tuning.fixedAlike },
 		{ "nearFirst", &tuning.nearFirst },
 		{ "fixedAlikeHigh", &tuning.fixedAlikeHigh }, { "fixedDetail", &tuning.fixedDetail }, { "fixedRise", &tuning.fixedRise },
+		{ "again", &tuning.again },
 	};
 	std::string rest = text;
 	while(!rest.empty())
@@ -493,6 +497,8 @@ bool FrameGenerator::Generate(float t, ID3D11RenderTargetView *target)
 	Splat(true, 1.0f - t, false, land_[1], true);
 	Pass(psMerge_.get(), &vectors_, vectors_.view.get(), fieldWidth_, fieldHeight_, t);
 	Pass(psCompose_.get(), nullptr, target, outWidth_, outHeight_, t);
+	for(int again = static_cast<int>(GetTuning().again); again > 0; again--)
+		Pass(psCompose_.get(), nullptr, target, outWidth_, outHeight_, t);
 	return true;
 }
 

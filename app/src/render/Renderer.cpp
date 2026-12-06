@@ -75,6 +75,21 @@ bool TraceOn()
 	return on;
 }
 
+/// Windows 11 no longer honours a request for accurate timers from a program
+/// whose window is covered or minimised and that makes no sound: its waits go
+/// back to steps of 15.6 ms, and whatever is paced with them comes in fits and
+/// starts (a stream watched with the sound off behind another window, the test
+/// playback). keep: the request holds whatever the window does; otherwise the
+/// system decides again. (Does nothing before Windows 11.)
+void KeepTimerResolution(bool keep)
+{
+	PROCESS_POWER_THROTTLING_STATE state{};
+	state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+	state.ControlMask = keep ? 0x4 /* PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION */ : 0;
+	state.StateMask = 0;
+	SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
+}
+
 /// Development aid (DISTALINK_FG_ORACLE=<folder>): the folder that holds the
 /// exact motion of a test scene, one file per pair of pictures.
 const std::wstring &OracleDir()
@@ -518,7 +533,12 @@ AVFrame *Renderer::TakeDueFrame()
 	// (Room is announced once per presentation: a picture that was taken and not
 	// presented, a copy the game's cadence announced, leaves nothing to wait for,
 	// and waiting all the same would hold the next pictures back.)
-	if(vsync && frameLatencyWaitable_ && presentedSinceWait_ && !deviceLost_ && !occluded_)
+	// Not while pictures are generated: the graphics card then has the motion and
+	// the first picture of the interval to work out, about a refresh's worth on a
+	// fast display, and starts now, while the display takes the last picture. The
+	// room is waited for before each presentation instead (see WaitForRoom, and
+	// DrawFrame for what is done when the pictures fall behind the display).
+	if(vsync && frameLatencyWaitable_ && presentedSinceWait_ && fgFactorInUse_ <= 1 && !deviceLost_ && !occluded_)
 	{
 		lock.unlock();
 		WaitForSingleObject(frameLatencyWaitable_, 25);
@@ -529,6 +549,7 @@ AVFrame *Renderer::TakeDueFrame()
 		return nullptr;
 	AVFrame *frame = queue_.front().frame;
 	lastTakenUs_ = queue_.front().arrivalUs;
+	lastTakenDueUs_ = queue_.front().dueUs;
 	queue_.pop_front();
 	return frame;
 }
@@ -711,6 +732,7 @@ void Renderer::ThreadMain()
 			// the millisecond, whatever the rest of the application asked for.
 			preparedForStream_ = true;
 			timerPeriodSet_ = timeBeginPeriod(1) == TIMERR_NOERROR;
+			KeepTimerResolution(true);
 			// Its figures start from nothing (not from the end of the stream before).
 			fpsWindowStartUs_ = 0;
 			fpsWindowFrames_ = 0;
@@ -723,6 +745,12 @@ void Renderer::ThreadMain()
 			// (so do the counts it shows, and nothing of the stream before is reported
 			// while this one has no picture drawn yet)
 			presented_ = 0;
+			shownPictures_ = 0;
+			fgGivenUp_ = 0;
+			fgWaitSumUs_ = 0;
+			fgWaitCount_ = 0;
+			fgMeasuredDelayMs_ = 0;
+			fgCatchUpHold_ = 0;
 			dropped_ = 0;
 			cadenceDropped_ = 0;
 			{
@@ -841,6 +869,7 @@ void Renderer::ThreadMain()
 					timeEndPeriod(1);
 					timerPeriodSet_ = false;
 				}
+				KeepTimerResolution(false);
 				// A disconnected console must not retain its decoder surfaces,
 				// full-resolution working textures or inference networks.
 				std::lock_guard d3d(device_->Lock());
@@ -912,6 +941,7 @@ void Renderer::ThreadMain()
 		timeEndPeriod(1);
 		timerPeriodSet_ = false;
 	}
+	KeepTimerResolution(false);
 	if(mmcss)
 		AvRevertMmThreadCharacteristics(mmcss);
 }
@@ -1263,10 +1293,28 @@ void Renderer::Present()
 	}
 }
 
+void Renderer::WaitForRoom(bool vsync)
+{
+	// In step with the display, one presentation waits at a time: the next is made
+	// once the display has taken it. (What is presented meanwhile would wait behind
+	// it all the same, and count as shown before it is.)
+	if(vsync && frameLatencyWaitable_ && presentedSinceWait_ && !deviceLost_ && !occluded_)
+	{
+		WaitForSingleObject(frameLatencyWaitable_, 25);
+		presentedSinceWait_ = false;
+	}
+}
+
 bool Renderer::NextPictureDue()
 {
 	std::lock_guard lock(queueMutex_);
 	return !queue_.empty() && queue_.front().dueUs <= NowUs() + 500;
+}
+
+int64_t Renderer::NextDueUs()
+{
+	std::lock_guard lock(queueMutex_);
+	return queue_.empty() ? 0 : queue_.front().dueUs;
 }
 
 void Renderer::WaitUntil(int64_t whenUs)
@@ -1954,6 +2002,7 @@ AVFrame *Renderer::TakeWaitingFrame()
 		return nullptr;
 	AVFrame *frame = queue_.front().frame;
 	lastTakenUs_ = queue_.front().arrivalUs;
+	lastTakenDueUs_ = queue_.front().dueUs;
 	queue_.pop_front();
 	return frame;
 }
@@ -2627,6 +2676,7 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	// (the time spent drawing: not the wait for the display above, nor the one for
 	// the decoder to let go of the device)
 	const int64_t drawStart = NowUs();
+	const int64_t dueUs = lastTakenDueUs_; // when this picture was to be shown (the turn may take others from the queue)
 	ID3D11DeviceContext *context = device_->Context();
 
 	const bool hardware = frame->format == AV_PIX_FMT_D3D11;
@@ -3237,24 +3287,97 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	// late and then stays on screen for less than the others: a hitch at every
 	// interval, and one that grows with the work (4 ms where it used to be 1). The
 	// whole interval is therefore shifted by that time, and every picture is shown
-	// for as long as the others. Never by more than six tenths of a slot: the next
-	// picture of the stream must not be kept waiting, and with many pictures per
-	// interval the slots are short.
-	const int64_t headUs = generating ? static_cast<int64_t>(std::min((upscaleGpuMs_ + fgMotionTimer_.ms + fgPictureTimer_.ms) * 1000.0, slotUs * 0.6)) : 0;
+	// for as long as the others. Within what is left before the next picture of the
+	// stream, though:
+	//  - in step with the display, each presentation takes one refresh, and the
+	//    display sets the pace itself when it shows as many pictures as it has
+	//    refreshes (each presentation waits for the one before to be taken: see
+	//    WaitForRoom). The shift only fills the slots that are longer than a
+	//    refresh, by what they have more;
+	//  - otherwise, six tenths of a slot at most.
+	const double refreshUs = config.displayHz > 0 ? 1.0e6 / config.displayHz : 0.0;
+	double headRoomUs = slotUs * 0.6;
+	if(config.vsync)
+		headRoomUs = refreshUs > 0.0 ? std::max(0.0, slotUs - refreshUs) : 0.0;
+	// (what the first picture of the interval takes the graphics card)
+	const double firstUs = (upscaleGpuMs_ + fgMotionTimer_.ms + fgPictureTimer_.ms) * 1000.0;
+	const int64_t headUs = generating ? static_cast<int64_t>(std::min(firstUs, headRoomUs)) : 0;
+	// (the display sets the pace: the pictures asked for leave it less than a quarter of a refresh to spare per interval)
+	const bool displayPaced = generating && config.vsync && frameLatencyWaitable_ && refreshUs > 0.0 && perPicture * (slotUs - refreshUs) < refreshUs * 0.25;
 	int64_t waitedUs = 0; // time spent outside the drawing itself (waiting for a slot, presenting)
 	int picturesShown = 0;
 	bool shotsTaken = false;
 	bool rushed = false; // the interval was cut short: the next picture of the stream was already there
-	int64_t rushedBehindUs = 0; // how far past its slot the next generated picture was when it was given up
+	bool rushedLate = false; // ...and it had not come early: the generated pictures were late
+	// When the k-th presentation of the interval after the first is expected, for
+	// the card to be judged (see below): its slot, or, when the display sets the
+	// pace, the first picture's own time and a refresh for each one. Counted from
+	// the time this picture of the stream was due when that is known, so that an
+	// interval begun late because the one before overran is late too.
+	const int64_t paceOrigin = dueUs != 0 ? dueUs + 400 : cycleStart;
+	const auto expectedAt = [&](int k) {
+		double after = static_cast<double>(headUs) + k * slotUs;
+		if(displayPaced)
+			after = std::max(after, firstUs + k * refreshUs);
+		return paceOrigin + static_cast<int64_t>(after);
+	};
+	// An interval is cut short after its k-th generated picture because the next
+	// picture of the stream is there (due at `next`). That picture came early (two
+	// at once from the network, a game that changes its cadence), or it came at its
+	// time and the generated pictures were late: only then is the card too slow.
+	const auto cutShortLate = [&](int k, int64_t next) {
+		if(dueUs == 0 || next == 0)
+			return NowUs() - expectedAt(k) > static_cast<int64_t>(slotUs * 0.75);
+		return static_cast<double>(next - dueUs) > intervalUs * cadenceRatio_ * 0.75;
+	};
+	// Pictures shown for this one this time: one fewer when the display sets the
+	// pace and the pictures have fallen a refresh behind. That is a display showing
+	// as many pictures as it has refreshes: each presentation waits for the one
+	// before to be taken, and nothing brings the pictures back once they are late
+	// (a picture of the stream that came late, a stream a hair faster than the
+	// display): every picture after is shown a refresh later than it could be, then
+	// two, until the next picture of the stream is there before the interval ends.
+	// So the room for the interval's first presentation is waited for here, the
+	// graphics card already at work: when it comes after the first picture could
+	// have been made, had the work begun when this picture of the stream was due,
+	// a refresh is being lost, and one picture fewer, evenly spread over the
+	// interval, wins it back. (By less than a refresh and a quarter, not again for
+	// half a second: a guess that was wrong must not cost a picture at every
+	// interval.)
+	int pictures = perPicture;
+	if(generating && config.vsync && frameLatencyWaitable_)
+	{
+		const int64_t handed = NowUs();
+		context->Flush();
+		d3d.unlock();
+		WaitForRoom(true);
+		const int64_t room = NowUs();
+		d3d.lock();
+		waitedUs += room - handed;
+		// (how long after the first picture could have been ready the display has room for it)
+		const double spare = dueUs != 0 ? static_cast<double>(room - dueUs) - firstUs - 400.0 : 0.0;
+		if(fgCatchUpHold_ > 0)
+			fgCatchUpHold_--;
+		const bool fewer = displayPaced && pictures > 1 && (spare > refreshUs * 1.25 || (spare > refreshUs * 0.25 && fgCatchUpHold_ == 0));
+		if(fewer)
+		{
+			pictures--;
+			fgCatchUpHold_ = 30;
+		}
+		if(TraceOn() && displayPaced)
+			LogInfo("render", "Pace: the display has room {:.2f} ms after this picture was due (work handed over at {:.2f} ms, first picture {:.2f} ms): {:.2f} ms to spare{}",
+					static_cast<double>(room - dueUs) / 1000.0, static_cast<double>(handed - dueUs) / 1000.0, firstUs / 1000.0, spare / 1000.0,
+					fewer ? ", one picture fewer" : "");
+	}
 	if(generating)
 	{
 		frameGen_.SetDebugView(config.debugView == "fg:vectors" ? 1 : config.debugView == "fg:sides" ? 2 : config.debugView == "fg:fixed" ? 3 : 0);
-		for(int j = 1; j < perPicture; j++)
+		for(int j = 1; j < pictures; j++)
 		{
 			// (one of them is timed: they all cost the same)
 			if(j == 1)
 				BeginGpu(fgPictureTimer_);
-			const bool made = frameGen_.Generate(static_cast<float>(j) / static_cast<float>(perPicture), fgPicture_.view.get());
+			const bool made = frameGen_.Generate(static_cast<float>(j) / static_cast<float>(pictures), fgPicture_.view.get());
 			if(j == 1)
 				EndGpu(fgPictureTimer_);
 			if(!made || !drawToWindow(fgPicture_))
@@ -3265,24 +3388,22 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 				shotsTaken = true;
 			}
 			if(series)
-				seriesShot(fgPicture_, j, perPicture);
+				seriesShot(fgPicture_, j, pictures);
 			const int64_t unlocked = NowUs();
 			// (the graphics card starts on it now, not when it is presented; handing
 			// the work over is counted with the presentation, as it always was)
 			context->Flush();
 			d3d.unlock();
-			// The first one as soon as it can be ready, the others one slot after the other.
+			// The first one as soon as it can be ready, the others one slot after the
+			// other; in step with the display, once it has taken the one before (the
+			// graphics card is at work on this one meanwhile).
 			WaitUntil(cycleStart + headUs + static_cast<int64_t>((j - 1) * slotUs));
+			WaitForRoom(config.vsync);
 			Present();
 			picturesShown++;
 			shownPictures_++;
 			if(deviceLost_ || !running_)
 				return;
-			if(config.vsync && frameLatencyWaitable_)
-			{
-				WaitForSingleObject(frameLatencyWaitable_, 25);
-				presentedSinceWait_ = false;
-			}
 			d3d.lock();
 			waitedUs += NowUs() - unlocked;
 			// Never behind the stream: when its next picture is already waiting (this
@@ -3295,29 +3416,33 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 				// every slot (left in the queue, a copy would be pushed out by the
 				// next picture and counted as a picture shown late). Anything else
 				// cuts the interval short, like any picture that waits.
-				if(NextPictureDue() && !SkipRepeatedPictures(width, height, tenBit, frame->format) && j + 1 < perPicture)
+				if(NextPictureDue() && !SkipRepeatedPictures(width, height, tenBit, frame->format) && j + 1 < pictures)
 				{
 					rushed = true;
-					rushedBehindUs = NowUs() - (cycleStart + headUs + static_cast<int64_t>(j * slotUs));
+					// (the picture that cut it short was just taken: see SkipRepeatedPictures)
+					rushedLate = cutShortLate(j, lastTakenDueUs_);
 					break;
 				}
 			}
-			else if(j + 1 < perPicture && NextPictureDue())
+			else if(j + 1 < pictures && NextPictureDue())
 			{
 				rushed = true;
-				rushedBehindUs = NowUs() - (cycleStart + headUs + static_cast<int64_t>(j * slotUs));
+				rushedLate = cutShortLate(j, NextDueUs());
 				break;
 			}
 		}
 	}
 
+	// (for the figures: the pictures of this interval that were not shown)
+	if(generating)
+		fgGivenUp_ += static_cast<uint64_t>(perPicture - 1 - picturesShown);
 	if(!drawToWindow(shown))
 		return;
 	if(!shotsTaken && !shots.empty())
 		takeShots(shown);
 	if(series)
 	{
-		seriesShot(shown, 0, perPicture);
+		seriesShot(shown, 0, pictures);
 		// (and, with the last one, what the generation costs the graphics card)
 		if(seriesOffset / seriesStep == config.shotSeriesCount - 1)
 			LogInfo("render", "Frame generation timers: motion {:.2f} ms, one picture {:.2f} ms", fgMotionTimer_.ms, fgPictureTimer_.ms);
@@ -3361,14 +3486,17 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	if(generating)
 	{
 		// A graphics card that cannot produce the pictures in time shows them late
-		// and bunched: after a second and a half of that, one picture fewer. (An
-		// interval cut short is late too when it was already behind its slots: the
-		// next picture of the stream did not come early, the generated ones came
-		// late. Counted as on time, a card too slow to reach the end of an interval
-		// would never be given fewer pictures to make.)
-		const int64_t lastSlot = rushed ? NowUs() : cycleStart + headUs + static_cast<int64_t>((perPicture - 1) * slotUs);
-		const bool late = rushed ? rushedBehindUs > static_cast<int64_t>(slotUs * 0.75)
-				: NowUs() - lastSlot > static_cast<int64_t>(slotUs * 0.75);
+		// and bunched: after a second and a half of that, one picture fewer. Late is
+		// an interval cut short although the next picture of the stream came at its
+		// time (counted as on time, a card too slow to reach the end of an interval
+		// would never be given fewer pictures to make), one that had to give a
+		// picture up to stay with the display, or one whose last picture can only be
+		// presented well after its time (told once the display has room for it: see
+		// expectedAt).
+		const int64_t lastSlot = rushed ? NowUs() : cycleStart + headUs + static_cast<int64_t>((pictures - 1) * slotUs);
+		WaitUntil(lastSlot);
+		WaitForRoom(config.vsync);
+		const bool late = rushed ? rushedLate : pictures < perPicture || NowUs() - expectedAt(pictures - 1) > static_cast<int64_t>(slotUs * 0.75);
 		fgLateCycles_ = late ? fgLateCycles_ + 1 : std::max(0, fgLateCycles_ - 2);
 		if(fgLateCycles_ > 90)
 		{
@@ -3393,8 +3521,24 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 						fgFactor, fgCeiling_);
 			}
 		}
-		WaitUntil(lastSlot);
 	}
+	// (a no-op when the room was already waited for: before this picture was taken, or just above)
+	WaitForRoom(config.vsync);
+	// How long after its time this picture of the stream is presented: what the
+	// generation really adds to the delay (measured, each interval; smoothed for
+	// the figure shown).
+	if(generating && dueUs != 0)
+	{
+		const int64_t waited = std::clamp<int64_t>(NowUs() - dueUs, 0, 250000);
+		fgWaitSumUs_ += waited;
+		fgWaitCount_++;
+		const double ms = static_cast<double>(waited) / 1000.0;
+		fgMeasuredDelayMs_ = fgMeasuredDelayMs_ <= 0.0 ? ms : fgMeasuredDelayMs_ * 0.95 + ms * 0.05;
+		if(TraceOn())
+			LogInfo("render", "Pace: presented {:.2f} ms after its time, after {} of {} generated pictures{}", ms, picturesShown, perPicture - 1, rushed ? " (cut short)" : "");
+	}
+	else if(!generating)
+		fgMeasuredDelayMs_ = 0.0;
 	Present();
 	picturesShown++;
 	shownPictures_++;
@@ -3419,8 +3563,10 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		fpsWindowStartUs_ = now;
 	}
 	fgFactorInUse_ = generating ? fgFactor : 1;
-	// (what the generation adds to the delay: the slots before this picture, and the time to make the first one)
-	fgDelayMs_ = generating ? (static_cast<double>(headUs) + (perPicture - 1) * slotUs) / 1000.0 : 0.0;
+	// What the generation adds to the delay: as measured above (it depends on what
+	// the display takes, not only on the schedule), or, before anything is
+	// measured, the slots before this picture and the shift of the interval.
+	fgDelayMs_ = !generating ? 0.0 : fgMeasuredDelayMs_ > 0.0 ? fgMeasuredDelayMs_ : (static_cast<double>(headUs) + (perPicture - 1) * slotUs) / 1000.0;
 	upscalerActive_ = !(method == "vsr_driver" && vsrJudgedInactive_);
 
 	double jitterUs;
@@ -3440,6 +3586,10 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	stats_.upscaleMs = upscaleGpuMs_ - sharedMotionMs_;
 	stats_.pacingDelayMs = jitterUs / 1000.0;
 	stats_.framesPresented = presented_;
+	stats_.picturesShown = shownPictures_;
+	stats_.picturesGivenUp = fgGivenUp_;
+	stats_.frameGenWaitUs = fgWaitSumUs_;
+	stats_.frameGenWaits = fgWaitCount_;
 	stats_.sourceWidth = frame->width;
 	stats_.sourceHeight = frame->height;
 	stats_.outputWidth = outWidth;
