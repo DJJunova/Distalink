@@ -10,8 +10,8 @@
 ; (nvidia, upscalers) ; le programme fonctionne sans elles et son code source ne
 ; les contient pas. Un installeur fait sans leurs kits n'a pas ces composants.
 
-; Version, et technologies presentes dans cette fabrication (WithNvidia, WithFsr,
-; WithXess, WithTechnologies, UpscalerComponents) : ecrit par stage-installer.ps1.
+; Version, et technologies presentes dans cette fabrication (WithNvidia, NvidiaList,
+; WithFsr, WithXess, WithTechnologies, UpscalerComponents) : ecrit par stage-installer.ps1.
 #include "version.iss"
 
 #define MyAppName "Distalink"
@@ -106,8 +106,11 @@ french.TypeCustom=Choisir les technologies
 english.TypeCustom=Choose the technologies
 french.ComponentMain=Distalink
 english.ComponentMain=Distalink
-french.ComponentNvidia=Technologies NVIDIA : DLSS, RTX Video Super Resolution, RTX Video HDR (cartes RTX)
-english.ComponentNvidia=NVIDIA technologies: DLSS, RTX Video Super Resolution, RTX Video HDR (RTX cards)
+#ifdef WithNvidia
+; (NvidiaList : ce que cette fabrication contient de NVIDIA, selon les kits presents)
+french.ComponentNvidia=Technologies NVIDIA : {#NvidiaList} (cartes RTX)
+english.ComponentNvidia=NVIDIA technologies: {#NvidiaList} (RTX cards)
+#endif
 french.ComponentFsr=AMD FSR (FSR 4 sur les Radeon qui l'ont, FSR 3.1 sur les autres cartes)
 english.ComponentFsr=AMD FSR (FSR 4 on the Radeon cards that have it, FSR 3.1 on other cards)
 french.ComponentXess=Intel XeSS (toutes les marques de cartes)
@@ -200,6 +203,7 @@ Source: "app\upscalers\libxess.dll"; DestDir: "{app}\upscalers"; Components: xes
 Source: "app\upscalers\INTEL-XeSS-*.txt"; DestDir: "{app}\upscalers"; Components: xess; Flags: ignoreversion
 #endif
 
+#ifndef TestInstall
 [Icons]
 ; Raccourci menu Demarrer
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
@@ -208,7 +212,6 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 ; Raccourci bureau
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
-#ifndef TestInstall
 [Run]
 ; La regle de pare-feu de l'ancien nom pointait vers l'ancien dossier.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PSRemote"""; Flags: runhidden

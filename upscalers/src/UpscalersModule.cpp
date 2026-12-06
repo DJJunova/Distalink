@@ -125,7 +125,8 @@ private:
 	bool EnsureShared(Shared &shared, int width, int height, DXGI_FORMAT format, bool writable);
 	bool EnsureDepth(int width, int height);
 	/// Waits until the graphics card has finished what was handed to it up to `value`.
-	void WaitFor(uint64_t value);
+	/// false: it has not after two seconds; what it may still be using is then left alone.
+	bool WaitFor(uint64_t value);
 	void Transition(ID3D12Resource *resource, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to);
 	bool RunCopy(const PsrUpFrame &frame);
 	/// What the inputs are read as and the output written as while an upscaler runs.
@@ -134,6 +135,8 @@ private:
 	bool EnsureFsr(const PsrUpFrame &frame);
 	bool RunFsr(const PsrUpFrame &frame);
 	void ReleaseFsr();
+	/// Forgets FSR's context without freeing it: the card never finished with it.
+	void AbandonFsr();
 	bool LoadXess();
 	bool EnsureXess(const PsrUpFrame &frame);
 	bool RunXess(const PsrUpFrame &frame);
@@ -164,6 +167,10 @@ private:
 	uint32_t features_ = 0;
 	uint32_t current_ = 0; // the technology the upscaler was last created for
 	int reportedFailures_ = 0;
+	/// The Direct3D 12 device is gone (the driver restarted it, the card ran out of
+	/// memory): nothing more is asked of it, and nothing is waited for.
+	bool lost_ = false;
+	unsigned pictures_ = 0;
 	std::string names_[2];
 	// The sizes and choices the current upscaler was created for.
 	int inWidth_ = 0, inHeight_ = 0, outWidth_ = 0, outHeight_ = 0;
@@ -284,10 +291,12 @@ void Bridge::Shutdown()
 
 void Bridge::Release()
 {
-	// (the card may still be running the last picture through them)
-	if(queue_ && fence12_ && value_ != 0)
-		WaitFor(value_);
-	ReleaseFsr();
+	// (the card may still be running the last picture through them; when it has not
+	// finished after the wait, what FSR holds is left to it rather than freed under it)
+	if(!queue_ || !fence12_ || value_ == 0 || WaitFor(value_))
+		ReleaseFsr();
+	else
+		AbandonFsr();
 	ReleaseXess();
 	current_ = 0;
 }
@@ -359,6 +368,13 @@ void Bridge::ReleaseFsr()
 {
 	if(fsr_ && fsrDestroy_)
 		fsrDestroy_(&fsr_, nullptr);
+	fsr_ = nullptr;
+}
+
+void Bridge::AbandonFsr()
+{
+	if(fsr_)
+		LogWarn("The graphics card did not finish in time: FSR's memory is left to it");
 	fsr_ = nullptr;
 }
 
@@ -486,6 +502,7 @@ bool Bridge::LoadFsr() { return false; }
 bool Bridge::EnsureFsr(const PsrUpFrame &) { return false; }
 bool Bridge::RunFsr(const PsrUpFrame &) { return false; }
 void Bridge::ReleaseFsr() {}
+void Bridge::AbandonFsr() {}
 
 #endif
 
@@ -643,9 +660,9 @@ bool Bridge::EnsureShared(Shared &shared, int width, int height, DXGI_FORMAT for
 {
 	if(shared.d3d11 && shared.width == width && shared.height == height && shared.format == format && shared.writable == writable)
 		return true;
-	// (the card may still be reading the one this replaces)
-	if(shared.d3d12 && value_ != 0)
-		WaitFor(value_);
+	// (the card may still be reading the one this replaces: it is not replaced under it)
+	if(shared.d3d12 && value_ != 0 && !WaitFor(value_))
+		return false;
 	shared = Shared{};
 	D3D11_TEXTURE2D_DESC desc{};
 	desc.Width = static_cast<UINT>(width);
@@ -702,12 +719,27 @@ bool Bridge::EnsureDepth(int width, int height)
 	return true;
 }
 
-void Bridge::WaitFor(uint64_t value)
+bool Bridge::WaitFor(uint64_t value)
 {
-	if(!fence12_ || fence12_->GetCompletedValue() >= value)
-		return;
-	if(event_ && SUCCEEDED(fence12_->SetEventOnCompletion(value, event_)))
-		WaitForSingleObject(event_, 2000);
+	if(lost_ || !fence12_ || fence12_->GetCompletedValue() >= value)
+		return true;
+	if(!event_ || FAILED(fence12_->SetEventOnCompletion(value, event_)))
+		return false;
+	return WaitForSingleObject(event_, 2000) == WAIT_OBJECT_0;
+}
+
+/// Development aid (DISTALINK_UP_REMOVE=<n>): the Direct3D 12 device is removed while
+/// picture n goes through, to see the program carry on without the module.
+unsigned RemoveAfter()
+{
+	static const unsigned after = [] {
+		wchar_t text[16];
+		size_t length = 0;
+		if(_wgetenv_s(&length, text, std::size(text), L"DISTALINK_UP_REMOVE") != 0 || length == 0)
+			return 0u;
+		return static_cast<unsigned>(std::max(0, _wtoi(text)));
+	}();
+	return after;
 }
 
 void Bridge::Transition(ID3D12Resource *resource, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to)
@@ -735,7 +767,7 @@ bool Bridge::RunCopy(const PsrUpFrame &frame)
 
 bool Bridge::Upscale(const PsrUpFrame &frame)
 {
-	if(!device12_ || !frame.color || !frame.motion || !frame.output || frame.inWidth <= 0 || frame.inHeight <= 0 || frame.outWidth <= 0
+	if(lost_ || !device12_ || !frame.color || !frame.motion || !frame.output || frame.inWidth <= 0 || frame.inHeight <= 0 || frame.outWidth <= 0
 			|| frame.outHeight <= 0 || (features_ & frame.technology) == 0)
 		return false;
 	D3D11_TEXTURE2D_DESC colorDesc{};
@@ -766,7 +798,13 @@ bool Bridge::Upscale(const PsrUpFrame &frame)
 
 	// ---- Direct3D 12: wait for it, run, signal
 	Slot &slot = slots_[turn_++ % 3];
-	WaitFor(slot.value);
+	// (its memory cannot be reused while the card still runs what was recorded with it)
+	if(!WaitFor(slot.value))
+	{
+		if(reportedFailures_++ < 3)
+			LogWarn("The graphics card did not finish an earlier picture in time");
+		return false;
+	}
 	if(FAILED(slot.allocator->Reset()) || FAILED(list_->Reset(slot.allocator.Get(), nullptr)))
 		return false;
 	bool recorded = false;
@@ -781,13 +819,31 @@ bool Bridge::Upscale(const PsrUpFrame &frame)
 		recorded = false;
 	const uint64_t done = ++value_;
 	slot.value = done;
-	queue_->Wait(fence12_.Get(), handed);
-	if(recorded)
+	// (test: the device goes at the worst moment, between Direct3D 11's signal and its own)
+	if(RemoveAfter() != 0 && ++pictures_ == RemoveAfter())
+	{
+		ComPtr<ID3D12Device5> removable;
+		if(SUCCEEDED(device12_.As(&removable)))
+			removable->RemoveDevice();
+	}
+	HRESULT hr = queue_->Wait(fence12_.Get(), handed);
+	if(SUCCEEDED(hr) && recorded)
 	{
 		ID3D12CommandList *lists[] = { list_.Get() };
 		queue_->ExecuteCommandLists(1, lists);
 	}
-	queue_->Signal(fence12_.Get(), done);
+	if(SUCCEEDED(hr))
+		hr = queue_->Signal(fence12_.Get(), done);
+	if(SUCCEEDED(hr))
+		hr = device12_->GetDeviceRemovedReason();
+	if(FAILED(hr))
+	{
+		// A Direct3D 12 device that is gone never signals: Direct3D 11 is not made to
+		// wait for it, or every picture after this one would wait with it.
+		lost_ = true;
+		LogWarn("The Direct3D 12 device of the upscalers is gone (0x{:08x})", static_cast<unsigned>(hr));
+		return false;
+	}
 
 	// ---- Direct3D 11: wait for it, then the result out
 	context11_->Wait(fence11_.Get(), done);

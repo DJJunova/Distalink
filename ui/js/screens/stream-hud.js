@@ -4,7 +4,7 @@ import { html, useEffect, useRef } from '../lib/preact.js';
 import { t } from '../lib/i18n.js';
 import { fmtNumber, fmtFps, fmtMs, fmtMbps, fmtPct, fmtKbpsAsMbps } from '../lib/format.js';
 import { onStats, latestStats, series, troubleDuration } from '../lib/stats.js';
-import { upscalerShort, upscalerInactive } from '../lib/domain.js';
+import { upscalerShort, upscalerInactive, hostNamed } from '../lib/domain.js';
 import { frameGenStats, fmtDelay } from '../lib/framegen.js';
 
 const HEALTH_KEYS = { excellent: 'health.excellent', good: 'health.good', unstable: 'health.unstable', poor: 'health.poor' };
@@ -140,8 +140,8 @@ export function StreamHud({ mode, position, warnOnly, stream }) {
   const up = stream.upscaler;
   const source = video ? `${video.width} × ${video.height} · ${video.fps} ${t('unit.fps')} · ${video.codec === 'hevc' ? 'HEVC' : 'H.264'}${video.hdr ? ' HDR' : ''}` : '–';
   const upSize = up && up.outWidth > 0 && up.outHeight > 0 ? `${up.outWidth} × ${up.outHeight}` : '';
-  // DLSS: the host's label says which model runs and what covers the still areas.
-  const upName = up && (up.id === 'dlss' && up.label ? up.label : up.id ? upscalerShort(up.id, up.label) : up.label);
+  // DLSS, FSR, XeSS: the host's label says what runs and what enlarged the picture before it.
+  const upName = up && (hostNamed(up.id) && up.label ? up.label : up.id ? upscalerShort(up.id, up.label) : up.label);
   // What the display receives, when it is more than the usual 8-bit SDR picture.
   const out = stream.output || {};
   const outMode = out.hdr ? (out.rtxHdr ? t('hud.out.rtxHdr') : t('hud.out.hdr10')) : out.bits === 10 ? t('hud.out.bits10') : '';

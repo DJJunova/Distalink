@@ -13,7 +13,7 @@ import { pushToast } from '../lib/toasts.js';
 import { usePref } from '../lib/prefs.js';
 import { APPEARANCE_KEY, sanitizeAppearance } from '../lib/appearance.js';
 import { modalOpened, modalClosing } from '../lib/top-layer.js';
-import { useAdvanced, viewOptions } from '../lib/settings-view.js';
+import { useAdvanced, viewOptions, optionPending } from '../lib/settings-view.js';
 import { factorOf, maxFactor, frameGenStats } from '../lib/framegen.js';
 import { latestStats } from '../lib/stats.js';
 import { Icon } from '../components/icon.js';
@@ -212,11 +212,14 @@ export function QuickMenu({ onClose, compare, watch, onOpenKeyboard, lowerProfil
 
   const upscalerItems = viewOptions(upscaler, settings['image.upscaler'], advanced, system).map((o) => {
     const block = optionBlock(o, system);
+    // Not looked for yet in this run (nothing needed it): it can be chosen, and choosing it
+    // is what makes the host look. If the card cannot run it, the host says what it uses.
+    const pending = optionPending(o, system);
     return {
       label: pick(o.label),
       checked: settings['image.upscaler'] === o.value,
-      disabled: block !== null,
-      badge: block === 'soon' ? t('common.soon') : block === 'needs' ? t('settings.unavailable') : o.experimental ? t('common.experimental') : null,
+      disabled: block !== null && !pending,
+      badge: block === 'soon' ? t('common.soon') : pending ? null : block === 'needs' ? t('settings.unavailable') : o.experimental ? t('common.experimental') : null,
       badgeTone: o.experimental && !block ? 'warn' : null,
       onSelect: () => setSetting('image.upscaler', o.value),
     };

@@ -113,6 +113,13 @@ export function resolveUpscalerId(settings, system) {
   return id;
 }
 
+/**
+ * The methods whose label comes from the host while a stream runs: it knows what really
+ * runs and what enlarged the picture before it ("RTX VSR + DLSS 4.5 (modèle M)",
+ * "Lanczos + FSR 3.1.6").
+ */
+export const hostNamed = (id) => id === 'dlss' || id === 'fsr' || id === 'xess';
+
 /** Short name of a method; falls back to the label the host gave for ids unknown here. */
 export function upscalerShort(id, hostLabel) {
   const key = `upscaler.${id}.short`;
@@ -151,8 +158,7 @@ export function pictureInfo(state) {
   }
   let method = upscalerShort(id, hostLabel);
   if (id === 'vsr_sdk') method += ` ${optionLabel(getItem('image.vsrQuality'), settings['image.vsrQuality']).replace(/^\d+\s*·\s*/, '')}`;
-  // DLSS: the host knows which model runs and what covers the still areas ("DLSS 4.5 (modèle L) + RTX VSR").
-  if (id === 'dlss' && hostLabel) method = hostLabel;
+  if (hostNamed(id) && hostLabel) method = hostLabel;
   return {
     id,
     method,

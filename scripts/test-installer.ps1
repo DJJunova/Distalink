@@ -1,8 +1,8 @@
 # Tries the installer creer_installeur.bat has just prepared, without touching the
 # copy of Distalink installed on this PC: the same script is compiled as a test
 # installation (its own identity, no administrator rights, no firewall rule, no
-# shortcut), installed in a folder of the build root with different choices of
-# components, and removed again. What is checked each time: which folders of the
+# shortcut, nothing started), installed in a folder of the build root with
+# different choices of components, and removed again. What is checked each time: which folders of the
 # technologies are there, and with which files.
 #
 #   .\scripts\test-installer.ps1 [-Keep]
@@ -34,6 +34,11 @@ $has = @{
 }
 $all = @('main') + @('nvidia', 'fsr', 'xess' | Where-Object { $has[$_] })
 
+# What a run that was cut short may have left: its folder, and the test installation's
+# own entry among the current user's programs (the next run would otherwise take its
+# choice of components for a choice to keep).
+$testEntry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{0E6C1B5D-52B5-4E0B-9C0E-6B9B0C5A7D11}_is1'
+if (Test-Path -LiteralPath $testEntry) { Remove-Item -LiteralPath $testEntry -Recurse -Force }
 if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 New-Item -ItemType Directory -Force $work | Out-Null
 Write-Host "== Compiling the test installation (components: $($all -join ', '))"
@@ -47,7 +52,7 @@ function Check([string]$What, [bool]$Ok) {
 }
 
 function Install([string]$Dir, [string]$Components) {
-    $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOICONS', '/TASKS=', "/DIR=$Dir", "/LOG=$Dir.log")
+    $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=', "/DIR=`"$Dir`"", "/LOG=`"$Dir.log`"")
     if ($Components) { $arguments += "/COMPONENTS=$Components" }
     $process = Start-Process -FilePath $setup -ArgumentList $arguments -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "The test installation ended with code $($process.ExitCode) (see $Dir.log)" }
@@ -78,25 +83,30 @@ function Uninstall([string]$Dir) {
 }
 
 $dir = Join-Path $work 'a'
-Write-Host '== A first installation with everything (no choice given, as a new user gets it)'
-Install $dir ''
-Expect $dir $all
-Write-Host '== The same folder again with the program alone (technologies unticked)'
-Install $dir 'main'
-Expect $dir @('main')
-if ($has.xess) {
-    Write-Host '== Again with XeSS only'
-    Install $dir 'main,xess'
-    Expect $dir @('main', 'xess')
-    Write-Host '== An update without any choice given (what Distalink starts itself): the choice is kept'
+try {
+    Write-Host '== A first installation with everything (no choice given, as a new user gets it)'
     Install $dir ''
-    Expect $dir @('main', 'xess')
+    Expect $dir $all
+    Write-Host '== The same folder again with the program alone (technologies unticked)'
+    Install $dir 'main'
+    Expect $dir @('main')
+    if ($has.xess) {
+        Write-Host '== Again with XeSS only'
+        Install $dir 'main,xess'
+        Expect $dir @('main', 'xess')
+        Write-Host '== An update without any choice given (what Distalink starts itself): the choice is kept'
+        Install $dir ''
+        Expect $dir @('main', 'xess')
+    }
+    Write-Host '== Again with everything'
+    Install $dir ($all -join ',')
+    Expect $dir $all
+} finally {
+    # (also when a step above failed: nothing of the test installation stays on this PC)
+    Write-Host '== Removal'
+    if (Test-Path $dir) { Uninstall $dir }
+    if (Test-Path -LiteralPath $testEntry) { Remove-Item -LiteralPath $testEntry -Recurse -Force }
 }
-Write-Host '== Again with everything'
-Install $dir ($all -join ',')
-Expect $dir $all
-Write-Host '== Removal'
-Uninstall $dir
 
 if (-not $Keep -and (Test-Path $work)) { Remove-Item -Recurse -Force $work }
 if ($failures -gt 0) { Write-Host "== $failures check(s) FAILED"; exit 1 }

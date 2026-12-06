@@ -1,7 +1,7 @@
-Licences des technologies de NVIDIA, d'AMD et d'Intel
+Licences des technologies @MAKERS@
 
 Distalink lui-même est un logiciel libre, distribué sous la licence GNU Affero General Public License version 3 : son texte est installé avec lui (LICENSE.txt) et son code source est publié sur https://github.com/DJJunova/Distalink.
 
-Cet installeur contient aussi des composants facultatifs qui ne sont pas des logiciels libres : DLSS, RTX Video Super Resolution et RTX Video HDR de NVIDIA, FSR d'AMD, XeSS d'Intel. Ce sont des œuvres distinctes de Distalink. Chacun reste sous la licence de son éditeur, reproduite ci-dessous, s'installe dans son propre dossier (« nvidia », « upscalers ») et peut être décoché à l'étape suivante : Distalink fonctionne sans eux. Le code source de Distalink ne les contient pas.
+Cet installeur contient aussi des composants facultatifs qui ne sont pas des logiciels libres : @LIST@. Ce sont des œuvres distinctes de Distalink. Chacun reste sous la licence de son éditeur, reproduite ci-dessous, s'installe dans son propre dossier à côté de Distalink et peut être décoché plus loin, au choix des composants : Distalink fonctionne sans eux. Le code source de Distalink ne les contient pas.
 
 En poursuivant, tu acceptes ces licences pour les composants que tu installes. En particulier, ces composants ne doivent être ni décompilés, ni désassemblés, ni modifiés, ni redistribués séparément.

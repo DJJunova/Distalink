@@ -793,17 +793,18 @@ void App::OnSlowTick(int64_t now)
 			Toast("warning", Tr("La carte graphique ne suit pas ce niveau de génération d'images : il a été réduit pour ce flux.",
 									 "The graphics card cannot keep up with this level of frame generation: it was lowered for this stream."));
 		}
-		// (DLSS, FSR or XeSS: the one the settings name)
-		const std::string technology = UpscalerLabel(settings_.GetString("image.upscaler"), false);
-		if(renderer_.TakeTechnologyFailedNotice())
+		// (DLSS, FSR or XeSS: the renderer says which one it was)
+		if(const std::string failed = renderer_.TakeTechnologyFailedNotice(); !failed.empty())
 		{
-			Toast("warning", technology + Tr(" n'a pas pu démarrer avec ce flux. Une autre méthode d'agrandissement a pris le relais.",
-													 " could not start with this stream. Another upscaling method took over."));
+			Toast("warning", std::string(UpscalerLabel(failed, false))
+									 + Tr(" n'a pas pu démarrer avec ce flux. Une autre méthode d'agrandissement a pris le relais.",
+											 " could not start with this stream. Another upscaling method took over."));
 		}
-		if(renderer_.TakeTemporalSlowNotice())
+		if(const std::string slow = renderer_.TakeTemporalSlowNotice(); !slow.empty())
 		{
-			Toast("warning", technology + Tr(" prend trop de temps sur cette carte graphique : il est retiré pour ce flux, l'agrandissement reste.",
-													 " takes too long on this graphics card: it is left out for this stream, the upscaling stays."));
+			Toast("warning", std::string(UpscalerLabel(slow, false))
+									 + Tr(" prend trop de temps sur cette carte graphique : il est retiré pour ce flux, l'agrandissement reste.",
+											 " takes too long on this graphics card: it is left out for this stream, the upscaling stays."));
 		}
 		const RenderStats render = renderer_.Stats();
 		if(render.upscaler != pushedUpscaler_ || render.upscalerModel + render.upscalerStill != pushedUpscalerModel_

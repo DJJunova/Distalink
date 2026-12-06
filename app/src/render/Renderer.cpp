@@ -297,6 +297,16 @@ bool Renderer::Start(HWND window, D3DDevice *device, std::wstring rtxDataDir)
 	vsrFailed_ = vsrSdkFailed_ = vsrJudgedInactive_ = false;
 	dlssFailed_ = dlssInUse_ = false;
 	moduleFailed_ = moduleInUse_ = false;
+	temporalOff_ = temporalWaited_ = false;
+	temporalSlowFrames_ = 0;
+	temporalWidth_ = temporalHeight_ = 0;
+	temporalSizeUs_ = 0;
+	temporalChoiceSeen_ = temporalChoices_;
+	{
+		std::lock_guard lock(stateMutex_);
+		technologyFailedNotice_.clear();
+		temporalSlowNotice_.clear();
+	}
 	lastDlssFrameUs_ = 0;
 	vsrSamples_ = 0;
 	vsrGpuMsSum_ = 0;
@@ -387,6 +397,9 @@ void Renderer::SetConfig(const RenderConfig &config)
 {
 	{
 		std::lock_guard lock(stateMutex_);
+		if(config.upscaler != config_.upscaler || config.dlssModel != config_.dlssModel || config.fsrVersion != config_.fsrVersion
+				|| config.enlargeBefore != config_.enlargeBefore || config.vsrQuality != config_.vsrQuality)
+			temporalChoices_++;
 		config_ = config;
 		redrawPending_ = true;
 	}
@@ -686,7 +699,9 @@ void Renderer::PrepareStreamVsr()
 	{
 		std::lock_guard lock(stateMutex_);
 		const auto method = RequestedUpscaler(config_);
-		wanted = method == "auto" || method == "vsr_sdk";
+		// (also what enlarges the picture before DLSS, FSR or XeSS)
+		wanted = method == "auto" || method == "vsr_sdk"
+				|| ((method == "dlss" || method == "fsr" || method == "xess") && config_.enlargeBefore == "auto");
 	}
 	if(wanted)
 	{
@@ -2306,9 +2321,12 @@ std::string Renderer::EffectiveUpscaler(const RenderConfig &config, int sourceWi
 	const char *classic = enlarging ? "lanczos" : "bilinear";
 
 	std::string_view wanted = RequestedUpscaler(config);
-	// What takes over when DLSS, FSR or XeSS cannot be used: the best this card has,
-	// unless the user had the Lanczos filter enlarge before it.
-	const std::string_view withoutTechnology = config.enlargeBefore == "lanczos" ? "lanczos" : "auto";
+	// What takes over when DLSS, FSR or XeSS cannot be used: what was (or would be)
+	// enlarging before it, so that giving the technology up changes nothing else; the
+	// best this card has when the technology was to enlarge by itself.
+	const bool alone = config.enlargeBefore == "off";
+	const std::string_view withoutTechnology = alone ? std::string_view("auto")
+			: config.enlargeBefore == "auto" && sdk ? std::string_view("vsr_sdk") : std::string_view(classic);
 	if(wanted == "dlss")
 	{
 		// Same size (anti-aliasing only) or larger; never chosen by "auto": it is
@@ -2321,13 +2339,16 @@ std::string Renderer::EffectiveUpscaler(const RenderConfig &config, int sourceWi
 	}
 	if(wanted == "fsr" || wanted == "xess" || wanted == "d3d12copy")
 	{
-		// Up to three times larger each way, the most these are made for; like DLSS,
-		// never chosen by "auto". ("d3d12copy": a test of the path they share, at the
-		// picture's own size.)
+		// Like DLSS, never chosen by "auto". Enlarging by themselves: up to three times
+		// larger each way, the most they are made for (after another method they run at
+		// the picture's own size, whatever it is). ("d3d12copy": a test of the path they
+		// share, at the picture's own size.)
 		const bool there = wanted == "fsr" ? fsrAvailable_.load() : wanted == "xess" ? xessAvailable_.load() : copyAvailable_.load();
+		// (a debug view also has the technology enlarge by itself: see DrawFrame)
+		const bool byItself = alone || !config.debugView.empty();
 		const bool fits = wanted == "d3d12copy" ? outWidth == sourceWidth && outHeight == sourceHeight
-				: outWidth >= sourceWidth && outHeight >= sourceHeight && outWidth <= sourceWidth * 3 && outHeight <= sourceHeight * 3
-						&& sourceWidth >= 320 && sourceHeight >= 180;
+				: outWidth >= sourceWidth && outHeight >= sourceHeight && sourceWidth >= 320 && sourceHeight >= 180
+						&& (!byItself || (outWidth <= sourceWidth * 3 && outHeight <= sourceHeight * 3));
 		if(there && dlssUsable_ && !moduleFailed_ && (!temporalOff_ || wanted == "d3d12copy") && fits)
 			return std::string(wanted);
 		wanted = withoutTechnology;
@@ -2907,6 +2928,17 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	vsrUsable_ = aiWritable && !hdrPass;
 	dlssUsable_ = aiWritable && !hdrPass;
 
+	// "Could not run" and "too slow" were said of one choice of the user's: another
+	// (another technology, model or version, another enlargement before it) is
+	// tried afresh.
+	if(const uint32_t choices = temporalChoices_; choices != temporalChoiceSeen_)
+	{
+		temporalChoiceSeen_ = choices;
+		temporalOff_ = false;
+		temporalSlowFrames_ = 0;
+		dlssFailed_ = false;
+		moduleFailed_ = false;
+	}
 	std::string method = EffectiveUpscaler(config, width, height, outWidth, outHeight);
 	// The driver path takes 8-bit SDR pictures straight from the GPU decoder.
 	if(method == "vsr_driver" && (!hardware || tenBit || sourceHdr_ || wide))
@@ -2972,12 +3004,20 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		{
 			temporalSlowFrames_ = 0;
 			temporalOff_ = true;
-			temporalSlowNotice_ = true;
+			{
+				std::lock_guard lock(stateMutex_);
+				temporalSlowNotice_ = method;
+			}
 			LogWarn("render", "{} takes {:.1f} ms per picture on this graphics card: given up for this stream", method, upscaleGpuMs_ - sharedMotionMs_);
 			if(method == "dlss")
 				StopDlss();
 			else
 				StopModuleUpscaler();
+			if(fgFactor <= 1)
+			{
+				motion_.Release(); // (nothing else works from it)
+				lastMotionUs_ = 0;
+			}
 			method = EffectiveUpscaler(config, width, height, outWidth, outHeight);
 			if(method == "vsr_driver" && (!hardware || tenBit || sourceHdr_ || wide))
 				method = "lanczos";
@@ -3063,7 +3103,10 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 			moduleFailed_ = true;
 			StopModuleUpscaler();
 		}
-		technologyFailedNotice_ = true;
+		{
+			std::lock_guard lock(stateMutex_);
+			technologyFailedNotice_ = method;
+		}
 		if(fgFactor <= 1)
 		{
 			motion_.Release(); // (nothing else works from it)
@@ -3076,18 +3119,27 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		effectiveUpscaler_ = method;
 		LogWarn("render", "{} could not run; using {} instead", asked, method);
 	};
+	// (FSR and XeSS are set up for one size: while a window is being resized, a classic
+	// filter draws instead. DLSS keeps to a few fixed enlargements and does not mind.)
+	bool waitsForSize = false;
 	if((temporalNow && !follows) || method == "d3d12copy")
 	{
-		upscaled = method == "dlss" ? RunDlss(config, width, height, outWidth, outHeight, frame->pts)
-				: RunModuleUpscaler(config, method, width, height, outWidth, outHeight, frame->pts);
-		if(!upscaled)
-			technologyFailed();
+		waitsForSize = (method == "fsr" || method == "xess") && !TemporalSizeSettled(outWidth, outHeight);
+		if(!waitsForSize)
+		{
+			upscaled = method == "dlss" ? RunDlss(config, width, height, outWidth, outHeight, frame->pts)
+					: RunModuleUpscaler(config, method, width, height, outWidth, outHeight, frame->pts);
+			if(!upscaled)
+				technologyFailed();
+		}
 	}
 
 	// What the stages below draw: the method itself, or what enlarges before the
 	// technology that follows.
 	std::string spatial = method;
-	if(follows)
+	if(waitsForSize)
+		spatial = outWidth > width || outHeight > height ? "lanczos" : "bilinear";
+	else if(follows)
 	{
 		const bool enlarging = outWidth > width || outHeight > height;
 		const bool vsr = config.enlargeBefore == "auto" && vsrSdkAvailable_ && vsrUsable_ && !vsrSdkFailed_ && enlarging && outWidth <= 3840
@@ -3172,8 +3224,12 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	}
 	else
 	{
-		method = spatial;
-		effectiveUpscaler_ = method;
+		// (while it waits for the window's size, the technology is still the method)
+		if(!waitsForSize)
+		{
+			method = spatial;
+			effectiveUpscaler_ = method;
+		}
 		upscalerStill_.clear();
 		// (what the pass after the enlargement kept for itself)
 		temporal_ = {};
@@ -3769,6 +3825,39 @@ void Renderer::StopDlss()
 	lastDlssFrameUs_ = 0;
 	upscalerModel_.clear();
 	upscalerStill_.clear();
+	dlssDepth_.reset();
+	dlssDepthWidth_ = dlssDepthHeight_ = 0;
+}
+
+std::string Renderer::TakeTechnologyFailedNotice()
+{
+	std::lock_guard lock(stateMutex_);
+	return std::exchange(technologyFailedNotice_, {});
+}
+
+std::string Renderer::TakeTemporalSlowNotice()
+{
+	std::lock_guard lock(stateMutex_);
+	return std::exchange(temporalSlowNotice_, {});
+}
+
+bool Renderer::TemporalSizeSettled(int outWidth, int outHeight)
+{
+	const int64_t now = NowUs();
+	if(outWidth != temporalWidth_ || outHeight != temporalHeight_)
+	{
+		temporalWidth_ = outWidth;
+		temporalHeight_ = outHeight;
+		temporalSizeUs_ = now;
+	}
+	if(now - temporalSizeUs_ >= kTemporalSettleUs)
+		return true;
+	temporalWaited_ = true;
+	// (the motion is not asked for meanwhile, and what it is estimated from may be
+	// shared with frame generation: it is not to be thrown away for this pause)
+	if(lastDlssFrameUs_ != 0)
+		lastDlssFrameUs_ = now;
+	return false;
 }
 
 bool Renderer::EnsureDlssDepth(int width, int height)
@@ -4003,7 +4092,9 @@ bool Renderer::RunModuleUpscaler(const RenderConfig &config, const std::string &
 	frame.inHeight = height;
 	frame.outWidth = outWidth;
 	frame.outHeight = outHeight;
-	frame.reset = motion.reset;
+	// (what was shown while it waited for the window's size is not what it remembers)
+	frame.reset = motion.reset || temporalWaited_;
+	temporalWaited_ = false;
 	frame.frameMs = frameMs;
 	frame.generation = config.fsrVersion == "3" ? 3 : 0;
 	if(!upscalers_.Upscale(frame))
@@ -4019,22 +4110,8 @@ bool Renderer::RunTemporalPass(const RenderConfig &config, const std::string &me
 	// A window being resized: the technology would be rebuilt at every size it goes
 	// through (half a second each for some). It waits until the size has settled;
 	// the enlarged picture is shown as it is meanwhile.
-	const int64_t now = NowUs();
-	if(outWidth != temporalWidth_ || outHeight != temporalHeight_)
-	{
-		temporalWidth_ = outWidth;
-		temporalHeight_ = outHeight;
-		temporalSizeUs_ = now;
-	}
-	if(now - temporalSizeUs_ < kTemporalSettleUs)
-	{
-		temporalWaited_ = true;
-		// (the motion is not asked for meanwhile, and what it is estimated from may be
-		// shared with frame generation: it is not to be thrown away for this pause)
-		if(lastDlssFrameUs_ != 0)
-			lastDlssFrameUs_ = now;
+	if(!TemporalSizeSettled(outWidth, outHeight))
 		return true;
-	}
 
 	MotionEstimator::Result motion;
 	float frameMs = 0.0f;

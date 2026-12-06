@@ -65,7 +65,7 @@ public:
 	/// "FSR 3.1.6", "XeSS 3.0.2"...: what the technology really is on this card.
 	std::string Name(Technology technology) const;
 	bool Upscale(const UpscalerFrame &frame);
-	/// Frees the upscaler and the pictures it kept.
+	/// Frees the upscaler in use; the pictures it shares and its device stay until Shutdown.
 	void Release();
 
 private:

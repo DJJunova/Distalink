@@ -3,7 +3,7 @@
 // group, or an option of a choice). The view is a preference of the interface: it changes
 // what is shown, never a value.
 import { usePref, setPref, getPref } from './prefs.js';
-import { missingCapability, optionBlock, unmetRequires } from './schema.js';
+import { missingCapability, capabilityPending, optionBlock, unmetRequires } from './schema.js';
 
 export const ADVANCED_KEY = 'settings.advanced';
 
@@ -48,8 +48,18 @@ export function viewGroups(groups, view) {
   return { groups: out, hidden };
 }
 
-/** The options of a choice a view shows: all of them, or without the advanced ones (the current value always stays). */
+/** An option only held back because its technology has not been looked for yet on this PC (it may well be there). */
+export function optionPending(option, system, getValue) {
+  return optionBlock(option, system, getValue) === 'needs' && capabilityPending(system, missingCapability(system, option.needs));
+}
+
+/**
+ * The options of a choice a view shows: all of them, or without the advanced ones (the current
+ * value always stays). One that cannot be chosen on this PC is left out, except while its
+ * technology is still to be looked for.
+ */
 export function viewOptions(item, value, advanced, system, getValue) {
   const options = item.options || [];
-  return options.filter((o) => o.value === value || ((advanced || !o.advanced) && !optionBlock(o, system, getValue)));
+  const open = (o) => !optionBlock(o, system, getValue) || optionPending(o, system, getValue);
+  return options.filter((o) => o.value === value || ((advanced || !o.advanced) && open(o)));
 }

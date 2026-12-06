@@ -9,9 +9,10 @@
 # and -NoUpscalers leave them out even then, and build in a folder of their own
 # (the everyday build is left as it is).
 #
-# dist\Distalink is always assembled from an empty folder, and interface files
-# kept out of the published sources (.gitignore) stay out of it: what is shared
-# never holds anything the repository does not.
+# dist\Distalink is always assembled afresh (only what a portable copy run from
+# that folder holds is kept: portable.txt and its data folder), and interface files
+# kept out of the published sources (.gitignore) stay out of it. What is published
+# is built from a clean clone of the version's tag.
 #
 # Keep this file ASCII-only (Windows PowerShell 5.1).
 param(
@@ -92,9 +93,13 @@ if (-not (Test-Path $exe)) { throw "Build did not produce $exe" }
 
 if (-not $NoStage) {
     $dist = Join-Path $repo 'dist\Distalink'
-    # Assembled from an empty folder: nothing an earlier build left (a technology
-    # since left out, a local file) can stay behind in it.
-    if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
+    # Assembled afresh: nothing an earlier build left (a technology since left out,
+    # a local file) can stay behind in it. Except what a portable copy run from this
+    # folder holds: its settings, paired consoles and sign-ins are the user's.
+    if (Test-Path $dist) {
+        Get-ChildItem $dist -Force | Where-Object { $_.Name -ne 'data' -and $_.Name -ne 'portable.txt' } |
+            Remove-Item -Recurse -Force
+    }
     New-Item -ItemType Directory -Force $dist | Out-Null
     Copy-Item $exe $dist -Force
     Copy-Item (Join-Path $buildDir 'distalink_core.dll') $dist -Force
@@ -130,9 +135,12 @@ if (-not $NoStage) {
     # distalink_upscalers.dll in its own folder, with the libraries AMD and Intel
     # publish and sign, taken from their kits as they are, and their licences.
     $upscalersBuild = Join-Path $buildDir 'upscalers'
-    if (-not $NoUpscalers -and (Test-Path (Join-Path $upscalersBuild 'distalink_upscalers.dll'))) {
+    $kits = Join-Path $repo 'third_party\upscalers'
+    # (a module left by an earlier build is of no use without a kit)
+    $anyKit = (Test-Path (Join-Path $kits 'fsr\Kits\FidelityFX\signedbin\amd_fidelityfx_loader_dx12.dll')) -or
+        (Test-Path (Join-Path $kits 'xess\bin\libxess.dll'))
+    if (-not $NoUpscalers -and $anyKit -and (Test-Path (Join-Path $upscalersBuild 'distalink_upscalers.dll'))) {
         $upscalersDist = Join-Path $dist 'upscalers'
-        $kits = Join-Path $repo 'third_party\upscalers'
         New-Item -ItemType Directory -Force $upscalersDist | Out-Null
         Copy-Item (Join-Path $upscalersBuild 'distalink_upscalers.dll') $upscalersDist -Force
         Copy-Item (Join-Path $repo 'upscalers\LICENSE.txt') (Join-Path $upscalersDist 'LICENSE.txt') -Force

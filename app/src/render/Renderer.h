@@ -197,8 +197,9 @@ public:
 	bool XessAvailable() const { return xessAvailable_; }
 	/// DLSS, FSR or XeSS could not run with this stream / proved too slow for this
 	/// graphics card: another method took over, and the user should be told once.
-	bool TakeTechnologyFailedNotice() { return technologyFailedNotice_.exchange(false); }
-	bool TakeTemporalSlowNotice() { return temporalSlowNotice_.exchange(false); }
+	/// (which one it was: "dlss", "fsr" or "xess"; empty: nothing to tell)
+	std::string TakeTechnologyFailedNotice();
+	std::string TakeTemporalSlowNotice();
 	/// "FSR 3.1.6", "XeSS 2.0.2": what the module's technologies are on this card ("" when absent).
 	std::string FsrName() const;
 	std::string XessName() const;
@@ -372,6 +373,9 @@ private:
 	/// just enlarged into scaled_ (which then holds the result).
 	bool RunTemporalPass(const RenderConfig &config, const std::string &method, int width, int height, int outWidth, int outHeight,
 			int64_t picture);
+	/// A window being resized: a technology set up for one size would be rebuilt at
+	/// every size it goes through. false: the size changed too recently, it waits.
+	bool TemporalSizeSettled(int outWidth, int outHeight);
 	bool EnsureDlssDepth(int width, int height);
 	void StopDlss();
 
@@ -573,8 +577,12 @@ private:
 	int dlssDepthWidth_ = 0;
 	int dlssDepthHeight_ = 0;
 	std::atomic<bool> dlssAvailable_{ false };
-	std::atomic<bool> technologyFailedNotice_{ false };
-	std::atomic<bool> temporalSlowNotice_{ false };
+	std::string technologyFailedNotice_, temporalSlowNotice_; // (stateMutex_) the technology each is about
+	/// Counts the changes of what the user chose for these technologies (which one,
+	/// its model or version, what enlarges before it): "could not run" and "too slow"
+	/// were said of one choice, another is tried afresh.
+	std::atomic<uint32_t> temporalChoices_{ 0 };
+	uint32_t temporalChoiceSeen_ = 0;
 	bool dlssFailed_ = false;
 	bool dlssInUse_ = false;
 	int64_t lastDlssFrameUs_ = 0;

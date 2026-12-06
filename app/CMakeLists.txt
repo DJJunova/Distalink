@@ -203,13 +203,23 @@ endif()
 # The upscalers that only exist for Direct3D 12 -- AMD FSR, Intel XeSS -- live in a
 # second separate module, distalink_upscalers.dll (sources in ../upscalers, MIT
 # licence), loaded at run time from the "upscalers" folder next to Distalink.exe.
-# It is built when third_party/upscalers is there (see its LISEZMOI.txt): each
-# technology is compiled in when its headers are found, and its libraries are
-# copied next to the module.
+# It is built when the kit of at least one of them is in third_party/upscalers
+# (see its LISEZMOI.txt): each technology is compiled in when its headers are
+# found, and its libraries are copied next to the module.
 target_include_directories(Distalink PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../upscalers/include")
 option(PSR_USE_UPSCALER_SDKS "Build the upscalers module from what is found in third_party/upscalers" ON)
 set(PSR_UPSCALERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/upscalers" CACHE PATH "Folder of the FSR and XeSS kits (optional)")
-if(PSR_USE_UPSCALER_SDKS AND EXISTS "${PSR_UPSCALERS_DIR}")
+set(_psr_fsr_kit "${PSR_UPSCALERS_DIR}/fsr/Kits/FidelityFX")
+set(_psr_xess_kit "${PSR_UPSCALERS_DIR}/xess")
+set(_psr_have_fsr OFF)
+set(_psr_have_xess OFF)
+if(EXISTS "${_psr_fsr_kit}/upscalers/include/ffx_upscale.h" AND EXISTS "${_psr_fsr_kit}/signedbin/amd_fidelityfx_loader_dx12.dll")
+	set(_psr_have_fsr ON)
+endif()
+if(EXISTS "${_psr_xess_kit}/inc/xess/xess_d3d12.h" AND EXISTS "${_psr_xess_kit}/bin/libxess.dll")
+	set(_psr_have_xess ON)
+endif()
+if(PSR_USE_UPSCALER_SDKS AND (_psr_have_fsr OR _psr_have_xess))
 	set(_psr_upscalers_out "${CMAKE_CURRENT_BINARY_DIR}/upscalers")
 	add_library(distalink_upscalers SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../upscalers/src/UpscalersModule.cpp")
 	set_target_properties(distalink_upscalers PROPERTIES
@@ -231,8 +241,7 @@ if(PSR_USE_UPSCALER_SDKS AND EXISTS "${PSR_UPSCALERS_DIR}")
 	# AMD FSR: the interface's headers, and AMD's signed libraries next to the module
 	# (the loader finds the upscaler library beside itself, or the one a Radeon
 	# driver brings).
-	set(_psr_fsr_kit "${PSR_UPSCALERS_DIR}/fsr/Kits/FidelityFX")
-	if(EXISTS "${_psr_fsr_kit}/upscalers/include/ffx_upscale.h" AND EXISTS "${_psr_fsr_kit}/signedbin/amd_fidelityfx_loader_dx12.dll")
+	if(_psr_have_fsr)
 		message(STATUS "FSR SDK: ${_psr_fsr_kit}")
 		target_compile_definitions(distalink_upscalers PRIVATE PSR_HAVE_FSR)
 		target_include_directories(distalink_upscalers SYSTEM PRIVATE "${_psr_fsr_kit}/api/include" "${_psr_fsr_kit}/upscalers/include")
@@ -246,8 +255,7 @@ if(PSR_USE_UPSCALER_SDKS AND EXISTS "${PSR_UPSCALERS_DIR}")
 	endif()
 
 	# Intel XeSS: its headers, and Intel's library next to the module.
-	set(_psr_xess_kit "${PSR_UPSCALERS_DIR}/xess")
-	if(EXISTS "${_psr_xess_kit}/inc/xess/xess_d3d12.h" AND EXISTS "${_psr_xess_kit}/bin/libxess.dll")
+	if(_psr_have_xess)
 		message(STATUS "XeSS SDK: ${_psr_xess_kit}")
 		target_compile_definitions(distalink_upscalers PRIVATE PSR_HAVE_XESS)
 		target_include_directories(distalink_upscalers SYSTEM PRIVATE "${_psr_xess_kit}/inc")
@@ -258,7 +266,7 @@ if(PSR_USE_UPSCALER_SDKS AND EXISTS "${PSR_UPSCALERS_DIR}")
 		message(STATUS "XeSS SDK: not found (no XeSS)")
 	endif()
 elseif(PSR_USE_UPSCALER_SDKS)
-	message(STATUS "Upscalers module: not built (no third_party/upscalers)")
+	message(STATUS "Upscalers module: not built (no FSR or XeSS kit in third_party/upscalers)")
 endif()
 
 # Debug information in release builds too: it is what makes a crash dump readable.

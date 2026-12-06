@@ -53,8 +53,10 @@ export function ImageSettings({ focusKey = null }) {
   const lacking = [];
   if (gpu.vendor === 'nvidia' && gpu.nvidiaModule && gpu.nvidiaModule !== 'installed') lacking.push(['nvidia', gpu.nvidiaModule]);
   if (gpu.upscalersModule && gpu.upscalersModule !== 'installed') lacking.push(['upscalers', gpu.upscalersModule]);
-  const lackingState = lacking.some(([, state]) => state === 'incompatible') ? 'incompatible' : 'missing';
-  const lackingList = lacking.map(([part]) => t(`image.parts.${part}`)).join(t('image.parts.separator'));
+  // (one notice for what is not there, one for what was made for another version)
+  const lackingNotices = ['missing', 'incompatible']
+    .map((state) => ({ state, list: lacking.filter(([, s]) => s === state).map(([part]) => t(`image.parts.${part}`)).join(t('image.parts.separator')) }))
+    .filter((notice) => notice.list);
   const getValue = (key) => settings[key];
   const onChange = (key, value) => setSetting(key, value);
   const onReset = (key) => resetSetting(key);
@@ -105,14 +107,14 @@ export function ImageSettings({ focusKey = null }) {
       ? html`<${Notice} tone="warn" title=${t('image.inactive.title', { method: info.method })}>${t('image.inactive.text')}<//>`
       : null}
 
-    ${lacking.length
-      ? html`<${Notice} icon="info" title=${t(`image.parts.${lackingState}.title`)}>
-          ${t(`image.parts.${lackingState}.text`, { list: lackingList })}
+    ${lackingNotices.map(
+      (notice) => html`<${Notice} key=${notice.state} icon="info" title=${t(`image.parts.${notice.state}.title`)}>
+          ${t(`image.parts.${notice.state}.text`, { list: notice.list })}
           <div class="row row--wrap row--tight" style="margin-top:0.8rem">
             <${Button} iconEnd="external" onClick=${() => run('app.openExternal', { url: RELEASES_URL })}>${t('image.parts.download')}<//>
           </div>
-        <//>`
-      : null}
+        <//>`,
+    )}
 
     ${advanced ? html`<details class="tile">
       <summary class="strong">${t('image.honest.title')}</summary>

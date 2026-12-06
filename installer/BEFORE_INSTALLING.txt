@@ -9,10 +9,10 @@ Free software
 Distalink is distributed under the GNU Affero General Public License version 3: the full text is installed with the application (LICENSE.txt). It uses the protocol library of the chiaki-ng project. The licences of the other components are in the "licenses" folder. Its source code is published at https://github.com/DJJunova/Distalink.
 
 [WITH]
-Technologies of NVIDIA, AMD and Intel
-This installer also contains, as optional components, DLSS, RTX Video Super Resolution and RTX Video HDR (NVIDIA), FSR (AMD) and XeSS (Intel). They are not free software and are not part of Distalink's source code: each stays under its maker's licence, shown on the next step, and is installed in its own folder next to Distalink, which also works without them. Distalink is not sponsored or endorsed by NVIDIA, AMD or Intel.
+@MAKERS@ technologies
+This installer also contains, as optional components, @LIST@. They are not free software and are not part of Distalink's source code: each stays under its maker's licence, which the previous step showed, and is installed in its own folder next to Distalink, which also works without them. You can untick them further on. Distalink is not sponsored or endorsed by @MAKERS_OR@.
 [WITHOUT]
-Technologies of NVIDIA, AMD and Intel
+NVIDIA, AMD and Intel technologies
 This build contains neither DLSS, nor RTX Video Super Resolution driven by the application, nor RTX Video HDR, nor FSR, nor XeSS: it was built from the source code alone. The installer published at https://github.com/DJJunova/Distalink/releases contains them.
 [END]
 

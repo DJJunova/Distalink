@@ -322,7 +322,8 @@ if errorlevel 1 (
 
 REM Copier l'application vers un chemin sans accents (sans les symboles de debogage)
 echo Copie de l'application vers un chemin sans accents...
-robocopy "%~dp0dist\Distalink" "%STAGE%\app" /MIR /XF *.pdb /NFL /NDL /NJH /NJS /NP >nul
+REM (ni ce qu'une copie portable lancee depuis dist y a laisse : portable.txt et data)
+robocopy "%~dp0dist\Distalink" "%STAGE%\app" /MIR /XF *.pdb portable.txt /XD "%~dp0dist\Distalink\data" /NFL /NDL /NJH /NJS /NP >nul
 if !ERRORLEVEL! GEQ 8 (
     echo ======================================================================
     echo   ERREUR: copie de dist\Distalink vers %STAGE%\app impossible
@@ -374,6 +375,9 @@ if errorlevel 1 (
     call :pause_if
     exit /b 1
 )
+REM Jusqu'a la version 0.6, le module NVIDIA avait son propre installeur. Il n'existe
+REM plus : celui d'une ancienne fabrication ne doit pas rester a cote du nouveau.
+if exist "%~dp0installer_output\Distalink_Module_NVIDIA_Setup.exe" del /q "%~dp0installer_output\Distalink_Module_NVIDIA_Setup.exe"
 for %%S in ("%~dp0installer_output\Distalink_Setup.exe") do set "SETUP_SIZE=%%~zS"
 >>"%LOG%" echo [%TIME%] Installeur cree: installer_output\Distalink_Setup.exe (%SETUP_SIZE% octets)
 

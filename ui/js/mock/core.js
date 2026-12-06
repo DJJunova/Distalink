@@ -37,9 +37,8 @@ export function clearSaved(replacement) {
 
 /**
  * Which method the host really uses. "auto" is video super resolution when the card
- * offers it, else Lanczos; a method this PC cannot run (or that is not available yet,
- * like DLSS) falls back the same way.
- * Ids the host reports: vsr_sdk, vsr_driver, sharp, lanczos, bicubic, bilinear, nearest.
+ * offers it, else Lanczos; a method this PC cannot run falls back the same way.
+ * Ids the host reports: vsr_sdk, vsr_driver, dlss, fsr, xess, sharp, lanczos, bicubic, bilinear, nearest.
  */
 export function resolveUpscaler(settings, gpu, lang = 'fr') {
   const labels = {
@@ -60,6 +59,15 @@ export function resolveUpscaler(settings, gpu, lang = 'fr') {
   // (as the host: "auto" with the lowest-latency pacing is the Lanczos filter)
   if (id === 'auto' && settings['display.pacing'] === 'latency') id = 'lanczos';
   if (id === 'auto' || !usable(id)) id = gpu.vsrSdk ? 'vsr_sdk' : gpu.vsrDriver ? 'vsr_driver' : 'lanczos';
+  // As the host: DLSS, FSR and XeSS follow what enlarged the picture, and say what they are.
+  if (id === 'dlss' || id === 'fsr' || id === 'xess') {
+    const before = settings['image.enlargeBefore'];
+    const first = before === 'off' ? '' : before === 'auto' && gpu.vsrSdk ? 'RTX VSR + ' : 'Lanczos + ';
+    const model = { m: 'M', l: 'L', k: 'K' }[settings['image.dlssPreset']] || 'M';
+    const name = id === 'dlss' ? `${model === 'K' ? 'DLSS 4' : 'DLSS 4.5'} (${lang === 'en' ? 'model' : 'modèle'} ${model})`
+      : id === 'fsr' ? (settings['image.fsrVersion'] === '3' ? 'FSR 3.1.6' : gpu.fsrName || 'FSR') : gpu.xessName || 'XeSS';
+    return { id, label: first + name };
+  }
   return { id, label: labels[id][lang] || labels[id].fr };
 }
 

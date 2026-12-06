@@ -97,7 +97,9 @@ typedef struct PsrUpscalersApi
 	   and runs it. Zero: it cannot be used with these sizes or on this card; the
 	   caller falls back on another method. */
 	int (*Upscale)(PsrUpContext *context, const PsrUpFrame *frame);
-	/* Frees the upscaler and the pictures it kept (the device stays). */
+	/* Frees the upscaler in use, once the card has finished with it (FSR's context,
+	   XeSS's set-up). The pictures shared between the two devices and the devices
+	   themselves stay until Destroy. */
 	void (*Release)(PsrUpContext *context);
 } PsrUpscalersApi;
 

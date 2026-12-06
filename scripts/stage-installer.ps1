@@ -8,6 +8,9 @@
 #   version.iss, which tells the script the version and which of those
 #       technologies are there (each is a component of the installer).
 #
+# The texts name exactly what this build contains: @LIST@ (the technologies, each
+# with its maker), @MAKERS@ and @MAKERS_OR@ (the makers) are filled in here.
+#
 #   .\scripts\stage-installer.ps1 -Stage <folder> -Version 1.2.3 -Version4 1.2.3.0
 #
 # Keep this file ASCII-only (Windows PowerShell 5.1).
@@ -36,9 +39,35 @@ $any = $nvidia -or $fsr -or $xess
 if ((Test-Path (Join-Path $app 'upscalers')) -and -not ($fsr -or $xess)) {
     throw 'The upscalers folder holds neither FSR nor XeSS: it must not be in the application.'
 }
+# (NVIDIA's part depends on which of its kits were there: the RTX Video SDK cannot be fetched)
+$nvidiaNames = @()
+if ($nvidia -and (Test-Path (Join-Path $app 'nvidia\nvngx_dlss.dll'))) { $nvidiaNames += 'DLSS' }
+if ($nvidia -and (Test-Path (Join-Path $app 'nvidia\nvngx_vsr.dll'))) { $nvidiaNames += 'RTX Video Super Resolution' }
+if ($nvidia -and (Test-Path (Join-Path $app 'nvidia\nvngx_truehdr.dll'))) { $nvidiaNames += 'RTX Video HDR' }
+if ($nvidia -and $nvidiaNames.Count -eq 0) { throw 'The nvidia folder holds none of NVIDIA''s libraries: it must not be in the application.' }
 
 function Read-Text([string]$File) {
     return [IO.File]::ReadAllText($File, $utf8).Replace("`r`n", "`n").Replace("`n", $nl)
+}
+
+# "a", "a et b", "a, b et c"
+function Join-List([string[]]$Items, [string]$Last) {
+    if ($Items.Count -le 1) { return ($Items -join '') }
+    return (($Items[0..($Items.Count - 2)] -join ', ') + " $Last " + $Items[-1])
+}
+
+# The technologies this build contains, each with its maker, and the makers.
+function Get-Names([string]$And, [string]$Or) {
+    $groups = @()
+    $makers = @()
+    if ($nvidia) { $groups += ((Join-List $nvidiaNames $And) + ' (NVIDIA)'); $makers += 'NVIDIA' }
+    if ($fsr) { $groups += 'FSR (AMD)'; $makers += 'AMD' }
+    if ($xess) { $groups += 'XeSS (Intel)'; $makers += 'Intel' }
+    return @{ List = (Join-List $groups $And); Makers = (Join-List $makers $And); MakersOr = (Join-List $makers $Or) }
+}
+
+function Set-Names([string]$Text, $Names) {
+    return $Text.Replace('@LIST@', $Names.List).Replace('@MAKERS_OR@', $Names.MakersOr).Replace('@MAKERS@', $Names.Makers)
 }
 
 # The texts shown before installing hold one paragraph for an installer with these
@@ -51,10 +80,15 @@ function Select-Paragraph([string]$Text, [bool]$With) {
     return $Text.Substring(0, $found.Index) + $kept + $Text.Substring($found.Index + $found.Length)
 }
 
+$french = Get-Names 'et' 'ou'
+$english = Get-Names 'and' 'or'
+
 [IO.File]::WriteAllText((Join-Path $Stage 'installer.iss'), (Read-Text (Join-Path $source 'installer.iss')), $bom)
-foreach ($name in 'AVANT_INSTALLATION.txt', 'BEFORE_INSTALLING.txt') {
-    $text = Select-Paragraph (Read-Text (Join-Path $source $name)) $any
-    [IO.File]::WriteAllText((Join-Path $Stage $name), $text, $bom)
+foreach ($pair in @(@('AVANT_INSTALLATION.txt', $french), @('BEFORE_INSTALLING.txt', $english))) {
+    $text = Select-Paragraph (Read-Text (Join-Path $source $pair[0])) $any
+    $text = Set-Names $text $pair[1]
+    if ($text.Contains('@')) { throw "A name was not filled in $($pair[0])" }
+    [IO.File]::WriteAllText((Join-Path $Stage $pair[0]), $text, $bom)
 }
 
 # The licence page: what Distalink says about each part, then its maker's own text.
@@ -77,16 +111,21 @@ if ($any) {
         $parts += 'AMD FSR' + $nl + $nl + $text.TrimEnd()
     }
     if ($xess) { $parts += (Read-Text (Join-Path $app 'upscalers\INTEL-XeSS-LICENSE.txt')).TrimEnd() }
-    foreach ($pair in @(@('LICENCES_EN_TETE.txt', 'LICENCES_FR.txt'), @('LICENSES_HEADER.txt', 'LICENSES_EN.txt'))) {
-        $page = (Read-Text (Join-Path $source $pair[0])).TrimEnd()
+    foreach ($entry in @(@('LICENCES_EN_TETE.txt', 'LICENCES_FR.txt', $french), @('LICENSES_HEADER.txt', 'LICENSES_EN.txt', $english))) {
+        $page = Set-Names (Read-Text (Join-Path $source $entry[0])).TrimEnd() $entry[2]
+        if ($page.Contains('@')) { throw "A name was not filled in $($entry[0])" }
         foreach ($part in $parts) { $page += $nl + $nl + $rule + $nl + $nl + $part }
-        [IO.File]::WriteAllText((Join-Path $Stage $pair[1]), $page + $nl, $bom)
+        [IO.File]::WriteAllText((Join-Path $Stage $entry[1]), $page + $nl, $bom)
     }
 }
 
 $lines = @("#define MyAppVersion `"$Version`"", "#define MyAppVersion4 `"$Version4`"")
 if ($any) { $lines += '#define WithTechnologies' }
-if ($nvidia) { $lines += '#define WithNvidia' }
+if ($nvidia) {
+    $lines += '#define WithNvidia'
+    # (what the NVIDIA component is said to hold)
+    $lines += "#define NvidiaList `"$($nvidiaNames -join ', ')`""
+}
 if ($fsr) { $lines += '#define WithFsr' }
 if ($xess) { $lines += '#define WithXess' }
 # (the components the module that drives FSR and XeSS is installed with)
@@ -96,9 +135,6 @@ if ($xess) { $drives += 'xess' }
 if ($drives.Count -gt 0) { $lines += "#define UpscalerComponents `"$($drives -join ' ')`"" }
 [IO.File]::WriteAllLines((Join-Path $Stage 'version.iss'), $lines, $bom)
 
-$summary = @()
-if ($nvidia) { $summary += 'NVIDIA' }
-if ($fsr) { $summary += 'AMD FSR' }
-if ($xess) { $summary += 'Intel XeSS' }
-if ($summary.Count -eq 0) { $summary = @('none') }
-Write-Host "== Installer prepared in $Stage (technologies: $($summary -join ', '))"
+$summary = 'none'
+if ($any) { $summary = $english.List }
+Write-Host "== Installer prepared in $Stage (technologies: $summary)"
