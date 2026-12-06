@@ -4,6 +4,7 @@ cbuffer MotionParams : register(b0)
 	float4 size1; // same for the render target
 	float4 args;
 	float4 args2;
+	float4 args3;
 };
 
 Texture2D tex0 : register(t0);
@@ -184,6 +185,256 @@ float4 PSSolve(VSOut i) : SV_Target
 	return float4(f + d, b.z, 1);
 }
 
+// ------------------------------------------------------------------------
+// Searching the motion by comparing pieces of the two pictures.
+//
+// Following the slope of the picture (the passes above) finds a motion only as
+// far as one detail of the picture reaches: a thin line on a plain ground, an
+// arm, a post that move by several times their own width between two pictures
+// are out of its reach on every level of the pyramid. For those, motions are
+// *proposed* and the one that brings the two pictures together around the texel
+// is kept: the motion of the neighbours (what one texel found spreads to the
+// whole of the thing it belongs to), the motion the same place had one picture
+// earlier (things mostly go on moving as they did), the motion found the other
+// way round, no motion at all, and a few tries further away.
+
+// How badly a motion brings the other picture onto this one around a texel:
+// mean difference over nine places. tex0: this picture, tex2: the other.
+float Cost(float2 uv, float2 v)
+{
+	float2 shift = v * size0.zw;
+	// (outside the other picture there is nothing to compare with: neither a
+	// match nor a mismatch, a fixed middling price)
+	float2 centre = uv + shift;
+	if(any(centre < 0.0) || any(centre > 1.0))
+		return 0.03;
+	float sum = 0.0;
+	for(int y = -1; y <= 1; y++)
+	{
+		for(int x = -1; x <= 1; x++)
+		{
+			float2 p = uv + float2(x, y) * size0.zw * args2.z;
+			sum += abs(tex0.SampleLevel(sampLinear, p, 0).r - tex2.SampleLevel(sampLinear, p + shift, 0).r);
+		}
+	}
+	return sum / 9.0;
+}
+
+float Hash(float2 p, float seed)
+{
+	return frac(sin(dot(p + seed, float2(12.9898, 78.233))) * 43758.5453);
+}
+
+// tex0: this picture (size0), tex2: the other one, tex3: the motion so far
+// (args.xy: to this level's texels), tex1: a motion known from elsewhere.
+// args.z: what tex1 is (0: nothing; 1 / -1: the motion of this very place, as it
+// is or reversed; 2 / -2: the motion of the place this texel's point has in the
+// other picture, found by following it), args.w: tex1 to this level's texels.
+// args2.x: how far the neighbours are looked at (texels), args2.y: how far the
+// tries go, args2.z: spacing of the nine places compared, args2.w: what a motion
+// must gain, per texel it differs from the motion so far, to replace it.
+float4 PSSearch(VSOut i) : SV_Target
+{
+	float2 own = tex3.SampleLevel(sampLinear, i.uv, 0).xy * args.xy;
+	float2 bestV = own;
+	float best = Cost(i.uv, own);
+	float2 texel = size0.zw;
+#define TRY(candidate) { float2 c_ = (candidate); float cost_ = Cost(i.uv, c_) + args2.w * min(length(c_ - own), 8.0); if(cost_ < best) { best = cost_; bestV = c_; } }
+	// what the neighbours have: near ones, then further
+	static const float2 ring[8] = { float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1), float2(0.7, 0.7), float2(-0.7, 0.7), float2(0.7, -0.7),
+		float2(-0.7, -0.7) };
+	for(int k = 0; k < 8; k++)
+	{
+		float reach = k < 4 ? args2.x : args2.x * 3.0;
+		TRY(tex3.SampleLevel(sampPoint, i.uv + ring[k] * reach * texel, 0).xy * args.xy);
+	}
+	// what is known from elsewhere
+	float mode = abs(args.z);
+	if(mode > 0.5)
+	{
+		float way = args.z > 0.0 ? 1.0 : -1.0;
+		float2 c0 = way * tex1.SampleLevel(sampLinear, i.uv, 0).xy * args.w;
+		if(mode > 1.5)
+		{
+			float2 c1 = way * tex1.SampleLevel(sampLinear, i.uv + c0 * texel, 0).xy * args.w;
+			float2 c2 = way * tex1.SampleLevel(sampLinear, i.uv + c1 * texel, 0).xy * args.w;
+			TRY(c1);
+			TRY(c2);
+			// Which points of the other picture land on this texel? Around the place
+			// the best motion so far points to, the other picture's own field is
+			// looked at, a texel in three: a point there whose motion brings it here
+			// is one this texel may be. That is how a thin thing found from the other
+			// side (a post, an arm: its motion is that of no neighbour, and nothing
+			// around says where to look for it) is found from this side too.
+			float2 aim = bestV;
+			int span = (int)args3.y;
+			for(int sy = -3; sy <= 3; sy++)
+			{
+				for(int sx = -3; sx <= 3; sx++)
+				{
+					if(abs(sx) > span || abs(sy) > span)
+						continue;
+					float2 guess = aim + float2(sx, sy) * 3.0;
+					float2 g = way * tex1.SampleLevel(sampPoint, i.uv + guess * texel, 0).xy * args.w;
+					float2 off = g - guess;
+					if(dot(off, off) < 4.0 && dot(g - aim, g - aim) > 1.0)
+						TRY(g);
+				}
+			}
+		}
+		else
+			TRY(c0);
+	}
+	// nothing moves
+	TRY(float2(0.0, 0.0));
+	// every motion within args3.x texels of the best so far (the small levels: a
+	// thin thing that moves on its own is found there or never), or a few tries
+	// away from it, closer and closer
+	float2 middle = bestV;
+	int window = (int)args3.x;
+	if(window > 0)
+	{
+		for(int wy = -3; wy <= 3; wy++)
+		{
+			for(int wx = -3; wx <= 3; wx++)
+			{
+				// (args3.z texels apart: a thing a few texels wide is still caught, half
+				// on it, and the steps of one texel that follow bring the motion onto it)
+				if(abs(wx) <= window && abs(wy) <= window && (wx != 0 || wy != 0))
+					TRY(middle + float2(wx, wy) * args3.z);
+			}
+		}
+	}
+	else
+	{
+		float2 pixel = i.uv * size0.xy;
+		float reachOut = args2.y;
+		for(int n = 0; n < 4; n++)
+		{
+			float angle = Hash(pixel, args2.y + n * 7.31) * 6.2831853;
+			float far = reachOut * (0.35 + 0.65 * Hash(pixel.yx, 3.7 + n));
+			TRY(bestV + float2(cos(angle), sin(angle)) * far);
+			reachOut *= 0.5;
+		}
+	}
+	// and one texel around it
+	float2 centre = bestV;
+	for(int m = 0; m < 4; m++)
+		TRY(centre + ring[m]);
+#undef TRY
+	return float4(bestV, best, 1.0);
+}
+
+// tex0: this picture, tex2: the other one, tex1 and tex3: two motions for each
+// texel (tex3 scaled by args.xy). The one that brings the pictures together best
+// (tex3 when there is nothing to choose between them).
+float4 PSChoose(VSOut i) : SV_Target
+{
+	float4 a = tex3.SampleLevel(sampPoint, i.uv, 0);
+	float4 b = tex1.SampleLevel(sampPoint, i.uv, 0);
+	a.xy *= args.xy;
+	return Cost(i.uv, b.xy) + 0.0005 < Cost(i.uv, a.xy) ? b : a;
+}
+
+// ------------------------------------------------------------------------
+// The two fields against each other.
+//
+// Both fields are kept as the motion towards the previous picture: a texel of
+// the current picture at p shows what the previous picture has at p + f, a
+// texel of the previous picture at p what the current one has at p - f
+// (args.x: +1 or -1, which of the two this pass is for).
+
+// How far two motions are from each other: 0 the same, 1 unrelated.
+float Apart(float2 a, float2 b)
+{
+	float d = length(a - b);
+	return saturate((d - 0.5) / (0.75 + 0.25 * max(length(a), length(b))));
+}
+
+// What a motion is worth for a texel. x: how badly the two pictures agree along
+// it, here and just around; y: how far the other field, at the place it lands
+// on, is from saying the same (1 as well when it lands outside the picture).
+// tex0: this picture, tex2: the other one, tex1: the other field.
+float2 Worth(float2 uv, float2 f)
+{
+	float2 land = uv + args.x * f * size0.zw;
+	if(any(land < 0.0) || any(land > 1.0))
+		return float2(0.0, 1.0);
+	float2 o = size0.zw;
+	float m = abs(tex0.SampleLevel(sampPoint, uv, 0).r - tex2.SampleLevel(sampLinear, land, 0).r) * 2.0;
+	m += abs(tex0.SampleLevel(sampPoint, uv + float2(o.x, 0), 0).r - tex2.SampleLevel(sampLinear, land + float2(o.x, 0), 0).r);
+	m += abs(tex0.SampleLevel(sampPoint, uv - float2(o.x, 0), 0).r - tex2.SampleLevel(sampLinear, land - float2(o.x, 0), 0).r);
+	m += abs(tex0.SampleLevel(sampPoint, uv + float2(0, o.y), 0).r - tex2.SampleLevel(sampLinear, land + float2(0, o.y), 0).r);
+	m += abs(tex0.SampleLevel(sampPoint, uv - float2(0, o.y), 0).r - tex2.SampleLevel(sampLinear, land - float2(0, o.y), 0).r);
+	// (one of the four texels around the place it lands on moves the same way)
+	float apart = 1.0;
+	for(int k = 0; k < 4; k++)
+	{
+		float2 p = land + float2((k & 1) ? 0.5 : -0.5, (k & 2) ? 0.5 : -0.5) * o;
+		apart = min(apart, Apart(tex1.SampleLevel(sampPoint, p, 0).xy, f));
+	}
+	return float2(m / 6.0, apart);
+}
+
+// tex3: this field. Marks each texel: z the difference left along its motion,
+// w how far the other picture is from showing the same point (0: it does).
+float4 PSMark(VSOut i) : SV_Target
+{
+	float2 f = tex3.SampleLevel(sampPoint, i.uv, 0).xy;
+	float2 worth = Worth(i.uv, f);
+	return float4(f, worth);
+}
+
+// tex3: this field, marked. Each texel takes, among its own motion and those of
+// texels around it, the one both pictures and the other field agree on; where
+// there is none (the other picture does not show this point: something covers
+// it there), the motion of the texel around that looks most like it and whose
+// own point both pictures do show. That is how what is about to be covered, or
+// has just been uncovered, keeps moving with what it belongs to rather than
+// with what covers it.
+// args.y: weight of the other field's disagreement, args.z: of looking different
+// from the texel a motion is taken from, args.w: how far around (texels).
+float4 PSAgree(VSOut i) : SV_Target
+{
+	float4 own = tex3.SampleLevel(sampPoint, i.uv, 0);
+	float here = tex0.SampleLevel(sampPoint, i.uv, 0).r;
+	float2 texel = size0.zw;
+	float2 bestV = own.xy;
+	float bestLeft = own.z;
+	// What a motion costs: how badly the pictures agree along it (which says little
+	// when the other picture does not show the point: two plain places always
+	// agree), the other field's disagreement, how different the texel it is taken
+	// from looks, and whether that texel's own point is one both pictures show.
+	// (its own motion stays unless another is clearly better)
+	float best = own.z * (1.0 - 0.75 * own.w) + 1.25 * args.y * own.w - 0.001;
+	static const float2 ring[8] = { float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1), float2(0.7, 0.7), float2(-0.7, 0.7), float2(0.7, -0.7),
+		float2(-0.7, -0.7) };
+	for(int r = 0; r < 3; r++)
+	{
+		float reach = r == 0 ? 1.0 : (r == 1 ? args.w * 0.4 : args.w);
+		for(int k = 0; k < 8; k++)
+		{
+			// (the far ring: four ways only)
+			if(r == 2 && k >= 4)
+				break;
+			float2 q = i.uv + ring[k] * (r == 0 ? float2(1.0, 1.0) / max(abs(ring[k].x), abs(ring[k].y)) : float2(reach, reach)) * texel;
+			float4 n = tex3.SampleLevel(sampPoint, q, 0);
+			float2 worth = Worth(i.uv, n.xy);
+			float alike = abs(tex0.SampleLevel(sampPoint, q, 0).r - here);
+			// (a motion taken from a texel whose own point the other picture does not show is worth less)
+			float cost = worth.x * (1.0 - 0.75 * worth.y) + args.y * worth.y + args.z * alike + 0.25 * args.y * n.w;
+			if(cost < best)
+			{
+				best = cost;
+				bestV = n.xy;
+				bestLeft = worth.x;
+			}
+		}
+	}
+	// (z: the difference left, w: 1 where it moves, as the field has them)
+	return float4(bestV, bestLeft, any(bestV != 0.0) ? 1.0 : 0.0);
+}
+
 #define SORT2(a, b) { float2 lo = min(a, b); b = max(a, b); a = lo; }
 
 // tex0: motion. Median of the 3x3 neighbourhood, per component: removes
@@ -218,6 +469,10 @@ float4 PSConfidence(VSOut i) : SV_Target
 	float mean = 0.5 * (t.x + t.z);
 	float diff = 0.5 * (t.x - t.z);
 	float least = max(mean - sqrt(diff * diff + t.y * t.y), 0.0);
+	// (args.z: the whole slope counts, an edge included: its motion was found by
+	// comparing the pictures, not by following the slope across it)
+	if(args.z > 0.5)
+		least = mean;
 	float sure = least / (least + args.x);
 
 	static const float2 taps[5] = { float2(0, 0), float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1) };
@@ -313,7 +568,8 @@ float4 PSSettle(VSOut i) : SV_Target
 	float gain = (still - moved) / 9.0;
 	float keep = max(smoothstep(args.x, args.y, gain), smoothstep(args.z, args.w, length(f)));
 	keep *= 1.0 - smoothstep(args2.x, args2.y, -gain);
-	return float4(f * keep, moved / 9.0, keep);
+	// (args2.z < 0: the field is kept as the opposite motion, see MotionEstimator::Field::flowPrevious)
+	return float4(f * keep * (args2.z < 0.0 ? -1.0 : 1.0), moved / 9.0, keep);
 }
 
 // How far the accumulated picture can be shown here, before any smoothing.

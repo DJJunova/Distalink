@@ -8,6 +8,7 @@
 #include <objbase.h>
 #include <shellapi.h>
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <vector>
@@ -29,6 +30,13 @@ namespace {
 ///   --motion-stats          DLSS mode: log figures about that motion
 ///   --shot-phase <j>        ... the j-th picture generated before picture n (frame generation;
 ///                           when the game's own rate is followed, j goes up to factor x ratio - 1)
+///   --shot-series <first>:<count>[:<step>]
+///                           --shot names a folder: every picture shown for `count` pictures of the
+///                           playback from `first` on (one every `step`), generated ones included,
+///                           is saved there as p<picture>_j<phase>_n<pictures>_r<ratio>.raw
+///   --record-stream         also write the video of every PlayStation session, as received, to the
+///                           captures folder (flux-<date>-<time>.h265, 1 GB at most per connection):
+///                           a file --play reads, to look at a defect again without the console
 ///   --display-hz <n>        treat the display as showing n pictures per second (frame generation)
 ///   --play-fps <n>          play the file at n pictures per second instead of 60
 ///   --force-hdr             treat the display as an HDR one, to check the HDR path without it
@@ -84,6 +92,21 @@ psr::LaunchOptions ParseArguments()
 			options.forceHdr = true;
 		else if(arg == L"--shot-phase" && hasValue)
 			options.shotPhase = _wtoi(args[++i].c_str());
+		else if(arg == L"--shot-series" && hasValue)
+		{
+			// first:count[:step]
+			const std::wstring &series = args[++i];
+			const size_t one = series.find(L':');
+			const size_t two = one == std::wstring::npos ? one : series.find(L':', one + 1);
+			if(one != std::wstring::npos)
+			{
+				options.shotSeriesFirst = _wtoi64(series.c_str());
+				options.shotSeriesCount = _wtoi64(series.c_str() + one + 1);
+				options.shotSeriesStep = two == std::wstring::npos ? 1 : std::max(1, _wtoi(series.c_str() + two + 1));
+			}
+		}
+		else if(arg == L"--record-stream")
+			options.recordStream = true;
 		else if(arg == L"--display-hz" && hasValue)
 			options.displayHz = _wtoi(args[++i].c_str());
 		else if(arg == L"--play-fps" && hasValue)

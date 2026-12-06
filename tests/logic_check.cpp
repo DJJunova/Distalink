@@ -190,7 +190,8 @@ void CheckCadenceHardCases()
 		Check(detector.Locked(), "key picture: cadence lost");
 		Follow(detector, game, 200, "key picture");
 	}
-	// The game goes up to the stream's rate: the cadence is given up at once.
+	// The game goes up to the stream's rate: the cadence is given up within a
+	// tenth of a second (not at the first picture that comes early: see below).
 	{
 		CadenceDetector detector;
 		Game game;
@@ -201,7 +202,7 @@ void CheckCadenceHardCases()
 			detector.Feed(game.New());
 			after++;
 		}
-		Check(!detector.Locked() && after <= 3, "faster game: cadence still followed after " + std::to_string(after) + " pictures");
+		Check(!detector.Locked() && after <= 5, "faster game: cadence still followed after " + std::to_string(after) + " pictures");
 		for(int i = 0; i < 600; i++)
 		{
 			detector.Feed(game.New());
@@ -217,6 +218,42 @@ void CheckCadenceHardCases()
 		}
 		Check(detector.Locked() && needed <= 45, "slower game: cadence found after " + std::to_string(needed) + " pictures, more than 45");
 		Check(detector.Ratio() == 2, "slower game: wrong cadence");
+	}
+	// A game that does not keep its pace to the picture: every so often a picture
+	// comes one slot late and the next one on time (N c c N N c ...: a gap of
+	// three, then a gap of one), or one comes a slot early. The cadence is found
+	// all the same, and kept through every slip.
+	for(int every = 12; every <= 25; every += 13)
+	{
+		CadenceDetector detector;
+		Game game;
+		const std::string what = "a slip every " + std::to_string(every) + " pictures of the game";
+		int locked = -1;
+		// (the pattern, picture of the stream by picture: true for a new one)
+		std::vector<bool> pattern;
+		for(int g = 0; g < 400; g++)
+		{
+			if(g % every == every - 1)
+			{
+				// late, then the next one on time
+				pattern.insert(pattern.end(), { true, false, false, true });
+				g++;
+			}
+			else
+				pattern.insert(pattern.end(), { true, false });
+		}
+		int lostAfterLock = 0;
+		for(size_t i = 0; i < pattern.size(); i++)
+		{
+			detector.Feed(pattern[i] ? game.New() : game.Repeat());
+			if(locked < 0 && detector.Locked())
+				locked = static_cast<int>(i);
+			else if(locked >= 0 && !detector.Locked())
+				lostAfterLock++;
+		}
+		Check(locked >= 0 && locked <= 120, what + ": cadence " + (locked < 0 ? "never found" : "found after " + std::to_string(locked) + " pictures"));
+		Check(lostAfterLock == 0, what + ": cadence given up for " + std::to_string(lostAfterLock) + " pictures (" + detector.LostBecause() + ")");
+		Check(detector.Ratio() == 2, what + ": wrong cadence");
 	}
 	// Pictures the display never saw (it was busy): the cadence is counted across
 	// them. Whatever the missing picture was, the one after it shows something new.

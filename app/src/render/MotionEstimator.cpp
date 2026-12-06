@@ -96,6 +96,46 @@ struct Tuning
 	float cubic = 1;
 	/// The cubic filter on every level, not only for the full-size refinement.
 	float cubicAll = 1;
+	/// Motions are proposed and the one that brings the two pictures together is
+	/// kept (see PSSearch), on every level, before the slope is followed: 0 turns
+	/// it off, otherwise the number of rounds per level.
+	float search = 2;
+	/// How far the neighbours' motions are taken from, in texels of the level (and
+	/// three times that), and how far the tries go.
+	float searchNear = 1.5f;
+	float searchFar = 6.0f;
+	/// Spacing of the nine places the pictures are compared at, in texels.
+	float searchSpacing = 1.0f;
+	/// Mean luma difference a motion must gain, per texel it differs from the
+	/// motion so far, to replace it: without it a plain area follows the noise.
+	float searchStay = 0.0015f;
+	/// A step along the slope is kept only where the pictures agree better with it
+	/// (measured: it changes nothing once the fields are set against each other, see `agree`).
+	float verify = 0;
+	/// How sure a motion is: 1 counts any slope (an edge too), 0 only what can be
+	/// seen in every direction.
+	float sureAny = 1;
+	/// On the levels from this one up (0 the full size), every motion within
+	/// `searchWide` texels of the best so far is tried, rather than a few.
+	float searchWideLevel = 2;
+	float searchWide = 2;
+	/// ... `searchWideStep` texels apart.
+	float searchWideStep = 1;
+	/// For the current picture's points: how far around the place a texel's motion
+	/// points to the previous picture's field is looked at for points that land on
+	/// the texel (0 to 3, in steps of three texels of the level; 0: not at all).
+	float searchLanding = 3;
+	/// Rounds of the last pass, where each texel takes among the motions around it
+	/// the one both pictures and the other field agree on (see PSAgree); 0: none.
+	float agree = 3;
+	/// What the other field's disagreement weighs against the difference between
+	/// the pictures, what looking different from the texel a motion is taken from
+	/// weighs, and how far around motions are taken from (texels).
+	float agreeOther = 0.06f;
+	float agreeAlike = 0.15f;
+	float agreeReach = 16.0f;
+	/// The coarser field from the first picture (see SetLight), for a test run.
+	float light = 0;
 	/// Test clips with one known motion: Summarize measures the distance to it.
 	float expect = 0;
 	float expectX = 0;
@@ -148,6 +188,22 @@ Tuning LoadTuning()
 		{ "refineIterations", &tuning.refineIterations },
 		{ "cubic", &tuning.cubic },
 		{ "cubicAll", &tuning.cubicAll },
+		{ "search", &tuning.search },
+		{ "searchNear", &tuning.searchNear },
+		{ "searchFar", &tuning.searchFar },
+		{ "searchSpacing", &tuning.searchSpacing },
+		{ "searchStay", &tuning.searchStay },
+		{ "verify", &tuning.verify },
+		{ "sureAny", &tuning.sureAny },
+		{ "searchWideLevel", &tuning.searchWideLevel },
+		{ "searchWide", &tuning.searchWide },
+		{ "searchWideStep", &tuning.searchWideStep },
+		{ "searchLanding", &tuning.searchLanding },
+		{ "agree", &tuning.agree },
+		{ "agreeOther", &tuning.agreeOther },
+		{ "agreeAlike", &tuning.agreeAlike },
+		{ "agreeReach", &tuning.agreeReach },
+		{ "light", &tuning.light },
 		{ "expect", &tuning.expect },
 		{ "expectX", &tuning.expectX },
 		{ "expectY", &tuning.expectY },
@@ -217,6 +273,21 @@ float HalfToFloat(uint16_t half)
 	return value;
 }
 
+/// (values of a motion field: a few hundred at most, nothing denormal worth keeping)
+uint16_t FloatToHalf(float value)
+{
+	uint32_t bits;
+	std::memcpy(&bits, &value, sizeof(bits));
+	const uint32_t sign = (bits >> 16) & 0x8000u;
+	const int exponent = static_cast<int>((bits >> 23) & 0xFFu) - 127 + 15;
+	const uint32_t mantissa = bits & 0x7FFFFFu;
+	if(exponent <= 0)
+		return static_cast<uint16_t>(sign);
+	if(exponent >= 31)
+		return static_cast<uint16_t>(sign | 0x7BFFu);
+	return static_cast<uint16_t>(sign | (static_cast<uint32_t>(exponent) << 10) | (mantissa >> 13));
+}
+
 } // namespace
 
 bool MotionEstimator::Init(ID3D11Device *device, ID3D11DeviceContext *context)
@@ -241,6 +312,8 @@ bool MotionEstimator::Init(ID3D11Device *device, ID3D11DeviceContext *context)
 		{ motion::PSBlurH, std::addressof(psBlurH_) },       { motion::PSBlurV, std::addressof(psBlurV_) },
 		{ motion::PSProducts, std::addressof(psProducts_) }, { motion::PSSolve, std::addressof(psSolve_) },
 		{ motion::PSProductsCubic, std::addressof(psProductsCubic_) },
+		{ motion::PSSearch, std::addressof(psSearch_) },     { motion::PSChoose, std::addressof(psChoose_) },
+		{ motion::PSMark, std::addressof(psMark_) },         { motion::PSAgree, std::addressof(psAgree_) },
 		{ motion::PSMedian, std::addressof(psMedian_) },     { motion::PSResidual, std::addressof(psResidual_) },
 		{ motion::PSConfidence, std::addressof(psConfidence_) }, { motion::PSSpread, std::addressof(psSpread_) },
 		{ motion::PSSmooth, std::addressof(psSmooth_) },
@@ -301,6 +374,10 @@ void MotionEstimator::Release()
 	psProducts_.reset();
 	psProductsCubic_.reset();
 	psSolve_.reset();
+	psSearch_.reset();
+	psChoose_.reset();
+	psMark_.reset();
+	psAgree_.reset();
 	psMedian_.reset();
 	psConfidence_.reset();
 	psSpread_.reset();
@@ -323,9 +400,19 @@ void MotionEstimator::Reset()
 {
 	field_ = {};
 	havePrevious_ = false;
+	haveHistory_ = false;
 	// Results still on their way belong to pictures that no longer matter.
 	for(auto &readback : readbacks_)
 		readback.pending = false;
+}
+
+void MotionEstimator::SetLight(bool light)
+{
+	if(light == light_)
+		return;
+	light_ = light;
+	// (the levels change: every surface is made again at the next estimate)
+	ReleaseSurfaces();
 }
 
 void MotionEstimator::ReleaseSurfaces()
@@ -336,6 +423,10 @@ void MotionEstimator::ReleaseSurfaces()
 	trust_[0] = {};
 	trust_[1] = {};
 	change_ = {};
+	fields_[0] = {};
+	fields_[1] = {};
+	history_ = {};
+	haveHistory_ = false;
 	for(auto &readback : readbacks_)
 		readback = {};
 	summaryStaging_.reset();
@@ -396,6 +487,8 @@ bool MotionEstimator::EnsureSurfaces(int width, int height)
 	// costs as much again and changes the result by a few hundredths of a
 	// pixel, so it stays off unless a test asks for it)
 	full_ = (width >= kHalfSizeFromWidth && count >= 3) ? 1 : 0;
+	if((light_ || GetTuning().light > 0.5f) && count >= full_ + 4)
+		full_++;
 	finest_ = full_;
 	if(GetTuning().finest >= 0)
 		finest_ = std::clamp(static_cast<int>(GetTuning().finest), 0, count - 1);
@@ -422,7 +515,8 @@ bool MotionEstimator::EnsureSurfaces(int width, int height)
 					&& CreateSurface(level.scratch, level.width, level.height, DXGI_FORMAT_R16G16B16A16_FLOAT)
 					&& CreateSurface(level.products, level.width, level.height, DXGI_FORMAT_R16G16B16A16_FLOAT)
 					&& CreateSurface(level.flow[0], level.width, level.height, DXGI_FORMAT_R16G16B16A16_FLOAT)
-					&& CreateSurface(level.flow[1], level.width, level.height, DXGI_FORMAT_R16G16B16A16_FLOAT);
+					&& CreateSurface(level.flow[1], level.width, level.height, DXGI_FORMAT_R16G16B16A16_FLOAT)
+					&& CreateSurface(level.flow[2], level.width, level.height, DXGI_FORMAT_R16G16B16A16_FLOAT);
 			if(ok && l >= full_)
 				ok = CreateSurface(level.confidence, level.width, level.height, DXGI_FORMAT_R16G16B16A16_FLOAT, true);
 		}
@@ -432,7 +526,10 @@ bool MotionEstimator::EnsureSurfaces(int width, int height)
 	ok = ok && CreateSurface(trust_[0], finestLevel.width, finestLevel.height, DXGI_FORMAT_R8_UNORM)
 			&& CreateSurface(trust_[1], finestLevel.width, finestLevel.height, DXGI_FORMAT_R8_UNORM);
 	ok = ok && CreateSurface(zero_, 1, 1, DXGI_FORMAT_R16G16B16A16_FLOAT) && CreateSurface(motion_, width, height, DXGI_FORMAT_R16G16_FLOAT)
-			&& CreateSurface(change_, changeLevel.width, changeLevel.height, DXGI_FORMAT_R16_FLOAT, true);
+			&& CreateSurface(change_, changeLevel.width, changeLevel.height, DXGI_FORMAT_R16_FLOAT, true)
+			&& CreateSurface(fields_[0], finestLevel.width, finestLevel.height, DXGI_FORMAT_R16G16B16A16_FLOAT)
+			&& CreateSurface(fields_[1], finestLevel.width, finestLevel.height, DXGI_FORMAT_R16G16B16A16_FLOAT)
+			&& CreateSurface(history_, finestLevel.width, finestLevel.height, DXGI_FORMAT_R16G16B16A16_FLOAT);
 	if(ok)
 	{
 		D3D11_TEXTURE2D_DESC desc{};
@@ -487,8 +584,10 @@ void MotionEstimator::Pass(ID3D11PixelShader *shader, ID3D11RenderTargetView *ta
 	constants.args[1] = a1;
 	constants.args[2] = a2;
 	constants.args[3] = a3;
-	constants.args2[0] = settleDrop_[0];
-	constants.args2[1] = settleDrop_[1];
+	std::memcpy(constants.args2, extra_, sizeof(constants.args2));
+	constants.args3[0] = wide_;
+	constants.args3[1] = span_;
+	constants.args3[2] = wideStep_;
 	D3D11_MAPPED_SUBRESOURCE mapped{};
 	if(SUCCEEDED(context_->Map(constants_.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
 	{
@@ -551,7 +650,7 @@ bool MotionEstimator::PollSceneChange()
 	return changed;
 }
 
-bool MotionEstimator::Estimate(ID3D11ShaderResourceView *color, int width, int height, Result &result)
+bool MotionEstimator::Estimate(ID3D11ShaderResourceView *color, int width, int height, Result &result, bool bothSides)
 {
 	result = {};
 	field_ = {};
@@ -561,7 +660,6 @@ bool MotionEstimator::Estimate(ID3D11ShaderResourceView *color, int width, int h
 	const Tuning &tuning = GetTuning();
 	const bool sceneChanged = PollSceneChange();
 	const int count = static_cast<int>(levels_.size());
-	const int top = count - 1;
 
 	// ---- luma pyramid of this picture
 	current_ ^= 1;
@@ -597,6 +695,72 @@ bool MotionEstimator::Estimate(ID3D11ShaderResourceView *color, int width, int h
 		return true;
 	}
 
+	// ---- the motion, twice: for the points of the previous picture, then for
+	// those of the current one. Each side is found on its own (what one picture
+	// covers, the other does not show), and each helps the other: the previous
+	// picture's points start from where they were going one picture earlier, the
+	// current picture's from what the previous picture's points just said.
+	Level &fine = levels_[static_cast<size_t>(finest_)];
+	if(bothSides)
+		Solve(current_ ^ 1, haveHistory_ ? &history_ : nullptr, -1.0f, false, fields_[0], -1.0f, true);
+	Solve(current_, bothSides ? &fields_[0] : nullptr, 2.0f, true, fields_[1], 1.0f, bothSides);
+	settled_ = &fields_[1];
+	// The two fields against each other: each texel takes, among the motions
+	// around it, the one both pictures and the other field agree on (see PSAgree).
+	for(int round = 0; bothSides && round < static_cast<int>(tuning.agree); round++)
+	{
+		ID3D11ShaderResourceView *lumaPrevious = fine.luma[current_ ^ 1].resource.get();
+		ID3D11ShaderResourceView *lumaCurrent = fine.luma[current_].resource.get();
+		const int w = fine.width, h = fine.height;
+		// (this field in tex3, the other one in tex1; -1: the previous picture's points)
+		Pass(psMark_.get(), fine.flow[0], w, h, lumaPrevious, fields_[1].resource.get(), lumaCurrent, fields_[0].resource.get(), -1.0f);
+		Pass(psMark_.get(), fine.flow[1], w, h, lumaCurrent, fields_[0].resource.get(), lumaPrevious, fields_[1].resource.get(), 1.0f);
+		Pass(psAgree_.get(), fine.flow[2], w, h, lumaPrevious, fields_[1].resource.get(), lumaCurrent, fine.flow[0].resource.get(), -1.0f,
+				tuning.agreeOther, tuning.agreeAlike, tuning.agreeReach);
+		Pass(psAgree_.get(), fine.scratch, w, h, lumaCurrent, fields_[0].resource.get(), lumaPrevious, fine.flow[1].resource.get(), 1.0f,
+				tuning.agreeOther, tuning.agreeAlike, tuning.agreeReach);
+		context_->CopyResource(fields_[0].texture.get(), fine.flow[2].texture.get());
+		context_->CopyResource(fields_[1].texture.get(), fine.scratch.texture.get());
+	}
+	// (the current picture is the next estimate's previous one)
+	if(bothSides)
+		context_->CopyResource(history_.texture.get(), fields_[1].texture.get());
+	haveHistory_ = bothSides;
+
+	Pass(psMotion_.get(), motion_, fine.width, fine.height, nullptr, change_.resource.get(), nullptr, settled_->resource.get(),
+			static_cast<float>(width) / static_cast<float>(fine.width), static_cast<float>(height) / static_cast<float>(fine.height),
+			tuning.sceneChange);
+
+	// ---- where the accumulated picture deserves to be shown
+	Pass(psTrustRaw_.get(), fine.products, fine.width, fine.height, nullptr, nullptr, nullptr, settled_->resource.get(),
+			tuning.trustResidualLow, tuning.trustResidualHigh);
+	Pass(psBlurH_.get(), fine.scratch, fine.width, fine.height, fine.products.resource.get());
+	Pass(psTrust_.get(), trust_[current_], fine.width, fine.height, fine.scratch.resource.get(), trust_[current_ ^ 1].resource.get(),
+			change_.resource.get(), nullptr, tuning.trustFall, tuning.trustRise, tuning.sceneChange);
+
+	result.reset = sceneChanged;
+
+	field_.flowTexture = settled_->texture.get();
+	field_.flow = settled_->resource.get();
+	field_.flowPrevious = bothSides ? fields_[0].resource.get() : nullptr;
+	field_.lumaCurrent = fine.luma[current_].resource.get();
+	field_.lumaPrevious = fine.luma[current_ ^ 1].resource.get();
+	field_.change = change_.resource.get();
+	field_.sceneChange = tuning.sceneChange;
+	field_.width = fine.width;
+	field_.height = fine.height;
+	field_.valid = true;
+	return true;
+}
+
+void MotionEstimator::Solve(int target, const Surface *prior, float priorMode, bool measureChange, Surface &out, float sign, bool search)
+{
+	const Tuning &tuning = GetTuning();
+	const int count = static_cast<int>(levels_.size());
+	const int top = count - 1;
+	const bool soften = tuning.soften > 0.5f;
+	const int rounds = search ? static_cast<int>(tuning.search) : 0;
+
 	// ---- from the smallest level to the finest
 	const Surface *flow = &zero_;
 	float scaleX = 1.0f;
@@ -606,24 +770,68 @@ bool MotionEstimator::Estimate(ID3D11ShaderResourceView *color, int width, int h
 		Level &level = levels_[static_cast<size_t>(l)];
 		const int w = level.width;
 		const int h = level.height;
-		ID3D11ShaderResourceView *cur = (soften ? level.match : level.luma)[current_].resource.get();
-		ID3D11ShaderResourceView *prev = (soften ? level.match : level.luma)[current_ ^ 1].resource.get();
-		int next = 0;
+		ID3D11ShaderResourceView *cur = (soften ? level.match : level.luma)[target].resource.get();
+		ID3D11ShaderResourceView *prev = (soften ? level.match : level.luma)[target ^ 1].resource.get();
+		// Which of this level's three surfaces holds the motion so far (-1: none of
+		// them, it comes from the level above), and one that is free to write to.
+		int at = -1;
+		const auto freeSlot = [&](int other = -1) {
+			for(int k = 0; k < 3; k++)
+			{
+				if(k != at && k != other)
+					return k;
+			}
+			return 0;
+		};
+		const auto took = [&](int slot) {
+			flow = &level.flow[slot];
+			at = slot;
+			scaleX = scaleY = 1.0f;
+		};
 		// One Lucas-Kanade iteration from the motion known so far.
 		const auto iterate = [&](float regularisation, bool cubic) {
+			const int to = freeSlot();
 			Pass(cubic ? psProductsCubic_.get() : psProducts_.get(), level.products, w, h, cur, level.gradient.resource.get(), prev,
 					flow->resource.get(), scaleX, scaleY, tuning.residualClip);
 			Pass(psBlurH_.get(), level.scratch, w, h, level.products.resource.get());
-			Pass(psSolve_.get(), level.flow[next], w, h, level.scratch.resource.get(), level.tensor.resource.get(), nullptr,
+			Pass(psSolve_.get(), level.flow[to], w, h, level.scratch.resource.get(), level.tensor.resource.get(), nullptr,
 					flow->resource.get(), scaleX, scaleY, regularisation, tuning.maxStep);
-			flow = &level.flow[next];
-			next ^= 1;
-			scaleX = scaleY = 1.0f;
+			if(tuning.verify > 0.5f && rounds > 0)
+			{
+				// (a step that follows the slope across the border of a thing lands
+				// between two motions: kept only where the pictures agree better with it)
+				const int chosen = freeSlot(to);
+				extra_[2] = tuning.searchSpacing;
+				Pass(psChoose_.get(), level.flow[chosen], w, h, cur, level.flow[to].resource.get(), prev, flow->resource.get(), scaleX, scaleY);
+				extra_[2] = 0.0f;
+				took(chosen);
+			}
+			else
+				took(to);
 		};
 
 		Pass(psGradient_.get(), level.gradient, w, h, cur);
 		Pass(psTensor_.get(), level.scratch, w, h, level.gradient.resource.get());
 		Pass(psBlurV_.get(), level.tensor, w, h, level.scratch.resource.get());
+
+		// Motions proposed, the one that fits kept (see PSSearch).
+		for(int round = 0; round < rounds; round++)
+		{
+			const int to = freeSlot();
+			extra_[0] = tuning.searchNear;
+			extra_[1] = round == 0 ? tuning.searchFar : tuning.searchFar * 0.5f;
+			extra_[2] = tuning.searchSpacing;
+			extra_[3] = tuning.searchStay;
+			const bool known = prior != nullptr && round == 0;
+			wide_ = round == 0 && l >= static_cast<int>(tuning.searchWideLevel) ? tuning.searchWide : 0.0f;
+			span_ = known ? tuning.searchLanding : 0.0f;
+			wideStep_ = tuning.searchWideStep;
+			Pass(psSearch_.get(), level.flow[to], w, h, cur, known ? prior->resource.get() : nullptr, prev, flow->resource.get(), scaleX, scaleY,
+					known ? priorMode : 0.0f, known ? static_cast<float>(w) / static_cast<float>(prior->width) : 0.0f);
+			extra_[0] = extra_[1] = extra_[2] = extra_[3] = 0.0f;
+			wide_ = span_ = 0.0f;
+			took(to);
+		}
 
 		if(l >= full_)
 		{
@@ -633,23 +841,25 @@ bool MotionEstimator::Estimate(ID3D11ShaderResourceView *color, int width, int h
 				iterate(coarse ? tuning.regularisationCoarse : tuning.regularisationFine, tuning.cubicAll > 0.5f);
 			if(tuning.median > 0.5f)
 			{
-				Pass(psMedian_.get(), level.flow[next], w, h, flow->resource.get());
-				flow = &level.flow[next];
-				next ^= 1;
+				const int to = freeSlot();
+				Pass(psMedian_.get(), level.flow[to], w, h, flow->resource.get());
+				took(to);
 			}
 
 			// Where the motion cannot be seen, take it from the sure pixels around.
 			Pass(psConfidence_.get(), level.confidence, w, h, cur, level.tensor.resource.get(), prev, flow->resource.get(), tuning.sureTensor,
-					tuning.sureResidual);
+					tuning.sureResidual, rounds > 0 ? tuning.sureAny : 0.0f);
 			context_->GenerateMips(level.confidence.resource.get());
 			D3D11_TEXTURE2D_DESC confidenceDesc{};
 			level.confidence.texture->GetDesc(&confidenceDesc);
-			Pass(psSpread_.get(), level.flow[next], w, h, nullptr, level.confidence.resource.get(), nullptr, flow->resource.get(),
-					tuning.fallbackWeight, static_cast<float>(confidenceDesc.MipLevels - 1), tuning.spreadDecay);
-			flow = &level.flow[next];
-			next ^= 1;
+			{
+				const int to = freeSlot();
+				Pass(psSpread_.get(), level.flow[to], w, h, nullptr, level.confidence.resource.get(), nullptr, flow->resource.get(),
+						tuning.fallbackWeight, static_cast<float>(confidenceDesc.MipLevels - 1), tuning.spreadDecay);
+				took(to);
+			}
 
-			if(l == changeLevel_)
+			if(l == changeLevel_ && measureChange)
 			{
 				// How much of the picture the motion fails to explain: its mean tells a
 				// change of scene, here for this frame's vectors and (read back without
@@ -676,10 +886,10 @@ bool MotionEstimator::Estimate(ID3D11ShaderResourceView *color, int width, int h
 				{
 					// Wide first, then close.
 					const float spacing = pass == 0 && smoothPasses > 1 ? 2.0f : 1.0f;
-					Pass(psSmooth_.get(), level.flow[next], w, h, cur, level.confidence.resource.get(), nullptr, flow->resource.get(), spacing,
+					const int to = freeSlot();
+					Pass(psSmooth_.get(), level.flow[to], w, h, cur, level.confidence.resource.get(), nullptr, flow->resource.get(), spacing,
 							tuning.smoothLuma);
-					flow = &level.flow[next];
-					next ^= 1;
+					took(to);
 				}
 			}
 		}
@@ -702,39 +912,14 @@ bool MotionEstimator::Estimate(ID3D11ShaderResourceView *color, int width, int h
 		{
 			// What does not move is set to an exact zero.
 			// (with settle off, lengths that keep everything)
-			settleDrop_[0] = tuning.settle > 0.5f ? tuning.dropLow : 1.0e6f;
-			settleDrop_[1] = tuning.settle > 0.5f ? tuning.dropHigh : 2.0e6f;
-			Pass(psSettle_.get(), level.flow[next], w, h, cur, nullptr, prev, flow->resource.get(), tuning.settleLow, tuning.settleHigh,
+			extra_[0] = tuning.settle > 0.5f ? tuning.dropLow : 1.0e6f;
+			extra_[1] = tuning.settle > 0.5f ? tuning.dropHigh : 2.0e6f;
+			extra_[2] = sign;
+			Pass(psSettle_.get(), out, w, h, cur, nullptr, prev, flow->resource.get(), tuning.settleLow, tuning.settleHigh,
 					tuning.settle > 0.5f ? tuning.stillLow : -2.0f, tuning.settle > 0.5f ? tuning.stillHigh : -1.0f);
-			settleDrop_[0] = settleDrop_[1] = 0.0f;
-			settled_ = &level.flow[next];
+			extra_[0] = extra_[1] = extra_[2] = 0.0f;
 		}
 	}
-
-	Level &fine = levels_[static_cast<size_t>(finest_)];
-	Pass(psMotion_.get(), motion_, fine.width, fine.height, nullptr, change_.resource.get(), nullptr, settled_->resource.get(),
-			static_cast<float>(width) / static_cast<float>(fine.width), static_cast<float>(height) / static_cast<float>(fine.height),
-			tuning.sceneChange);
-
-	// ---- where the accumulated picture deserves to be shown
-	Pass(psTrustRaw_.get(), fine.products, fine.width, fine.height, nullptr, nullptr, nullptr, settled_->resource.get(),
-			tuning.trustResidualLow, tuning.trustResidualHigh);
-	Pass(psBlurH_.get(), fine.scratch, fine.width, fine.height, fine.products.resource.get());
-	Pass(psTrust_.get(), trust_[current_], fine.width, fine.height, fine.scratch.resource.get(), trust_[current_ ^ 1].resource.get(),
-			change_.resource.get(), nullptr, tuning.trustFall, tuning.trustRise, tuning.sceneChange);
-
-	result.reset = sceneChanged;
-
-	field_.flowTexture = settled_->texture.get();
-	field_.flow = settled_->resource.get();
-	field_.lumaCurrent = fine.luma[current_].resource.get();
-	field_.lumaPrevious = fine.luma[current_ ^ 1].resource.get();
-	field_.change = change_.resource.get();
-	field_.sceneChange = tuning.sceneChange;
-	field_.width = fine.width;
-	field_.height = fine.height;
-	field_.valid = true;
-	return true;
 }
 
 void MotionEstimator::VisualizeTrust(ID3D11RenderTargetView *target, int width, int height)
@@ -759,6 +944,68 @@ void MotionEstimator::Overwrite(float x, float y)
 		return;
 	const float value[4] = { x, y, 0, 0 };
 	context_->ClearRenderTargetView(motion_.view.get(), value);
+}
+
+bool MotionEstimator::ReadField(std::vector<float> &motion, int &width, int &height, bool previous)
+{
+	motion.clear();
+	const Surface *source = previous ? &fields_[0] : settled_;
+	if(!ready_ || !source || !source->texture || !field_.valid)
+		return false;
+	D3D11_TEXTURE2D_DESC desc{};
+	source->texture->GetDesc(&desc);
+	D3D11_TEXTURE2D_DESC existing{};
+	if(summaryStaging_)
+		summaryStaging_->GetDesc(&existing);
+	if(!summaryStaging_ || existing.Width != desc.Width || existing.Height != desc.Height)
+	{
+		summaryStaging_.reset();
+		desc.Usage = D3D11_USAGE_STAGING;
+		desc.BindFlags = 0;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		desc.MiscFlags = 0;
+		if(FAILED(device_->CreateTexture2D(&desc, nullptr, &summaryStaging_)))
+			return false;
+	}
+	context_->CopyResource(summaryStaging_.get(), source->texture.get());
+	D3D11_MAPPED_SUBRESOURCE mapped{};
+	if(FAILED(context_->Map(summaryStaging_.get(), 0, D3D11_MAP_READ, 0, &mapped)))
+		return false;
+	width = source->width;
+	height = source->height;
+	motion.resize(static_cast<size_t>(width) * height * 2);
+	for(int y = 0; y < height; y++)
+	{
+		const auto *row = reinterpret_cast<const uint16_t *>(static_cast<const uint8_t *>(mapped.pData) + static_cast<size_t>(y) * mapped.RowPitch);
+		float *out = motion.data() + static_cast<size_t>(y) * width * 2;
+		for(int x = 0; x < width; x++)
+		{
+			out[x * 2] = HalfToFloat(row[x * 4]);
+			out[x * 2 + 1] = HalfToFloat(row[x * 4 + 1]);
+		}
+	}
+	context_->Unmap(summaryStaging_.get(), 0);
+	return true;
+}
+
+bool MotionEstimator::WriteField(const std::vector<float> &motion, int width, int height, bool previous)
+{
+	const Surface *target = previous ? &fields_[0] : settled_;
+	if(!ready_ || !target || !target->texture || !field_.valid || width != target->width || height != target->height
+			|| motion.size() < static_cast<size_t>(width) * height * 2)
+		return false;
+	// (xy: the motion, z: nothing left unexplained, w: 1 where it moves)
+	std::vector<uint16_t> halves(static_cast<size_t>(width) * height * 4);
+	for(size_t i = 0; i < static_cast<size_t>(width) * height; i++)
+	{
+		const float x = motion[i * 2], y = motion[i * 2 + 1];
+		halves[i * 4] = FloatToHalf(x);
+		halves[i * 4 + 1] = FloatToHalf(y);
+		halves[i * 4 + 2] = 0;
+		halves[i * 4 + 3] = FloatToHalf(x != 0.0f || y != 0.0f ? 1.0f : 0.0f);
+	}
+	context_->UpdateSubresource(target->texture.get(), 0, nullptr, halves.data(), static_cast<UINT>(width) * 8, 0);
+	return true;
 }
 
 bool MotionEstimator::Summarize(Summary &summary)

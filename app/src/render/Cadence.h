@@ -31,8 +31,10 @@ namespace psr {
 ///    cadence is found ("locked");
 ///  - once locked, each picture is judged against the usual amounts of the two
 ///    kinds, and the pattern settles the cases in between. The lock is given up
-///    when new pictures start coming sooner than the cadence says, when the gaps
-///    between them stop agreeing, or when the two kinds no longer differ.
+///    when new pictures keep coming sooner than the cadence says (a third of the
+///    last gaps: one picture that slips, as games do, is not a change of pace),
+///    when fewer than half of the gaps between them are the cadence's, or when
+///    the two kinds no longer differ.
 ///
 /// Every doubt goes the same way: no cadence, every picture is a new one, which
 /// is what the stream looks like to a renderer that knows nothing of all this.

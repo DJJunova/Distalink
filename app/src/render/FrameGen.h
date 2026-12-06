@@ -13,41 +13,48 @@ namespace psr {
 /// generation"): x2 shows one in-between picture, x6 shows five.
 ///
 /// A picture at instant t between the previous one (t = 0) and the current one
-/// (t = 1) is made of both: every pixel reads the previous picture t of the way
-/// back along its motion and the current one (1 - t) of the way forward, and
-/// mixes the two. The motion comes from MotionEstimator (current towards
-/// previous); three things decide how clean the result is:
+/// (t = 1) is made by putting every point of both pictures where its motion
+/// says it is at that instant. The motion comes from MotionEstimator, for the
+/// points of the current picture and for those of the previous one.
 ///
-///  - which motion a pixel of the in-between picture has. Along the border of
-///    something that moves, the field holds two motions (the object's and the
-///    background's): each pixel tries the motions found around it, and zero,
-///    and keeps the one for which the two pictures show the same thing;
-///  - what to show where only one of the two pictures has it: behind a moving
-///    object the background exists in one picture only. The picture whose own
-///    motion, at the place read, agrees with the motion chosen is the one that
-///    shows the right thing; the other is left out instead of being mixed in
-///    (which is what draws a ghost around moving objects);
-///  - what to do when nothing can be trusted (smoke, flashes, a motion too large
-///    to be found): the plain mix of the two pictures, which blurs but invents
-///    nothing. And between two unrelated pictures (a change of scene), no
-///    in-between at all: the nearer of the two.
+/// Nothing is asked of a pixel of the in-between picture ("which motion
+/// explains you?"): two places that look alike prove nothing, and that question
+/// wipes out a thin thing passing over a plain ground, or drags a fixed text
+/// along with what moves behind it. Each texel of the two motion fields is
+/// drawn, as a small square, where it lands at the instant asked for; where
+/// several land on the same pixel, the one in front is kept:
+///
+///  - what only one of the two pictures shows is behind: the other picture does
+///    not show it because something covers it there;
+///  - what covers, in one picture, something the other one showed is in front
+///    of anything else both pictures show;
+///  - failing that, what moves most: when the camera turns or slides, what is
+///    near goes by faster.
+///
+/// What is fixed on the screen (the texts, bars and frames of a HUD) is told
+/// from the pictures themselves, not from the motion: a detail that shows the
+/// same pattern at the same place in both pictures, interval after interval,
+/// is shown as it is and never read from elsewhere.
+///
+/// A pixel is then read from both pictures along the motion that landed on it,
+/// from one only when only that one shows it. Where nothing lands (what neither
+/// picture shows), what stands next to it goes on. And between two unrelated
+/// pictures (a change of scene), no in-between at all: the nearer of the two.
 ///
 /// What does not move is copied exactly: a fixed HUD stays as sharp as in the
 /// pictures of the stream.
 ///
 /// All calls: render thread, with the Direct3D device lock held. Every call
-/// leaves the pixel-shader stage in an unspecified state.
+/// leaves the vertex and pixel shader stages in an unspecified state.
 class FrameGenerator
 {
 public:
 	bool Init(ID3D11Device *device, ID3D11DeviceContext *context);
-	/// Frees everything Init created and every surface made since (motion of the
-	/// in-between pictures, motion of the interval before): Ready() is false until
-	/// Init is called again.
+	/// Frees everything Init created and every surface made since: Ready() is
+	/// false until Init is called again.
 	void Release();
 	bool Ready() const { return ready_; }
-	/// Forgets the interval before: the next one has no "motion one interval earlier".
-	/// Also drops what Begin was given (nothing more is generated until the next Begin).
+	/// Drops what Begin was given: nothing more is generated until the next Begin.
 	void Reset();
 
 	/// Once per stream picture, after the motion estimate and before Generate.
@@ -57,13 +64,13 @@ public:
 			int height);
 	/// The picture at instant t (0 < t < 1) into target, of the size given to Begin.
 	bool Generate(float t, ID3D11RenderTargetView *target);
-	/// Once per stream picture, after the last Generate (or instead of any):
-	/// this interval's motion becomes "the motion one interval earlier".
-	void End(const MotionEstimator::Field &field);
+	/// Once per stream picture, after the last Generate (or instead of any).
+	void End();
 
 	/// Development aid: 0 the picture, 1 the motion chosen (hue = direction),
 	/// 2 where each pixel comes from (red: previous only, green: both, blue:
-	/// current only, white: the plain mix).
+	/// current only, white: nothing to believe), 3 what is taken for fixed on
+	/// the screen (white, over the picture dimmed).
 	void SetDebugView(int view) { debugView_ = view; }
 
 private:
@@ -89,35 +96,59 @@ private:
 
 	bool CreateSurface(Surface &surface, int width, int height, DXGI_FORMAT format);
 	bool EnsureSurfaces(int width, int height);
-	void Pass(ID3D11PixelShader *shader, ID3D11RenderTargetView *target, int targetWidth, int targetHeight, float t);
+	void SetConstants(float t, bool current, float share, bool hiddenOnly);
+	/// What the shaders read; `writing` is left out (a surface is never read and written at once).
+	void BindResources(const Surface *writing, bool vertexStage);
+	/// A pass over the whole target.
+	void Pass(ID3D11PixelShader *shader, const Surface *writing, ID3D11RenderTargetView *target, int targetWidth, int targetHeight, float t,
+			bool current = false);
+	/// The texels of one picture's field drawn where they are `share` of the way
+	/// along their motion (see VSSplat), the ones in front over the others.
+	void Splat(bool current, float share, bool hiddenOnly, const Surface &target, bool ranked);
 
 	ID3D11Device *device_ = nullptr;
 	ID3D11DeviceContext *context_ = nullptr;
 	bool ready_ = false;
 
 	wil::com_ptr<ID3D11VertexShader> vertexShader_;
-	wil::com_ptr<ID3D11PixelShader> psVectors_;
-	wil::com_ptr<ID3D11PixelShader> psPropagate_;
+	wil::com_ptr<ID3D11VertexShader> vsSplat_;
+	wil::com_ptr<ID3D11PixelShader> psSeen_;
+	wil::com_ptr<ID3D11PixelShader> psRank_;
+	wil::com_ptr<ID3D11PixelShader> psDetail_;
+	wil::com_ptr<ID3D11PixelShader> psFixed_;
+	wil::com_ptr<ID3D11PixelShader> psSplat_;
+	wil::com_ptr<ID3D11PixelShader> psMerge_;
 	wil::com_ptr<ID3D11PixelShader> psCompose_;
 	wil::com_ptr<ID3D11SamplerState> samplerLinear_;
 	wil::com_ptr<ID3D11SamplerState> samplerPoint_;
 	wil::com_ptr<ID3D11RasterizerState> rasterizer_;
+	wil::com_ptr<ID3D11DepthStencilState> ranked_; // what is drawn in front stays
 	wil::com_ptr<ID3D11Buffer> constants_;
 
 	int fieldWidth_ = 0;
 	int fieldHeight_ = 0;
-	Surface vectors_[2];   // the motion of the in-between picture: first choice, then settled among neighbours
-	Surface flowPrevious_; // the estimator's field of the interval before
-	bool havePrevious_ = false;
+	// Per texel of the previous picture [0] and of the current one [1]:
+	Surface seen_[2];      // does the other picture show this point too?
+	Surface hides_[2];     // is something the other picture shows behind it?
+	Surface rank_[2];      // how far in front it is drawn, from the two
+	Surface land_[2];      // what lands on each texel of the in-between picture, from that picture
+	Surface vectors_;      // the in-between picture's motion, from the two
+	// What is fixed on the screen (see PSFixed), at twice the field's size:
+	Surface detail_;       // what each pixel stands out by in the two pictures
+	Surface fixed_[2];     // this interval's answer and the one before, in turn
+	int fixedNow_ = 0;
+	bool fixedKnown_ = false;
+	wil::com_ptr<ID3D11Texture2D> depth_;
+	wil::com_ptr<ID3D11DepthStencilView> depthView_;
 
 	// The interval being generated (between Begin and End).
 	MotionEstimator::Field field_;
 	ID3D11ShaderResourceView *previous_ = nullptr;
 	ID3D11ShaderResourceView *current_ = nullptr;
-	ID3D11ShaderResourceView *vectorsView_ = nullptr;
 	int outWidth_ = 0;
 	int outHeight_ = 0;
 	bool open_ = false;
+	bool fixedPass_ = false; // (the pass being set up is PSFixed: its figures go where the others' are)
 	int debugView_ = 0;
 };
 

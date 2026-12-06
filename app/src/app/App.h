@@ -67,6 +67,16 @@ struct LaunchOptions
 	/// With shotFrame: saves that generated picture of the interval before it
 	/// (1 = the first after the previous picture) instead of the picture itself.
 	int shotPhase = 0;
+	/// With playFile: shotFile is a folder, and every picture shown for `count`
+	/// pictures of the playback (the first one, then one every `step`) is saved in
+	/// it, the generated ones included (see RenderConfig::shotSeriesDir).
+	int64_t shotSeriesFirst = 0;
+	int64_t shotSeriesCount = 0;
+	int shotSeriesStep = 1;
+	/// Writes the video of every PlayStation session, as received, to the captures
+	/// folder (see StreamSession::SetRecording): what to send when a defect of the
+	/// picture is to be looked at again without the console.
+	bool recordStream = false;
 	/// Behaves as if the display showed this many pictures per second (frame
 	/// generation never goes above what the display shows). 0: the real figure.
 	int displayHz = 0;

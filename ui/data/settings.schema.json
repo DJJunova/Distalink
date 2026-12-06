@@ -134,7 +134,7 @@
           "items": [
             { "key": "image.frameGen", "type": "enum", "default": "off", "live": true,
               "label": { "fr": "Génération d'images", "en": "Frame generation" },
-              "help": { "fr": "Calcule des images intermédiaires entre celles de la console, pour un mouvement plus fluide sur un écran rapide : x2 double le nombre d'images affichées, x6 le multiplie par six. Coût : un peu moins d'une image de retard (8 à 14 ms à 60 images par seconde) et du travail pour la carte graphique.", "en": "Computes in-between pictures from the console's, for smoother motion on a fast display: x2 doubles the number of pictures shown, x6 multiplies it by six. Cost: a little under one picture of delay (8 to 14 ms at 60 pictures per second) and work for the graphics card." },
+              "help": { "fr": "Calcule des images intermédiaires entre celles de la console, pour un mouvement plus fluide sur un écran rapide : x2 double le nombre d'images affichées, x6 le multiplie par six. Coût : un peu moins d'une image de retard (8 à 14 ms à 60 images par seconde), le temps de calcul en plus (4 ms sur une carte graphique rapide), et du travail pour la carte graphique.", "en": "Computes in-between pictures from the console's, for smoother motion on a fast display: x2 doubles the number of pictures shown, x6 multiplies it by six. Cost: a little under one picture of delay (8 to 14 ms at 60 pictures per second), plus the time to compute (4 ms on a fast graphics card), and work for the graphics card." },
               "options": [
                 { "value": "off", "label": { "fr": "Désactivée", "en": "Off" } },
                 { "value": "x2", "label": { "fr": "x2", "en": "x2" } },

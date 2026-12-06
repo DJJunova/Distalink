@@ -333,6 +333,8 @@ bool App::Init(int showCommand)
 	input_.Start(false);
 
 	psSession_ = std::make_unique<StreamSession>(&device_, &renderer_, &audio_, &input_);
+	if(options_.recordStream)
+		psSession_->SetRecording(CapturesDir(), 1ull << 30);
 	xboxSession_ = std::make_unique<XboxSession>(&device_, &renderer_, &audio_, &input_);
 	stream_ = psSession_.get();
 	RemoteSession::Callbacks callbacks;
@@ -903,7 +905,8 @@ void App::FinishAutomatedRun()
 			MainThread::Post([this] { OnCloseRequest(); });
 		});
 	};
-	if(!options_.shotFile.empty() && options_.shotFrame < 0 && (devPlayback_ || (stream_ && stream_->Streaming())))
+	if(!options_.shotFile.empty() && options_.shotFrame < 0 && options_.shotSeriesCount <= 0
+			&& (devPlayback_ || (stream_ && stream_->Streaming())))
 	{
 		renderer_.RequestScreenshot(options_.shotFile, options_.shotSource, [this, captureInterface](bool ok, std::filesystem::path file) {
 			LogInfo("dev", "Screenshot {}: {}", ok ? "saved" : "failed", Narrow(file.wstring()));
@@ -1430,6 +1433,13 @@ void App::ApplyRenderConfig()
 	config.motionStats = options_.motionStats;
 	config.shotWindow = options_.shotWindow;
 	config.shotPhase = options_.shotPhase;
+	if(options_.shotSeriesCount > 0 && !options_.shotFile.empty())
+	{
+		config.shotSeriesDir = options_.shotFile;
+		config.shotSeriesFirst = options_.shotSeriesFirst;
+		config.shotSeriesCount = options_.shotSeriesCount;
+		config.shotSeriesStep = options_.shotSeriesStep;
+	}
 	// "off", "x2" ... "x6"
 	const std::string frameGen = settings_.GetString("image.frameGen");
 	config.frameGen = frameGen.size() == 2 && frameGen[0] == 'x' ? std::clamp(frameGen[1] - '0', 1, 6) : 1;

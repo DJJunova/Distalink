@@ -2,20 +2,35 @@ cbuffer FrameGenParams : register(b0)
 {
 	float4 fieldSize; // xy: size of the motion field in texels, zw: 1 / size
 	float4 outSize;   // same for the picture produced
-	float4 args;      // x: t, y: 1 - t, z: reach of the search (field texels), w: leftover that tells a change of scene
-	float4 args2;     // x: 1 when the motion of the interval before is known, y: debug view, z: lonely, w: zeroCost
-	float4 args3;     // x: agreeLow, y: agreeHigh, z: cubic, w: edgeLow
-	float4 args4;     // x: edgeHigh, yzw: unused (same layout as FrameGenerator::Constants)
+	float4 args;      // x: t, y: 1 - t, z: (drawing texels) share of its motion a texel is moved by, w: leftover that tells a change of scene
+	float4 args2;     // x: 1 for the current picture's grid, 0 for the previous one's, y: debug view, z: half size of a texel drawn, w: 1 to draw only the texels the other picture does not show
+	float4 args3;     // x: agreeLow, y: agreeHigh, z: cubic, w: edgeLow (for PSFixed: xy: how alike the two patterns must be, z: how strong a detail, w: what a pixel gains per interval)
+	float4 args4;     // x: edgeHigh, y: what to show where nothing can be believed (0: the middle of the three readings, 1: the plain mix), z: 1 when, of two things nothing tells apart, the one that moves most is in front, w: unused
 };
 
-Texture2D texFlow : register(t0);     // motion of the current picture towards the previous one, in field texels
-Texture2D texFlowPrev : register(t1); // the same, one interval earlier
-Texture2D texLumaCur : register(t2);
+// Both fields hold the same thing, the motion from the current picture towards
+// the previous one, in texels of the field: texFlow for the points of the
+// current picture (a point at p was at p + f in the previous picture), texFlowPrev
+// for the points of the previous picture (a point at p will be at p - f).
+Texture2D texFlow : register(t0);
+Texture2D texFlowPrev : register(t1);
+Texture2D texLumaCur : register(t2);   // luma of the two pictures at the size of the field (not read by these passes)
 Texture2D texLumaPrev : register(t3);
 Texture2D texPrev : register(t4);     // the previous picture as shown
 Texture2D texCur : register(t5);      // the current one
-Texture2D texVectors : register(t6);  // motion of the in-between picture (xy), difference (z), side (w)
+Texture2D texVectors : register(t6);  // the in-between picture: motion (xy), how sure (z), which picture shows it (w: -1 the previous one only, +1 the current one only, 0 both)
 Texture2D texChange : register(t7);   // its smallest mip: mean leftover difference of the estimate
+Texture2D texSeenPrev : register(t8); // per texel of the previous picture: x: the current picture shows this point too, y: it leaves the picture
+Texture2D texSeenCur : register(t9);  // the same for the current picture
+Texture2D texHidesPrev : register(t10); // per texel of the previous picture: something the current picture shows was behind it
+Texture2D texHidesCur : register(t11);  // per texel of the current picture: something the previous picture showed is behind it
+Texture2D texLandPrev : register(t12); // what lands on each texel at the instant asked for, from the previous picture: motion (xy), rank (z), 1 (w)
+Texture2D texLandCur : register(t13);  // and from the current one
+Texture2D texFixed : register(t14);    // at twice the field's size: 1 where a detail stands at the same place, the same, in both pictures
+Texture2D texDetail : register(t15);   // at the same size: what each pixel stands out by, in the previous picture (x) and in the current one (y)
+Texture2D texFixedBefore : register(t16); // texFixed one interval earlier
+Texture2D texRankPrev : register(t17); // per texel of the previous picture: how far in front it is drawn (see PSRank)
+Texture2D texRankCur : register(t18);  // the same for the current picture
 SamplerState sampLinear : register(s0);
 SamplerState sampPoint : register(s1);
 
@@ -58,135 +73,249 @@ float Apart(float2 a, float2 b)
 	return saturate((d - 0.5) / (0.75 + 0.25 * max(length(a), length(b))));
 }
 
-// How badly a motion explains the two pictures at this instant: the previous
-// one read t of the way back along it and the current one (1 - t) of the way
-// forward must show the same thing, here and just around.
-float Mismatch(float2 uv, float2 f)
+// ------------------------------------------------------------------------
+// Where every point of the two pictures is at the instant asked for.
+//
+// A pixel of the in-between picture is not asked "which motion explains you":
+// two places that look alike prove nothing (two pieces of one plain ground do),
+// and that question wipes out the thin thing that passes over a pixel between
+// the two pictures, or drags a fixed text along with what moves behind it.
+// Instead every texel of both pictures is drawn where its own motion puts it at
+// that instant, and what lands on a pixel is what the pixel shows. Where two
+// things land on the same pixel, the one in front wins:
+//  - what only one of the two pictures shows is behind (that is why the other
+//    picture does not show it: something covers it there);
+//  - what covers, in one picture, something the other picture showed, is in
+//    front of whatever else both pictures show (a post passing in front of a
+//    landscape: the landscape behind it was visible a moment before);
+//  - failing that, what moves most: when the camera turns or slides, what is
+//    near goes by faster.
+
+// Does the other picture show this texel's point? x: yes, y: the point leaves the picture.
+float4 PSSeen(VSOut i) : SV_Target
 {
-	float2 d = f * fieldSize.zw;
-	float2 pa = uv + args.x * d;
-	float2 pb = uv - args.y * d;
-	float2 o = fieldSize.zw * 1.5;
-	float e = abs(texLumaPrev.SampleLevel(sampLinear, pa, 0).r - texLumaCur.SampleLevel(sampLinear, pb, 0).r) * 2.0;
-	e += abs(texLumaPrev.SampleLevel(sampLinear, pa + float2(o.x, 0), 0).r - texLumaCur.SampleLevel(sampLinear, pb + float2(o.x, 0), 0).r);
-	e += abs(texLumaPrev.SampleLevel(sampLinear, pa - float2(o.x, 0), 0).r - texLumaCur.SampleLevel(sampLinear, pb - float2(o.x, 0), 0).r);
-	e += abs(texLumaPrev.SampleLevel(sampLinear, pa + float2(0, o.y), 0).r - texLumaCur.SampleLevel(sampLinear, pb + float2(0, o.y), 0).r);
-	e += abs(texLumaPrev.SampleLevel(sampLinear, pa - float2(0, o.y), 0).r - texLumaCur.SampleLevel(sampLinear, pb - float2(0, o.y), 0).r);
-	return e / 6.0;
-}
-
-// A motion tried for a pixel of the in-between picture.
-// x: what it costs (the lowest wins), y: difference between the two pictures
-// along it, z: -1 when only the previous picture has this place, +1 when only
-// the current one has, 0 when both do.
-float3 Judge(float2 uv, float2 f)
-{
-	float2 d = f * fieldSize.zw;
-	float2 pa = uv + args.x * d;
-	float2 pb = uv - args.y * d;
-	bool inA = Inside(pa);
-	bool inB = Inside(pb);
-	if(!inA && !inB)
-		return float3(kBig, 1.0, 0.0);
-	// Does the picture, at the place read, move the way this motion says?
-	float apartB = inB ? Apart(FlowAt(pb), f) : 1.0;
-	float apartA = (inA && args2.x > 0.5) ? Apart(FlowPrevAt(pa), f) : 1.0;
-	// What comes into the picture or leaves it exists in one of the two only.
-	if(!inA)
-		return float3(0.02 + 0.2 * apartB, 0.0, 1.0);
-	if(!inB)
-		return float3(0.02 + 0.2 * apartA, 0.0, -1.0);
-	float m = Mismatch(uv, f);
-	return float3(m + args2.z * min(apartA, apartB), m, 0.0);
-}
-
-// "Nothing moves here": what a fixed overlay needs, whatever goes on behind it.
-float3 JudgeZero(float2 uv)
-{
-	float m = Mismatch(uv, float2(0.0, 0.0));
-	return float3(m + args2.w, m, 0.0);
-}
-
-#define TRY(candidate) { float2 c_ = (candidate); float3 j_ = Judge(i.uv, c_); if(j_.x < best.x) { best = j_; bestF = c_; } }
-
-// First choice of a motion for every texel of the field, at instant t.
-float4 PSVectors(VSOut i) : SV_Target
-{
-	float t = args.x;
-	float u = args.y;
-	float2 px = fieldSize.zw;
-	float3 best = JudgeZero(i.uv);
-	float2 bestF = float2(0.0, 0.0);
-
-	// What the current picture shows here, then what it shows where this place
-	// will be once the instant has passed (the motion is known on the current
-	// picture's grid, not on this one's).
-	float2 f0 = FlowAt(i.uv);
-	TRY(f0);
-	float2 f1 = FlowAt(i.uv - u * f0 * px);
-	TRY(f1);
-	float2 f2 = FlowAt(i.uv - u * f1 * px);
-	TRY(f2);
-	if(args2.x > 0.5)
+	bool current = args2.x > 0.5;
+	float2 f = current ? texFlow.SampleLevel(sampPoint, i.uv, 0).xy : texFlowPrev.SampleLevel(sampPoint, i.uv, 0).xy;
+	float2 there = i.uv + (current ? f : -f) * fieldSize.zw;
+	if(!Inside(there))
+		return float4(0.0, 1.0, 0.0, 1.0);
+	// (one of the four texels around the place it lands on moves the same way)
+	float2 o = fieldSize.zw * 0.5;
+	float apart = 1.0;
+	for(int k = 0; k < 4; k++)
 	{
-		// The same from the previous picture, whose content keeps moving as it did.
-		float2 g0 = FlowPrevAt(i.uv);
-		TRY(g0);
-		float2 g1 = FlowPrevAt(i.uv + t * g0 * px);
-		TRY(g1);
+		float2 p = there + float2((k & 1) ? o.x : -o.x, (k & 2) ? o.y : -o.y);
+		float2 g = current ? texFlowPrev.SampleLevel(sampPoint, p, 0).xy : texFlow.SampleLevel(sampPoint, p, 0).xy;
+		apart = min(apart, Apart(g, f));
 	}
-	// The motions found around: next to the border of a moving object, the right
-	// one is the motion of the other side.
-	float2 r = px * args.z;
-	TRY(FlowAt(i.uv + float2(r.x, 0)));
-	TRY(FlowAt(i.uv - float2(r.x, 0)));
-	TRY(FlowAt(i.uv + float2(0, r.y)));
-	TRY(FlowAt(i.uv - float2(0, r.y)));
-	TRY(FlowAt(i.uv + float2(r.x, r.y) * 0.7));
-	TRY(FlowAt(i.uv + float2(-r.x, r.y) * 0.7));
-	TRY(FlowAt(i.uv + float2(r.x, -r.y) * 0.7));
-	TRY(FlowAt(i.uv - float2(r.x, r.y) * 0.7));
-	TRY(FlowAt(i.uv + float2(r.x, 0) * 3.0));
-	TRY(FlowAt(i.uv - float2(r.x, 0) * 3.0));
-	TRY(FlowAt(i.uv + float2(0, r.y) * 3.0));
-	TRY(FlowAt(i.uv - float2(0, r.y) * 3.0));
-	return float4(bestF, best.y, best.z);
+	return float4(1.0 - apart, 0.0, 0.0, 1.0);
 }
 
-// tex: the first choice. Each texel tries what its neighbours chose: a good
-// motion spreads into the holes left by the first pass, a stray one goes.
-float4 PSPropagate(VSOut i) : SV_Target
+// ------------------------------------------------------------------------
+// What is fixed on the screen.
+//
+// A game's picture carries things that do not belong to the scene: scores,
+// bars, texts, the frame of a map. They do not move while everything behind
+// them does, they are thin (a letter's stroke is two pixels wide), and a motion
+// field half the size of the picture cannot hold them apart from what moves
+// behind. They are told apart from the pictures themselves instead: a detail
+// (what stands out from its surroundings) that shows the same pattern, at the
+// very same place, in both pictures, picture after picture, is not moving. Such
+// a pixel is shown as it is in the in-between picture, and is never carried
+// elsewhere along the motion of what is around it.
+//
+// (A thin thing that passes over a plain ground between the two pictures is
+// not concerned: at the place it passes, neither picture has a detail.)
+
+// The two pictures are compared at twice the size of the field: the size of the
+// stream itself for a 1080p or 720p one.
+// A pixel's detail: what its luma stands out by from the mean of four places
+// around it. x: in the previous picture, y: in the current one.
+float Detail(Texture2D tex, float2 uv)
 {
-	float2 px = fieldSize.zw;
-	float4 own = texVectors.SampleLevel(sampPoint, i.uv, 0);
-	float3 best;
-	if(own.x == 0.0 && own.y == 0.0)
-		best = JudgeZero(i.uv);
-	else
-		best = Judge(i.uv, own.xy);
-	float2 bestF = own.xy;
+	static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
+	float2 o = fieldSize.zw * 0.75;
+	float centre = dot(tex.SampleLevel(sampLinear, uv, 0).rgb, kLuma);
+	float around = dot(tex.SampleLevel(sampLinear, uv + float2(o.x, o.y), 0).rgb + tex.SampleLevel(sampLinear, uv + float2(-o.x, o.y), 0).rgb
+			+ tex.SampleLevel(sampLinear, uv + float2(o.x, -o.y), 0).rgb + tex.SampleLevel(sampLinear, uv - float2(o.x, o.y), 0).rgb, kLuma);
+	return centre - around * 0.25;
+}
+
+float4 PSDetail(VSOut i) : SV_Target
+{
+	return float4(Detail(texPrev, i.uv), Detail(texCur, i.uv), 0.0, 1.0);
+}
+
+// texDetail: PSDetail, texFixedBefore: what this pass said one interval earlier.
+// The two pictures' details are compared over nine pixels: a fixed thing shows
+// the same pattern in both, whatever the compression did to each pixel (exact
+// sameness does not survive it when everything else moves fast), a moving
+// texture does not. And since a moving texture can look fixed once by chance,
+// a pixel only becomes fixed little by little (args3.w per interval), and stops
+// being so at once.
+float4 PSFixed(VSOut i) : SV_Target
+{
+	float2 o = fieldSize.zw * 0.5;
+	float pp = 0.0, cc = 0.0, pc = 0.0;
 	for(int y = -1; y <= 1; y++)
 	{
 		for(int x = -1; x <= 1; x++)
 		{
-			if(x == 0 && y == 0)
-				continue;
-			float2 c = texVectors.SampleLevel(sampPoint, i.uv + float2(x, y) * 2.0 * px, 0).xy;
-			float3 j;
-			if(c.x == 0.0 && c.y == 0.0)
-				j = JudgeZero(i.uv);
-			else
-				j = Judge(i.uv, c);
-			// (a neighbour's choice must be clearly better to replace one's own)
-			j.x += 0.002;
-			if(j.x < best.x)
+			float2 d = texDetail.SampleLevel(sampPoint, i.uv + float2(x, y) * o, 0).xy;
+			pp += d.x * d.x;
+			cc += d.y * d.y;
+			pc += d.x * d.y;
+		}
+	}
+	float together = pc / (sqrt(pp * cc) + 1.0e-6);
+	// (args3.x, args3.y: how alike the patterns must be; args3.z: how strong a detail, as a mean over the nine)
+	float now = smoothstep(args3.x, args3.y, together) * smoothstep(args3.z * args3.z * 9.0, args3.z * args3.z * 36.0, min(pp, cc));
+	float before = texFixedBefore.SampleLevel(sampPoint, i.uv, 0).r;
+	return float4(min(now, before + args3.w), 0.0, 0.0, 1.0);
+}
+
+// How far in front a texel is drawn, once for the interval: 1 what only its own
+// picture shows, 2 what both show, 3 what both show and that covers something
+// the other picture showed. That last proof is found texel by texel, where a
+// covered point happens to land: it is spread to the texels around that move
+// the same way (the whole width of a post is in front, not the few texels the
+// proof fell on). The fraction settles what is left: see below.
+float4 PSRank(VSOut i) : SV_Target
+{
+	bool current = args2.x > 0.5;
+	float2 f = current ? texFlow.SampleLevel(sampPoint, i.uv, 0).xy : texFlowPrev.SampleLevel(sampPoint, i.uv, 0).xy;
+	float4 seen = current ? texSeenCur.SampleLevel(sampPoint, i.uv, 0) : texSeenPrev.SampleLevel(sampPoint, i.uv, 0);
+	bool shown = seen.x >= 0.5;
+	float hides = 0.0;
+	if(shown)
+	{
+		for(int y = -2; y <= 2; y++)
+		{
+			for(int x = -2; x <= 2; x++)
 			{
-				best = j;
-				bestF = c;
+				float2 p = i.uv + float2(x, y) * 1.5 * fieldSize.zw;
+				float h = current ? texHidesCur.SampleLevel(sampPoint, p, 0).r : texHidesPrev.SampleLevel(sampPoint, p, 0).r;
+				if(h > 0.5)
+				{
+					float2 g = current ? texFlow.SampleLevel(sampPoint, p, 0).xy : texFlowPrev.SampleLevel(sampPoint, p, 0).xy;
+					hides = max(hides, 1.0 - Apart(g, f));
+				}
 			}
 		}
 	}
-	return float4(bestF, best.y, best.z);
+	float rank = shown ? 2.0 + step(0.5, hides) : 1.0;
+	// Between two things of the same rank, the one that moves most: when the
+	// camera turns or slides, what is near goes by faster. (args4.z = 0: the one
+	// that moves least, among the things both pictures show. What is fixed on the
+	// screen needs no such help: see PSFixed.)
+	float slow = 1.0 / (1.0 + length(f));
+	rank += 0.9 * ((shown && args4.z < 0.5) ? slow : 1.0 - slow);
+	return float4(rank, 0.0, 0.0, 1.0);
+}
+
+struct SplatOut
+{
+	float4 pos : SV_Position;
+	float4 data : TEXCOORD0;
+};
+
+// One texel of a picture's field, drawn as a small square where its motion puts
+// it: args.z of the way along that motion (the whole way and only the texels the
+// other picture does not show when args2.w is set: what they land on hides them).
+SplatOut VSSplat(uint vertex : SV_VertexID, uint instance : SV_InstanceID)
+{
+	SplatOut o;
+	uint width = (uint)fieldSize.x;
+	int3 texel = int3(instance % width, instance / width, 0);
+	bool current = args2.x > 0.5;
+	float2 f;
+	float4 seen;
+	float rank;
+	if(current)
+	{
+		f = texFlow.Load(texel).xy;
+		seen = texSeenCur.Load(texel);
+		rank = texRankCur.Load(texel).r;
+	}
+	else
+	{
+		f = texFlowPrev.Load(texel).xy;
+		seen = texSeenPrev.Load(texel);
+		rank = texRankPrev.Load(texel).r;
+	}
+	bool shown = seen.x >= 0.5;
+	float2 corner = float2((vertex & 1) ? 1.0 : -1.0, (vertex & 2) ? 1.0 : -1.0);
+	float2 p = float2(texel.xy) + 0.5 + args.z * f + corner * args2.z;
+	o.pos = float4(p * fieldSize.zw * float2(2.0, -2.0) + float2(-1.0, 1.0), 1.0 - rank * 0.25, 1.0);
+	o.data = float4(f, rank, 1.0);
+	if(args2.w > 0.5)
+	{
+		// (marking what hides: no depth to speak of, the rank is not known yet)
+		o.pos.z = 0.5;
+		if(shown || seen.y > 0.5)
+			o.pos = float4(2.0, 2.0, 2.0, 1.0); // (not drawn)
+	}
+	return o;
+}
+
+float4 PSSplat(SplatOut i) : SV_Target
+{
+	// (drawing only what the other picture does not show: the mark it leaves on
+	// what hides it is 1, whatever its motion; the target holds one value from 0 to 1)
+	if(args2.w > 0.5)
+		return float4(1.0, 1.0, 1.0, 1.0);
+	return i.data;
+}
+
+// What each texel of the in-between picture shows, from what landed on it.
+float4 PSMerge(VSOut i) : SV_Target
+{
+	float t = args.x;
+	float4 a = texLandPrev.SampleLevel(sampPoint, i.uv, 0);
+	float4 b = texLandCur.SampleLevel(sampPoint, i.uv, 0);
+	bool hasA = a.w > 0.5;
+	bool hasB = b.w > 0.5;
+	// (a point both pictures show is read from both; one that only its own picture shows, from that one)
+	float sideA = a.z >= 2.0 ? 0.0 : -1.0;
+	float sideB = b.z >= 2.0 ? 0.0 : 1.0;
+	if(hasA && hasB)
+	{
+		// The same thing seen from both sides, or two things: the one in front.
+		if(Apart(a.xy, b.xy) < 0.5)
+			return float4(lerp(a.xy, b.xy, t), 1.0, min(abs(sideA), abs(sideB)) > 0.5 ? (t < 0.5 ? -1.0 : 1.0) : 0.0);
+		if(floor(a.z) > floor(b.z) || (floor(a.z) == floor(b.z) && (a.z > b.z || (a.z == b.z && t < 0.5))))
+			return float4(a.xy, 1.0, sideA);
+		return float4(b.xy, 1.0, sideB);
+	}
+	if(hasA)
+		return float4(a.xy, 1.0, sideA);
+	if(hasB)
+		return float4(b.xy, 1.0, sideB);
+	// Nothing lands here (what neither picture shows, or motions that pull apart):
+	// what stands nearest goes on, the thing behind rather than the one in front,
+	// read from the nearer picture.
+	static const float reach[8] = { 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0 };
+	float4 best = float4(0.0, 0.0, kBig, 0.0);
+	for(int r = 0; r < 8 && best.w < 0.5; r++)
+	{
+		for(int k = 0; k < 8; k++)
+		{
+			float2 dir = float2(k == 0 || k == 1 || k == 7 ? 1.0 : (k == 3 || k == 4 || k == 5 ? -1.0 : 0.0),
+					k == 1 || k == 2 || k == 3 ? 1.0 : (k == 5 || k == 6 || k == 7 ? -1.0 : 0.0));
+			float2 p = i.uv + dir * reach[r] * fieldSize.zw;
+			if(!Inside(p))
+				continue;
+			float4 n = t < 0.5 ? texLandPrev.SampleLevel(sampPoint, p, 0) : texLandCur.SampleLevel(sampPoint, p, 0);
+			if(n.w > 0.5 && n.z < best.z)
+				best = n;
+			n = t < 0.5 ? texLandCur.SampleLevel(sampPoint, p, 0) : texLandPrev.SampleLevel(sampPoint, p, 0);
+			if(n.w > 0.5 && n.z < best.z)
+				best = n;
+		}
+	}
+	// (which picture shows it is not known: the one whose own motion, at the place
+	// read, is this one will be believed, see PSCompose)
+	return float4(best.xy, 0.0, 0.0);
 }
 
 // Catmull-Rom reading of a picture: nine bilinear fetches. A place that falls
@@ -252,7 +381,7 @@ float4 PSCompose(VSOut i) : SV_Target
 		return float4(texCur.SampleLevel(sampPoint, i.uv, 0).rgb, 1.0);
 	}
 
-	// The motion of this pixel, from the four vectors of the field around it:
+	// The motion of this pixel, from the four texels of the field around it:
 	// their smooth mean where they agree, the one that explains this very pixel
 	// best where they do not (the border of something that moves).
 	float2 pos = i.uv * fieldSize.xy - 0.5;
@@ -274,7 +403,8 @@ float4 PSCompose(VSOut i) : SV_Target
 		lo = min(lo, v.xy);
 		hi = max(hi, v.xy);
 		float2 d = v.xy * fieldSize.zw;
-		float cost = (1.0 - w) * 0.03;
+		// (the nearest texel is this pixel's own: another one must be clearly better)
+		float cost = (1.0 - w) * 0.06;
 		if(v.w == 0.0)
 		{
 			float3 a = texPrev.SampleLevel(sampLinear, i.uv + t * d, 0).rgb;
@@ -282,7 +412,7 @@ float4 PSCompose(VSOut i) : SV_Target
 			cost += dot(abs(a - b), float3(1.0, 1.0, 1.0)) / 3.0;
 		}
 		else
-			cost += 0.05;
+			cost += 0.02;
 		if(cost < pickCost)
 		{
 			pickCost = cost;
@@ -291,6 +421,7 @@ float4 PSCompose(VSOut i) : SV_Target
 	}
 	float edge = smoothstep(args3.w, args4.x, max(hi.x - lo.x, hi.y - lo.y));
 	float2 f = lerp(mean, pick.xy, edge);
+	float side = lerp(meanSide, pick.w, edge);
 
 	float2 d = f * fieldSize.zw;
 	float2 ua = i.uv + t * d;
@@ -301,25 +432,54 @@ float4 PSCompose(VSOut i) : SV_Target
 	float3 b = Read(texCur, ub);
 	float e = dot(abs(a - b), float3(1.0, 1.0, 1.0)) / 3.0;
 	// 1: both readings show the same thing, the time alone mixes them.
-	float agree = 1.0 - smoothstep(args3.x, args3.y, e);
+	// (a place outside the picture shows nothing: it agrees with nothing)
+	float agree = (inA && inB) ? 1.0 - smoothstep(args3.x, args3.y, e) : 0.0;
 	// Where they differ: the picture whose own motion, at the place read, is the
 	// motion followed is the one that shows what belongs here.
 	float okB = inB ? 1.0 - Apart(FlowAt(ub), f) : 0.0;
-	float okA = inA ? (args2.x > 0.5 ? 1.0 - Apart(FlowPrevAt(ua), f) : 0.5) : 0.0;
+	float okA = inA ? 1.0 - Apart(FlowPrevAt(ua), f) : 0.0;
 	float wa = inA ? u * lerp(okA + 0.02, 1.0, agree) : 0.0;
 	float wb = inB ? t * lerp(okB + 0.02, 1.0, agree) : 0.0;
+	// What only one picture shows is read from that one.
+	wa *= saturate(1.0 - side);
+	wb *= saturate(1.0 + side);
+	// What is fixed on the screen at a place read stays there: it is not what
+	// this pixel shows, whatever the motion says.
+	float fixedA = inA ? smoothstep(0.5, 0.75, texFixed.SampleLevel(sampLinear, ua, 0).r) : 0.0;
+	float fixedB = inB ? smoothstep(0.5, 0.75, texFixed.SampleLevel(sampLinear, ub, 0).r) : 0.0;
+	wa *= 1.0 - fixedA;
+	wb *= 1.0 - fixedB;
+	float3 plain = lerp(texPrev.SampleLevel(sampLinear, i.uv, 0).rgb, texCur.SampleLevel(sampLinear, i.uv, 0).rgb, t);
+	// (nothing left to believe: what the two pictures have at this very place)
 	float3 color;
 	if(wa + wb < 1.0e-5)
-		color = t < 0.5 ? a : b;
+		color = plain;
 	else
 		color = (a * wa + b * wb) / (wa + wb);
 
-	// Neither can be believed and they differ: the plain mix of the two pictures,
-	// which blurs but invents nothing.
-	float lost = (1.0 - agree) * (1.0 - max(okA, okB));
-	float3 plain = lerp(texPrev.SampleLevel(sampLinear, i.uv, 0).rgb, texCur.SampleLevel(sampLinear, i.uv, 0).rgb, t);
-	color = lerp(color, plain, lost);
+	// The two readings differ and nothing tells which to believe: both pictures do
+	// move this way at the places read (what is seen through a panel of the HUD
+	// passes under its edge, a light changes), or neither does. Then the reading
+	// that is nearer to what stands at this very place in the two pictures: the
+	// middle one of the three, colour by colour. It never invents a colour, and
+	// lays no second picture over the first.
+	float lost = (1.0 - agree) * (1.0 - abs(okA - okB)) * (1.0 - abs(clamp(side, -1.0, 1.0)));
+	float3 middle = max(min(a, b), min(max(a, b), plain));
+	if(!inA || !inB)
+		middle = color;
+	color = lerp(color, args4.y > 0.5 ? plain : middle, lost);
+	// Both readings were of fixed things: nothing of what moves is known here.
+	color = lerp(color, plain, fixedA * fixedB);
+	// And what is fixed at this very place is shown as it is.
+	float fixedHere = smoothstep(0.5, 0.75, texFixed.SampleLevel(sampLinear, i.uv, 0).r);
+	if(length(f) > 0.25)
+		color = lerp(color, plain, fixedHere);
 
+	if(args2.y > 2.5)
+	{
+		// what is fixed on the screen (white), over the picture
+		return float4(lerp(saturate(color) * 0.35, float3(1.0, 1.0, 1.0), texFixed.SampleLevel(sampLinear, i.uv, 0).r), 1.0);
+	}
 	if(args2.y > 1.5)
 	{
 		// where each pixel comes from

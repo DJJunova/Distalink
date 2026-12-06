@@ -286,7 +286,7 @@ export function createCore({ schema, deliver, urlFlags }) {
 
   const useSaved = saved && !urlFlags.has('firstrun') && !firstRun;
   core.state = {
-    app: { name: 'Distalink', version: '0.6.1', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
+    app: { name: 'Distalink', version: '0.6.2', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
     system,
     settings,
     ui: (saved && !urlFlags.has('firstrun') && saved.ui) || {},

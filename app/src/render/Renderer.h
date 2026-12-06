@@ -84,6 +84,14 @@ struct RenderConfig
 	/// A screenshot takes this generated picture of the interval (1 = the first
 	/// after the previous picture of the stream) instead of the stream's own.
 	int shotPhase = 0;
+	/// Every picture shown for the pictures of a test playback numbered first,
+	/// first + step ... (count of them), the generated ones included, is saved in
+	/// this folder as "p<picture>_j<phase>_n<pictures shown for it>_r<pictures of
+	/// the stream it stands for>.raw" (phase 0: the stream's own picture).
+	std::wstring shotSeriesDir;
+	int64_t shotSeriesFirst = 0;
+	int64_t shotSeriesCount = 0;
+	int shotSeriesStep = 1;
 };
 
 struct RenderStats
@@ -298,6 +306,11 @@ private:
 	void ExpireFigures();
 	void ReportCadence();
 	void StopCadence();
+	/// Development aids (a test scene whose exact motion is known): that motion
+	/// instead of the one estimated for this picture, and the motion used written
+	/// beside the pictures of a series.
+	void LoadExactMotion(int64_t picture);
+	void SaveMotion(const std::wstring &folder, int64_t picture);
 	void UpdateColorMatrix(const AVFrame *frame, bool tenBit);
 	/// blend: the result is laid over what the target holds, by its alpha.
 	void RunPass(ID3D11PixelShader *shader, ID3D11ShaderResourceView *tex0, ID3D11ShaderResourceView *tex1, ID3D11RenderTargetView *target,
@@ -537,9 +550,13 @@ private:
 	void BeginGpu(GpuTimer &timer);
 	void EndGpu(GpuTimer &timer);
 	void PollGpu(GpuTimer &timer);
-	GpuTimer fgMotionTimer_;  // the motion estimate, when frame generation asks for it
+	GpuTimer fgMotionTimer_;  // what frame generation does once per interval: the motion (unless DLSS had it estimated) and the generator's set-up
 	GpuTimer fgPictureTimer_; // one generated picture
-	bool fgOwnMotion_ = false;
+	/// The motion estimate when DLSS asks for it and frame generation builds on
+	/// it too (it is then made for both, at four times the cost): timed apart,
+	/// so that it is not held against DLSS.
+	GpuTimer sharedMotionTimer_;
+	double sharedMotionMs_ = 0; // its part of this picture's upscaling time (0: none)
 
 	// Frame generation
 	FrameGenerator frameGen_;
@@ -552,6 +569,7 @@ private:
 	int fgLateCycles_ = 0;
 	std::atomic<bool> fgSlowNotice_{ false };
 	bool motionThisFrame_ = false; // the motion of the current picture is already estimated (DLSS did it)
+	bool motionBothSides_ = false; // this picture's estimate is also for frame generation (see MotionEstimator::Estimate)
 	int64_t lastMotionUs_ = 0;
 	HANDLE paceTimer_ = nullptr;
 	uint64_t shownPictures_ = 0;
@@ -585,6 +603,7 @@ private:
 	int cadenceUnmeasuredSkipped_ = 0; // pictures never seen before those
 	int cadenceUnseen_ = 0;     // pictures of the stream that went to a window not shown, since the last one judged
 	int cadenceUnsure_ = 0;     // pictures to come that are drawn whatever the cadence says (see JudgePicture)
+	int64_t lastMotionPts_ = -1;    // (development aid: number of the picture the motion was last estimated from)
 	bool cadenceFollowing_ = false; // the picture being judged is handled by the game's cadence
 	bool cadenceOn_ = false;
 	bool cadenceWasLocked_ = false;

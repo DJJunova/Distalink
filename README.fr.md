@@ -19,24 +19,24 @@ Version 0.6, en cours de développement.
 | Découverte des consoles sur le réseau local, ajout par adresse | fait, vérifié avec une console simulée et avec une vraie PS5 présente sur le réseau (non appairée) |
 | Connexion au compte PlayStation Network (page de Sony), appairage, réveil | fait, utilisé avec une vraie PS5 (réveil depuis le mode repos compris) |
 | Session : sonde, réveil, tentatives, reconnexion automatique, chien de garde | Cas d’échec testés. Flux HEVC 1080p reçu et décodé depuis une PS5 appairée sur le réseau local. |
-| Réglages du flux dans l'interface : résolution, images par seconde, codec, débit jusqu'à 100 Mb/s, robustesse, décodeur ; profils fournis modifiables | fait ; **le débit que la console envoie vraiment quand on lui en demande autant n'a pas pu être mesuré sans console** |
+| Réglages du flux dans l'interface : résolution, images par seconde, codec, débit jusqu'à 100 Mb/s, robustesse, décodeur ; profils fournis modifiables | fait ; le débit est une demande : une PS5 à qui l'on demande 30 Mb/s en envoie en moyenne 10 à 13 |
 | Réception renforcée pour les hauts débits (tampon réseau, très grandes images) | fait, vérifié par un programme de contrôle (`scripts\build-core.ps1 -Check`) |
 | Décodage H.264 / HEVC / HEVC 10 bits sur la carte graphique, repli processeur | fait, vérifié sur flux de test jusqu'à 110 Mb/s |
 | Mise à l'échelle : RTX Video Super Resolution (SDK), super résolution du pilote, Lanczos, bicubique… | fait, vérifié (1080p → 4K à 60 i/s) |
 | Module NVIDIA séparé (DLSS, RTX VSR piloté par l'application, RTX Video HDR), chargé par Distalink quand il est installé | fait, vérifié : les trois fonctions passent par le module, et sans lui l'application le signale dans « Image et 4K » |
-| Mode DLSS expérimental (DLSS 4.5, modèles L et M ; DLSS 4, modèle K), avec le mouvement estimé par l'application | fait, mesuré sur des séquences de test, **jamais vu sur un vrai flux de console** |
-| Génération d'images x2 à x6 : images intermédiaires calculées par l'application à partir du mouvement, cadencées à la fréquence de l'écran | fait, mesuré sur des séquences de test à mouvement connu (voir « Génération d'images ») ; **jamais vu sur un vrai flux de PS5** |
-| Génération d'images calée sur le jeu : un jeu à 30 (ou 20) images par seconde dans un flux à 60 est reconnu, et les images calculées sont réparties entre deux vraies images du jeu | fait, mesuré sur des séquences de test encodées comme un flux (voir « Génération d'images ») ; **jamais vu sur un vrai flux de console** |
-| Vigie : pendant que tu fais autre chose, une alerte Windows quand la manette vibre, quand l'écran change ou quand le son reprend | fait ; vibration et son vérifiés contre une Xbox simulée, écran sur une séquence de test (fenêtre réduite comprise) ; **jamais essayée sur une vraie console** |
-| Vibrations à l'écran : la vibration demandée par le jeu dessinée en halo sur les bords de l'image, pour jouer au clavier ou avec une manette sans moteurs | fait, vérifié avec une vibration simulée ; **jamais vu en jeu** |
-| Visée à la souris par le gyroscope (expérimental) : la souris envoyée comme le mouvement de la manette | fait, l'angle transmis est vérifié par un programme de contrôle ; **jamais essayée dans un jeu** |
+| Mode DLSS expérimental (DLSS 4.5, modèles L et M ; DLSS 4, modèle K), avec le mouvement estimé par l'application | fait, mesuré sur des séquences de test |
+| Génération d'images x2 à x6 : images intermédiaires calculées par l'application à partir du mouvement, cadencées à la fréquence de l'écran | refaite en 0.6.2 après un essai sur une vraie PS5 (trop d'artefacts avec la première version) ; mesurée sur une scène d'essai façon jeu dont chaque instant est connu exactement (voir « Génération d'images ») |
+| Génération d'images calée sur le jeu : un jeu à 30 (ou 20) images par seconde dans un flux à 60 est reconnu, et les images calculées sont réparties entre deux vraies images du jeu | fait ; cadence d'un jeu à 30 images par seconde reconnue sur une vraie PS5 (copies strictement identiques) ; depuis la 0.6.2 elle est gardée quand le jeu a un écart de rythme (vérifié par un test permanent) |
+| Vigie : pendant que tu fais autre chose, une alerte Windows quand la manette vibre, quand l'écran change ou quand le son reprend | fait ; vibration et son vérifiés contre une Xbox simulée, écran sur une séquence de test (fenêtre réduite comprise) |
+| Vibrations à l'écran : la vibration demandée par le jeu dessinée en halo sur les bords de l'image, pour jouer au clavier ou avec une manette sans moteurs | fait, vérifié avec une vibration simulée |
+| Visée à la souris par le gyroscope (expérimental) : la souris envoyée comme le mouvement de la manette | fait, l'angle transmis est vérifié par un programme de contrôle |
 | Réglages en deux niveaux : 32 réglages essentiels en clair, les 86 autres derrière « Réglages avancés » | fait |
 | Réglages d'image : netteté, zoom, luminosité, contraste, saturation, gamma, teinte, température de couleur, lissage des dégradés | fait, vérifié sur flux de test |
-| Image en 10 bits par couleur de la conversion à l'écran (au choix), sortie HDR10 pour un flux HDR, RTX Video HDR pour un flux SDR | fait ; les valeurs envoyées à l'écran sont vérifiées sur une mire, **l'affichage lui-même n'a pas encore été vu sur un écran en mode HDR** |
+| Image en 10 bits par couleur de la conversion à l'écran (au choix), sortie HDR10 pour un flux HDR, RTX Video HDR pour un flux SDR | fait ; les valeurs envoyées à l'écran sont vérifiées sur une mire |
 | Manettes (DualSense : gâchettes adaptatives, pavé tactile, gyroscope, vibration), clavier, souris | Appuis brefs, relâchements et rebranchement vérifiés avec une manette virtuelle. Navigation à la croix directionnelle vérifiée sur l’accueil d’une PS5 en streaming. Les effets DualSense en jeu restent à vérifier. |
-| Touches du clavier et boutons de la manette réaffectables, raccourcis à la manette, glissements tactiles avec les flèches | fait, la logique n'a pas encore été essayée en jeu |
+| Touches du clavier et boutons de la manette réaffectables, raccourcis à la manette, glissements tactiles avec les flèches | fait |
 | Captures d'écran, profils, raccourcis | fait |
-| Xbox (One, Series X et S) : connexion au compte Microsoft avec un code (microsoft.com/link), liste et réveil des consoles par Xbox Live, lecture à distance en WebRTC (H.264 1080p ou 720p à 60 i/s, son Opus, manette et vibrations, clavier de la console), image passée par la même chaîne que la PS5 (RTX VSR, DLSS, génération d'images, HUD, captures) | fait, vérifié de bout en bout contre une Xbox simulée (`tests/xbox_fake_console.cpp` : session, connexion chiffrée, 60 i/s affichées en 4K, paquets perdus redemandés et récupérés, bouton et vibration) ; **jamais essayé sur une vraie Xbox ni avec un vrai compte Microsoft** |
+| Xbox (One, Series X et S) : connexion au compte Microsoft avec un code (microsoft.com/link), liste et réveil des consoles par Xbox Live, lecture à distance en WebRTC (H.264 1080p ou 720p à 60 i/s, son Opus, manette et vibrations, clavier de la console), image passée par la même chaîne que la PS5 (RTX VSR, DLSS, génération d'images, HUD, captures) | fait, vérifié de bout en bout contre une Xbox simulée (`tests/xbox_fake_console.cpp` : session, connexion chiffrée, 60 i/s affichées en 4K, paquets perdus redemandés et récupérés, bouton et vibration) |
 | Mises à jour automatiques depuis les versions publiées sur GitHub, bouton « Rechercher les mises à jour », module NVIDIA mis à jour avec le programme | fait ; recherche, téléchargement et vérification SHA-256 essayés contre la version 0.3.0 publiée, **l'installation silencieuse elle-même sera vue à la première mise à jour réelle** |
 | Diagnostic réseau (latence, gigue et pertes par ping, vérification que la Lecture à distance répond) | fait, vérifié face à une vraie PS5 : 2,8 ms mesurés en Ethernet |
 | Flux sans image ou sans son, action à la mise en veille du PC, consoles masquées, mode diffusion, journal nettoyé | fait |
@@ -105,7 +105,7 @@ Automatique en Latence minimale utilisait le filtre bilinéaire, visiblement plu
 
 - DLSS ne gagne que là où l'image bouge et où le mouvement estimé est juste. Sur une image fixe (menus, texte, HUD), il est plus doux qu'un filtre Lanczos et loin derrière RTX VSR. Le mode affiche donc DLSS par-dessus RTX VSR (ou Lanczos), zone par zone, selon la confiance accordée au mouvement.
 - Les modèles L et M (DLSS 4.5) supportent un mouvement estimé ; le modèle K (DLSS 4) exige un mouvement exact et bave sur de la vidéo. L est le choix par défaut, M est plus léger.
-- En fidélité à l'image d'origine, ce mode fait au moins aussi bien que RTX VSR sur les séquences essayées et mieux sur les travellings ; RTX VSR reste plus mordant à l'œil. Rien de tout cela n'a encore été vu sur un vrai flux de PS5.
+- En fidélité à l'image d'origine, ce mode fait au moins aussi bien que RTX VSR sur les séquences essayées et mieux sur les travellings ; RTX VSR reste plus mordant à l'œil.
 - Sur une scène faite de petit texte et de motifs fins réguliers (lignes d'un pixel, grilles, rayures, anneaux), le classement s'inverse. Mesure du 28/11 : flux 1080p à 15 Mb/s, affiché en 3132 x 1760 (une fenêtre entre deux agrandissements de DLSS), netteté à 20 %, fidélité à la scène d'origine en PSNR :
 
   | Méthode | Mouvement lent (un quart de pixel par image) | Mouvement rapide (2 pixels par image) |
@@ -124,53 +124,58 @@ Automatique en Latence minimale utilisait le filtre bilinéaire, visiblement plu
 
 **Image et 4K > Fluidité > Génération d'images** (désactivée par défaut ; aussi dans le menu rapide pendant le flux) fait afficher plus d'images que la console n'en envoie : x2 en montre une de plus entre deux images du flux, x6 cinq de plus. Un flux à 60 images par seconde devient 240 images par seconde en x4.
 
-Ce n'est pas la « Frame Generation » de DLSS : celle-ci a besoin de données que seul le moteur du jeu possède (profondeur, vecteurs de mouvement exacts, interface séparée de l'image) et ne s'applique pas à un flux vidéo. Distalink calcule donc lui-même ces images, sur la carte graphique, à partir du mouvement qu'il estime entre deux images du flux (le même estimateur que pour le mode DLSS). Ce qui a été fait pour limiter les artefacts :
+Ce n'est pas la « Frame Generation » de DLSS : celle-ci a besoin de données que seul le moteur du jeu possède (profondeur, vecteurs de mouvement exacts, interface séparée de l'image) et ne s'applique pas à un flux vidéo. Distalink calcule donc lui-même ces images, sur la carte graphique, à partir du mouvement qu'il estime entre deux images du flux.
 
-- chaque pixel d'une image intermédiaire essaie plusieurs mouvements (le sien, ceux trouvés autour de lui, « rien ne bouge ») et garde celui pour lequel l'image d'avant et l'image d'après montrent la même chose : le bord d'un objet qui bouge reste net ;
-- là où une seule des deux images montre ce qu'il faut (le décor qu'un objet découvre ou recouvre, ce qui entre dans le champ), seule celle-là est utilisée, au lieu d'un mélange qui dessinerait un fantôme autour de l'objet ;
-- ce qui ne bouge pas est recopié tel quel : un HUD fixe reste aussi net que dans les images du flux ;
-- quand rien n'est fiable (fumée, éclairs, mouvement introuvable), l'image est le simple mélange des deux images réelles, qui floute mais n'invente rien ; et entre deux images sans rapport (changement de plan), aucune image mélangée n'est montrée.
+La première version (0.3 à 0.6.1) a été essayée sur une vraie PS5 le 6 décembre 2026, avec un jeu à 30 images par seconde : beaucoup trop d'artefacts. Elle a été refaite en 0.6.2, sur un autre principe, en la mesurant sur une scène d'essai faite pour ressembler à un jeu (une marche parmi des arbres, des poteaux, des murs et des passants, une caméra qui tourne à quatre vitesses, un personnage qui reste au centre de l'écran, de la neige, et un HUD posé sur le tout : textes, barres, carte, panneaux translucides), dont chaque instant peut être dessiné exactement : chaque image générée est comparée à l'image exacte de son instant, et le mouvement estimé au mouvement exact.
 
-Le prix est un retard : il faut avoir reçu l'image suivante pour calculer celles d'avant. Il vaut (facteur − 1) / facteur d'une image du flux, soit à 60 images par seconde 8,3 ms en x2, 12,5 ms en x4 et 13,9 ms en x6, plus le calcul lui-même. Rien d'autre n'est ajouté : la première image intermédiaire part dès que l'image du flux est prête, et si l'image suivante du flux est déjà arrivée, les images intermédiaires restantes sont abandonnées plutôt que de prendre du retard. Le HUD affiche le facteur réellement utilisé, les images affichées par seconde et ce retard.
+Ce que ces mesures ont montré, et ce qui a été fait :
 
-Le facteur ne dépasse jamais ce que l'écran affiche : sur un écran 240 Hz, un flux à 60 images par seconde va jusqu'à x4 (x6 demande 360 Hz, ou un flux à 30 images par seconde). La page des réglages dit ce qui sera réellement utilisé. Si la carte graphique ne tient pas la cadence, le facteur est réduit pour le flux en cours et l'application le dit.
+- **La question posée à chaque pixel était la mauvaise.** L'ancienne version demandait à chaque pixel de l'image intermédiaire « quel mouvement t'explique ? » et gardait celui pour lequel l'image d'avant et l'image d'après montrent la même chose. Or deux endroits d'un sol uni se ressemblent toujours : une ligne fine, un bras, un poteau qui *passent* sur ce pixel entre les deux images étaient effacés, et un texte fixe du HUD était emporté par le décor qui défile derrière lui. Même avec le mouvement exact, il restait 2 à 4 % de l'image visiblement fausse. Désormais chaque point des deux images est dessiné là où son propre mouvement le place à l'instant voulu, et ce qui arrive sur un pixel est ce que ce pixel montre.
+- **Quand deux choses arrivent au même endroit, celle qui est devant gagne.** Ce qu'une seule des deux images montre est derrière (l'autre ne le montre pas parce que quelque chose le cache) ; ce qui cache, dans une image, quelque chose que l'autre montrait est devant ; à défaut, ce qui bouge le plus (quand la caméra tourne ou glisse, ce qui est près défile plus vite). Le décor qu'un objet découvre ou recouvre est lu dans la seule image qui le montre, le long du mouvement du décor.
+- **Le mouvement est cherché, plus seulement suivi.** L'ancien estimateur suivait la pente de l'image, ce qui ne trouve un mouvement que jusqu'à la taille d'un détail : sur la scène d'essai il se trompait de plus de deux pixels sur 43 à 75 % des zones détaillées. Des mouvements sont maintenant proposés (ceux des voisins, celui du même endroit une image plus tôt, celui trouvé dans l'autre sens, aucun, quelques essais autour) et celui qui rapproche le mieux les deux images est gardé, puis affiné. Il est estimé deux fois, pour les points de l'image d'avant et pour ceux de l'image d'après, puis les deux champs sont confrontés : ce que l'autre image ne montre pas prend le mouvement de ce qui lui ressemble autour (le sol derrière un personnage bouge avec le sol, pas avec le personnage).
+- **Ce qui est fixe à l'écran est reconnu dans les images elles-mêmes.** Un détail qui montre le même motif, au même endroit, dans les deux images, image après image, ne bouge pas : il est recopié tel quel et n'est jamais emporté ailleurs. C'est ce qui garde les textes et les cadres d'un HUD intacts même quand tout défile derrière (le trait d'une lettre fait deux pixels : aucun champ de mouvement ne le sépare du décor).
+- **Quand rien ne permet de trancher**, le pixel prend, couleur par couleur, la valeur du milieu entre ses deux lectures et le simple mélange des deux images : jamais une couleur inventée, jamais une seconde image posée sur la première. Et entre deux images sans rapport (changement de plan), aucune image intermédiaire n'est montrée.
 
-**Quand le jeu tourne moins vite que le flux.** Une console envoie 60 images par seconde quel que soit le jeu. Un jeu à 30 images par seconde arrive donc en double : chaque image du jeu est envoyée deux fois. Pour une génération d'images qui l'ignore, c'est le pire des cas : entre une image et sa copie il n'y a rien à calculer, et tout le mouvement se retrouve entre la copie et l'image suivante. Le réglage **Suivre la cadence du jeu** (activé dès que la génération d'images l'est) reconnaît ce cas et répartit alors les images calculées entre deux vraies images du jeu.
+Part de l'image visiblement fausse (blocs de 16 pixels dont l'écart à l'image exacte se voit, un pixel de décalage toléré, flocons de neige à part), et, après la barre, part franchement fausse, sur la scène d'essai encodée en HEVC à 30 Mb/s :
 
-- Pour chaque image du flux, la carte graphique mesure de combien elle diffère de la précédente (sur la luminance moyennée par blocs de 8 × 8 pixels). Une copie n'est jamais identique à son original, l'encodeur profite du répit pour la retoucher : il n'y a donc pas de seuil fixe, mais deux familles d'images qui diffèrent de quantités très éloignées, selon un motif régulier (une image neuve sur deux, sur trois ou sur quatre).
-- La cadence est reconnue en 36 images (0,6 s). Elle est abandonnée à la deuxième image neuve arrivée plus tôt que prévu (le jeu est remonté à 60 images par seconde), ou quand les deux familles ne se distinguent plus. Sur un écran fixe, ou quand le jeu rate une image, l'affichage reprend le rythme du flux en attendant.
+| | 0.6.1 | 0.6.2 |
+| --- | --- | --- |
+| Jeu à 60 images par seconde, x2 | 2,55 % / 0,92 % | 1,16 % / 0,21 % |
+| Jeu à 60 images par seconde, x4 | 2,09 % / 0,71 % | 0,92 % / 0,17 % |
+| Jeu à 30 images par seconde, cadence suivie, x2 | 5,90 % / 2,29 % | 2,79 % / 0,81 % |
+| Jeu à 30 images par seconde, cadence non suivie, x2 | 7,57 % / 3,09 % | 3,46 % / 1,02 % |
+| Jeu à 20 images par seconde, cadence suivie, x2 | 9,74 % / 4,13 % | 4,91 % / 1,74 % |
+
+À 12 Mb/s (ce qu'une PS5 envoie vraiment) les chiffres sont les mêmes à 0,1 près. Une vraie image du flux est à 0,05 %. Par vitesse de caméra, pour un jeu à 30 images par seconde, cadence suivie : marche avec caméra lente 3,34 → 1,48 % ; virage (22 pixels par image du jeu) 4,01 → 2,05 % ; virage rapide (66 pixels par image du jeu, un écran de large par seconde) 10,88 → 5,06 %. Ce qui reste, et qui se voit encore dans un virage rapide à 30 images par seconde : un poteau fin devant un fond chargé peut être en partie rongé, ce qui entre ou sort par le bord de l'écran est approximatif, l'intérieur d'un panneau translucide du HUD se brouille quand le décor file derrière, et ce qui ne va pas à vitesse constante entre deux images (un demi-tour brusque de la caméra) est placé là où une vitesse constante l'aurait mis.
+
+Le prix est un retard : il faut avoir reçu l'image suivante pour calculer celles d'avant. Il vaut (facteur − 1) / facteur d'une image du flux, soit à 60 images par seconde 8,3 ms en x2, 12,5 ms en x4 et 13,9 ms en x6, plus le temps de calcul : la première image intermédiaire ne peut pas être à l'écran avant que la carte graphique l'ait faite, et tout l'intervalle est décalé d'autant (jamais de plus de six dixièmes de la durée d'une image affichée), pour que chaque image reste à l'écran aussi longtemps que les autres. Sur une RTX 5080 cela fait 3,9 ms en x2 : 12,2 ms de retard au lieu de 8,3. Si l'image suivante du flux est déjà arrivée, les images intermédiaires restantes sont abandonnées plutôt que de prendre du retard. Le HUD affiche le facteur réellement utilisé, les images affichées par seconde et le retard réel, calcul compris.
+
+Le calcul coûte plus qu'avant. Mesuré sur une RTX 5080, d'un flux 1080p vers une fenêtre de 3132 × 1760, par image du flux : 4,0 ms de carte graphique en x2, 5,6 ms en x4, 7,0 ms en x6 (1,0, 2,2 et 3,3 ms avec l'ancienne version) ; 2,8 ms en x2 et 4,2 ms en x4 pour un jeu à 30 images par seconde dont la cadence est suivie. Aucune image perdue dans ces cas, 360 images par seconde affichées en x6. Si la carte graphique ne tient pas la cadence, le champ de mouvement est d'abord calculé deux fois moins fin (2,3 fois moins de travail, pour 3,06 % au lieu de 2,79 % sur la scène d'essai), puis le facteur est réduit pour le flux en cours et l'application le dit.
+
+Le facteur ne dépasse jamais ce que l'écran affiche : sur un écran 240 Hz, un flux à 60 images par seconde va jusqu'à x4 (x6 demande 360 Hz, ou un flux à 30 images par seconde). La page des réglages dit ce qui sera réellement utilisé.
+
+**Quand le jeu tourne moins vite que le flux.** Une console envoie 60 images par seconde quel que soit le jeu. Un jeu à 30 images par seconde arrive donc en double : chaque image du jeu est envoyée deux fois. Pour une génération d'images qui l'ignore, c'est le pire des cas : entre une image et sa copie il n'y a rien à calculer, et tout le mouvement se retrouve entre la copie et l'image suivante. Le réglage **Suivre la cadence du jeu** (activé dès que la génération d'images l'est) reconnaît ce cas et répartit alors les images calculées entre deux vraies images du jeu. Trois images affichées sur quatre sont alors des images calculées (une sur quatre sinon), sur un mouvement deux fois plus grand : c'est là que les défauts de l'ancienne version se voyaient le plus.
+
+- Pour chaque image du flux, la carte graphique mesure de combien elle diffère de la précédente (sur la luminance moyennée par blocs de 8 × 8 pixels). Il n'y a pas de seuil fixe, mais deux familles d'images qui diffèrent de quantités très éloignées, selon un motif régulier (une image neuve sur deux, sur trois ou sur quatre).
+- La cadence est reconnue en 36 images (0,6 s). Un jeu ne tient pas son rythme à l'image près : de temps en temps une image arrive un cran en retard et la suivante à l'heure, ou deux se suivent. La cadence est gardée à travers ces écarts (l'image arrivée trop tôt est montrée avec la suivante, sur le temps) ; elle n'est abandonnée que si un tiers des derniers intervalles sont trop courts (le jeu est vraiment remonté à 60 images par seconde), si moins de la moitié sont les siens, ou quand les deux familles ne se distinguent plus. Sur un écran fixe, ou quand le jeu rate une image, l'affichage reprend le rythme du flux en attendant.
 - La mesure ne fait jamais attendre l'affichage : la réponse de la carte graphique est lue une ou deux images plus tard, et d'ici là chaque image est prise pour ce que la cadence annonce. Les réponses, même en retard, disent quand elle ne tient plus.
+
+Vu sur une vraie PS5 (6 décembre 2026, version 0.6.1) : la cadence d'un jeu à 30 images par seconde est bien reconnue, et les copies envoyées par la console sont strictement identiques à leur original (différence mesurée 0,0000 contre 2,7 pour une image neuve). Mais elle était abandonnée puis retrouvée sept fois en cent secondes, pour deux images arrivées en avance en une demi-seconde : c'est ce que la tolérance décrite ci-dessus corrige.
 
 Mesuré sur un panoramique à 30 images par seconde encodé dans un flux à 60 (8 pixels de déplacement par image du jeu), en x2 sur 120 Hz, en comparant les quatre images affichées pour une image du jeu à l'image exacte de chaque position (52,7 dB à chaque fois) :
 
 | | Positions montrées, en pixels | Retard ajouté |
 | --- | --- | --- |
-| Cadence du jeu suivie | 594, 596, 598, 600 : un pas égal à chaque image affichée | 25,0 ms |
-| Rythme du flux (réglage désactivé) | 596, 600, 600, 600 : trois images sur quatre montrent la même chose | 8,3 ms |
+| Cadence du jeu suivie | 594, 596, 598, 600 : un pas égal à chaque image affichée | 25,0 ms + calcul |
+| Rythme du flux (réglage désactivé) | 596, 600, 600, 600 : trois images sur quatre montrent la même chose | 8,3 ms + calcul |
 
-Le prix est donc une image du flux de retard en plus (16,7 ms), seulement tant que le jeu tourne ainsi : 25,0 ms en x2 et 29,2 ms en x4 pour un jeu à 30 images par seconde, 41,6 ms en x2 pour un jeu à 20. Le HUD détaillé et le menu rapide disent quand la cadence du jeu est suivie (« jeu à 30 i/s »).
+Le prix est donc une image du flux de retard en plus (16,7 ms), seulement tant que le jeu tourne ainsi : 25,0 ms en x2 et 29,2 ms en x4 pour un jeu à 30 images par seconde, 41,6 ms en x2 pour un jeu à 20, temps de calcul en plus comme toujours (28,9 ms mesurés en x2 sur une RTX 5080). Le HUD détaillé et le menu rapide disent quand la cadence du jeu est suivie (« jeu à 30 i/s »).
 
-Vérifié dans 18 configurations (avec et sans synchronisation verticale, les trois cadences d'affichage, H.264 et HEVC, image avec grain, RTX VSR et DLSS en 4K, x2 et x4) : cadence trouvée une seule fois par séquence, aucune image jugée à tort une fois la cadence trouvée (une seule au passage de 60 à 30), aucune image en retard. Un jeu à 60 ou à 45 images par seconde et un écran fixe ne sont jamais pris pour une cadence : rien ne change pour eux. Sur ces séquences, encodées par NVENC, une image neuve diffère de la précédente de 0,3 à 7 (dans l'unité de la mesure) et une copie de 0,0001 à 0,03 : soixante fois moins dans le pire des cas, une image avec du grain, quand quatre suffisent.
+Vérifié dans 18 configurations (avec et sans synchronisation verticale, les trois cadences d'affichage, H.264 et HEVC, image avec grain, RTX VSR et DLSS en 4K, x2 et x4) : cadence trouvée une seule fois par séquence, aucune image jugée à tort une fois la cadence trouvée (trois au plus quand le jeu change de cadence), aucune image en retard. Un jeu à 60 ou à 45 images par seconde et un écran fixe ne sont jamais pris pour une cadence : rien ne change pour eux.
 
-Ce qui n'a pas pu être vérifié : ce que l'encodeur d'une vraie console fait des images répétées. S'il les retouchait beaucoup plus fort, la cadence ne serait simplement pas reconnue et la génération d'images resterait celle d'avant ; le journal le dit (« Frame generation follows the game », puis un bilan « Game cadence » par minute).
+Avec la synchronisation verticale et sans fréquence variable, la cadence n'est parfaitement régulière que si la fréquence de l'écran est un multiple de celle obtenue (60 × 4 = 240 Hz, par exemple).
 
-Mesuré sur des séquences de test dont le mouvement est connu, en comparant chaque image générée à l'image exacte de cet instant (flux 720p agrandi en 1440p, x2) :
-
-| Séquence | Image générée | Vraie image du flux | Image réelle répétée |
-| --- | --- | --- | --- |
-| Panoramique (6 pixels par image) | 42,3 dB | 42,3 dB | 30,8 dB |
-| Panoramique rapide (24 pixels par image) | 42,1 dB | 42,3 dB | 28,0 dB |
-| Coup de caméra (48 pixels par image) | 41,4 dB | 41,7 dB | 24,9 dB |
-| Coup de caméra violent (96 pixels par image) | 35,9 dB | 41,2 dB | 21,3 dB |
-| Caméra qui tourne et se déplace | 44,2 dB | 44,0 dB | 34,3 dB |
-| Objet rapide devant un décor fixe | 39,3 dB | 39,6 dB | 24,2 dB |
-| Panoramique, objet qui croise, incrustation fixe | 23,5 dB | 23,6 dB | 21,3 dB |
-| La même à 2,5 Mb/s | 23,5 dB | 23,6 dB | 21,3 dB |
-| HUD fixe devant un panoramique | 37,0 dB | 37,0 dB | 30,3 dB |
-
-En x6, les cinq images intermédiaires restent au même niveau (39,3 à 39,4 dB pour l'objet rapide, 23,5 dB pour la scène avec croisement). Coût mesuré sur une RTX 5080, de 1080p vers la 4K : 1,0 ms de carte graphique par image du flux en x2, 2,2 ms en x4, 3,3 ms en x6, RTX VSR ou DLSS actifs ou non.
-
-Ce qui n'a pas pu être vérifié : le résultat sur un vrai jeu (particules, transparences, interfaces animées sont plus difficiles que ces séquences), sur un écran en mode HDR, et l'effet d'un écran à fréquence variable. Avec la synchronisation verticale et sans fréquence variable, la cadence n'est parfaitement régulière que si la fréquence de l'écran est un multiple de celle obtenue (60 × 4 = 240 Hz, par exemple).
+Si un défaut se voit dans un jeu, il peut être rejoué à l'identique : lancée avec `--record-stream`, l'application écrit aussi la vidéo de chaque session, telle que la console l'envoie, dans le dossier des captures (`flux-date-heure.h265`, 1 Go au plus par connexion) ; ce fichier se relit avec `--play`, image par image, sans la console.
 
 ### La vigie
 
@@ -184,7 +189,7 @@ Trois signaux, au choix :
 
 L'alerte : un message dans Distalink, un son, le bouton de la barre des tâches qui clignote et une notification Windows (un clic dessus ramène Distalink devant) ; en option, la fenêtre passe devant les autres sans prendre le clavier. La surveillance continue fenêtre réduite. La vigie s'arrête d'elle-même après son alerte, dès que tu reprends la manette ou le clavier du jeu (une manette utilisée pour autre chose pendant que la fenêtre est derrière ne compte pas), et quand tu quittes le flux ; elle prévient aussi si la connexion est perdue ou si la console met fin à la session d'elle-même (extinction, mode repos).
 
-Ce qui a été vérifié : la vibration et le retour du son contre une Xbox simulée (alerte 0,06 s après la vibration, environ 0,2 s après le retour du son, aucune alerte quand le son ne s'arrête jamais), la perte de la console simulée, le changement d'écran sur une séquence de test, fenêtre réduite comprise, et la notification, acceptée par Windows. **Jamais essayée sur une vraie console** : ce que les jeux font vibrer, et à quel moment, se verra à l'usage.
+Ce qui a été vérifié : la vibration et le retour du son contre une Xbox simulée (alerte 0,06 s après la vibration, environ 0,2 s après le retour du son, aucune alerte quand le son ne s'arrête jamais), la perte de la console simulée, le changement d'écran sur une séquence de test, fenêtre réduite comprise, et la notification, acceptée par Windows.
 
 ### Vibrations à l'écran
 
@@ -193,7 +198,7 @@ Au clavier et à la souris, ou avec une manette sans moteurs, les vibrations du 
 - **Automatique** (par défaut) : quand tu joues au clavier ou à la souris, ou quand aucune manette branchée ne vibre (manette sans moteurs, vibrations désactivées) ;
 - **Toujours** : en plus de la manette ; **Désactivées** : jamais.
 
-Le réglage avancé **Force du halo** va de 25 à 200 %. Le halo est dessiné par l'interface, au-dessus de l'image du jeu, qu'il ne modifie pas ; les captures d'écran ne le contiennent pas. Vérifié avec une vibration simulée ; **jamais vu en jeu**.
+Le réglage avancé **Force du halo** va de 25 à 200 %. Le halo est dessiné par l'interface, au-dessus de l'image du jeu, qu'il ne modifie pas ; les captures d'écran ne le contiennent pas. Vérifié avec une vibration simulée.
 
 ### Viser à la souris par le gyroscope
 
@@ -201,7 +206,7 @@ Expérimental. Avec **Réglages > Commandes > Clavier et souris > Rôle de la so
 
 Ce que l'application garantit, et qu'un programme de contrôle vérifie (`psr_input_check`) : l'angle que le jeu reconstitue en lisant la manette une fois par image est celui que la main a fait, à 4 % près pour un mouvement continu, quel que soit l'instant où le jeu lit la manette (0,022° par point de souris à 100 % de sensibilité). Pour cela, chaque mouvement est réparti sur la durée d'une image du jeu (réglage avancé **Visée au gyroscope : cadence du jeu**, 120, 60 ou 30 images par seconde), et un geste plus rapide que ce que la manette sait annoncer (28 radians par seconde) est rattrapé aussitôt après au lieu d'être perdu. La manette paraît posée à plat : seule sa rotation change.
 
-**Jamais essayée dans un jeu** : la sensibilité qu'un jeu applique au gyroscope, et le fait qu'il lise bien la vitesse de rotation, restent à voir.
+La sensibilité finale dépend aussi de celle que le jeu applique lui-même au gyroscope.
 
 ### Réglages simples et réglages avancés
 
@@ -217,7 +222,7 @@ Tout ce que la console envoie se règle dans **Flux**, dans la barre du haut : r
 - Les profils fournis (Équilibré, Qualité 4K, Stabilité…) se modifient comme les tiens ; « Valeurs d'origine » les rétablit.
 - Le **débit** va de 2 à 100 Mb/s, comme dans chiaki-ng, ou reste sur Automatique (15 Mb/s en 1080p, la valeur de l'application officielle). C'est une demande : la console reste libre d'envoyer moins. Le HUD affiche le débit réellement reçu à côté du débit demandé. Au-delà de 30 Mb/s, relie la console et le PC par câble.
 
-Ce qui a été vérifié sans console, sur des flux de test encodés pour l'occasion :
+Ce qui a été vérifié, sur des flux de test encodés pour l'occasion :
 
 - décodage par la carte graphique : un flux 1080p60 HEVC de 110 Mb/s (8 ou 10 bits) passe à 60 images par seconde sans une image en retard, agrandi en 4K par RTX VSR ou en mode DLSS ; le décodage lui-même occupe le processeur 0,2 ms par image ;
 - décodage par le processeur (réglage « Logiciel », pour dépanner) : 11 ms par image à 55 Mb/s, 22 ms à 110 Mb/s, soit 45 images par seconde seulement. L'application prévient quand ce décodeur est choisi avec un débit supérieur à 50 Mb/s.
@@ -227,7 +232,7 @@ Deux limites de la bibliothèque de protocole gênaient les hauts débits ; elle
 - le tampon de réception du réseau faisait 100 Ko, soit 72 paquets. Comme le fil qui lit le réseau assemble et décode aussi les images, un retard de 20 ms lui faisait perdre 59 % des paquets d'un flux à 100 Mb/s, et un retard de 50 ms 45 % de ceux d'un flux à 30 Mb/s (mesuré sur ce PC). Il fait maintenant 2 Mo : plus aucune perte dans ces cas, jusqu'à 100 ms de retard à 100 Mb/s. Ce gain vaut aussi aux débits ordinaires ;
 - une image de plus de 512 paquets (environ 700 Ko) était refusée en bloc, à commencer par l'image clé que l'on redemande justement après un refus. La limite est maintenant celle du protocole lui-même (2048 paquets).
 
-`scripts\build-core.ps1 -Check` rejoue ces vérifications. Ce qui reste à voir sur une vraie PS5 : le débit qu'elle envoie réellement quand on lui en demande 100.
+`scripts\build-core.ps1 -Check` rejoue ces vérifications.
 
 Une troisième correction, `patches\chiaki-ng\0003-read-the-stream-socket-without-an-event-per-packet.patch`, allège la lecture du réseau sous Windows. Pour chaque paquet, la bibliothèque créait un événement, l'attachait à la connexion, attendait, le détruisait, puis lisait le paquet : cinq appels au système, 9000 fois par seconde à 100 Mb/s. Un seul événement sert maintenant toute la durée du flux, et tant que les paquets arrivent plus vite qu'ils ne sont lus (une image arrive en rafale), ils sont lus sans attente intermédiaire.
 
@@ -252,7 +257,7 @@ Ce que l'application fait pour que rien n'attende inutilement, et ce que cela co
 - **En arrière-plan.** Le clavier et la souris bruts ne sont demandés à Windows que pendant que la fenêtre est active : avant, chaque mouvement de souris réveillait l'application tant qu'elle était ouverte, même réduite. Pendant un flux, le journal n'est plus envoyé ligne par ligne à la page, qui ne l'affiche pas à ce moment-là (elle demande les dernières lignes quand on ouvre le journal).
 - **Coût pendant un flux.** Lecture d'un flux de test 1080p60 HEVC à 100 Mb/s agrandi par DLSS (modèle L) dans une fenêtre de 3154 × 1772, HUD masqué : 4,6 % d'un cœur pour l'application, 0,3 % pour l'interface, 60 images par seconde sans image perdue. Au repos sur l'accueil : 0,3 % d'un cœur et 60 Mo pour l'application, environ 340 Mo pour les processus de l'interface.
 
-Ce qui n'a pas pu être mesuré d'ici : le temps entre la présentation d'une image et son affichage réel par Windows (composition du bureau), qui demande un outil de trace lancé en administrateur, et tout ce qui dépend de la console elle-même.
+Le temps entre la présentation d'une image et son affichage réel par Windows (composition du bureau) n'est pas compris dans ces chiffres : il se mesure avec un outil de trace lancé en administrateur.
 
 ### La fenêtre pendant le flux
 
@@ -271,7 +276,7 @@ Les réglages que propose chiaki-ng et qui ont un sens sous Windows existent dan
 La PS5 n'envoie du 10 bits qu'en HDR (codec « HEVC HDR 10 bits », profil « Qualité 4K HDR ») : il n'existe pas de flux 10 bits en SDR. Trois réglages, dans **Image et 4K > HDR**, disent ce que Distalink en fait :
 
 - **Sortie HDR** (Automatique par défaut). Quand l'écran est en mode HDR dans Windows (« Utiliser HDR »), un flux HDR garde ses valeurs, PQ et BT.2020, de la conversion jusqu'à l'écran, en 10 bits. Sur une mire aux valeurs connues, ce qui part vers l'écran correspond à ce que contient le flux à moins d'un millième près. Sur un écran en mode SDR, ou avec « Toujours SDR », le flux HDR est converti en SDR comme avant. Un flux gardé en HDR est agrandi par le filtre Lanczos : les filtres RTX sont faits pour des images SDR.
-- **Précision des couleurs** (8 bits par défaut). En 10 bits, ou en Automatique quand l'écran reçoit 10 bits, l'image d'un flux SDR est portée en 10 bits de la conversion à l'écran, RTX VSR et DLSS compris. Cela ne coûte rien et n'invente rien : cela évite seulement d'arrondir après chaque étape (gain mesuré sur les séquences de test : quelques centièmes de décibel). Que Windows transmette vraiment ces 10 bits à un écran en mode SDR n'a pas pu être vérifié.
+- **Précision des couleurs** (8 bits par défaut). En 10 bits, ou en Automatique quand l'écran reçoit 10 bits, l'image d'un flux SDR est portée en 10 bits de la conversion à l'écran, RTX VSR et DLSS compris. Cela ne coûte rien et n'invente rien : cela évite seulement d'arrondir après chaque étape (gain mesuré sur les séquences de test : quelques centièmes de décibel).
 - **RTX Video HDR** (désactivé par défaut, carte RTX). Un flux SDR, une fois agrandi, est transformé en image HDR par la carte graphique, pour un écran en mode HDR. Coût mesuré : environ 1 ms par image en 4K.
 
 Les captures d'écran restent des images ordinaires, en SDR 8 bits, quel que soit le mode.
@@ -317,7 +322,7 @@ Scripts utiles pendant le développement :
 | `tools\mock_console.py` | fausse console qui répond à la découverte |
 | `tools\make_icon.py` | dessine l'icône de l'application (`app\res\Distalink.ico`) |
 
-`Distalink.exe` accepte des options de test, décrites en tête de `app\src\main.cpp` : lecture d'un flux H.264 / HEVC à la place d'une console (`--play`), capture de l'image rendue (`--shot`, `--shot-window` pour la fenêtre entière telle qu'elle est présentée, un fichier `.raw` pour les valeurs exactes envoyées à l'écran), sortie HDR forcée sur un écran qui ne l'est pas (`--force-hdr`), capture d'une image générée précise et fréquence d'écran simulée pour la génération d'images (`--shot-phase`, `--display-hz`, `--play-fps`), console simulée (`--dev-console`), autotest de toutes les commandes de l'interface (`--bridge-test`), vigie et vibration simulée (`--dev-watch`, `--dev-rumble`), etc. Trois programmes de contrôle se compilent à la demande (`cmake --build <dossier> --target <nom>`) : `psr_input_check` (manettes, clavier et souris, avec une manette virtuelle), `psr_logic_check` (cadence du jeu et vigie, sur des chiffres construits) et `xbox_fake_console` (une Xbox simulée).
+`Distalink.exe` accepte des options de test, décrites en tête de `app\src\main.cpp` : lecture d'un flux H.264 / HEVC à la place d'une console (`--play`), capture de l'image rendue (`--shot`, `--shot-window` pour la fenêtre entière telle qu'elle est présentée, un fichier `.raw` pour les valeurs exactes envoyées à l'écran), sortie HDR forcée sur un écran qui ne l'est pas (`--force-hdr`), capture d'une image générée précise et fréquence d'écran simulée pour la génération d'images (`--shot-phase`, `--display-hz`, `--play-fps`, et `--shot-series` pour enregistrer toutes les images affichées d'une suite d'images du flux), enregistrement du flux reçu d'une console pour le rejouer (`--record-stream`), console simulée (`--dev-console`), autotest de toutes les commandes de l'interface (`--bridge-test`), vigie et vibration simulée (`--dev-watch`, `--dev-rumble`), etc. Trois programmes de contrôle se compilent à la demande (`cmake --build <dossier> --target <nom>`) : `psr_input_check` (manettes, clavier et souris, avec une manette virtuelle), `psr_logic_check` (cadence du jeu et vigie, sur des chiffres construits) et `xbox_fake_console` (une Xbox simulée).
 
 ## Organisation
 

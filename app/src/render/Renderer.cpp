@@ -75,6 +75,51 @@ bool TraceOn()
 	return on;
 }
 
+/// Development aid (DISTALINK_FG_ORACLE=<folder>): the folder that holds the
+/// exact motion of a test scene, one file per pair of pictures.
+const std::wstring &OracleDir()
+{
+	static const std::wstring folder = [] {
+		wchar_t text[512];
+		size_t length = 0;
+		if(_wgetenv_s(&length, text, std::size(text), L"DISTALINK_FG_ORACLE") != 0 || length == 0)
+			return std::wstring();
+		return std::wstring(text);
+	}();
+	return folder;
+}
+
+/// A field of motion as a file: "PSRF", width, height, then pairs of floats.
+bool LoadMotionFile(const std::filesystem::path &file, std::vector<float> &motion, int &width, int &height)
+{
+	FILE *in = nullptr;
+	if(_wfopen_s(&in, file.c_str(), L"rb") != 0 || !in)
+		return false;
+	uint32_t header[3] = {};
+	bool ok = std::fread(header, sizeof(header), 1, in) == 1 && header[0] == 0x46525350u && header[1] > 0 && header[1] <= 8192 && header[2] > 0
+			&& header[2] <= 8192;
+	if(ok)
+	{
+		width = static_cast<int>(header[1]);
+		height = static_cast<int>(header[2]);
+		motion.resize(static_cast<size_t>(width) * height * 2);
+		ok = std::fread(motion.data(), sizeof(float), motion.size(), in) == motion.size();
+	}
+	std::fclose(in);
+	return ok;
+}
+
+void SaveMotionFile(const std::filesystem::path &file, const std::vector<float> &motion, int width, int height)
+{
+	FILE *out = nullptr;
+	if(_wfopen_s(&out, file.c_str(), L"wb") != 0 || !out)
+		return;
+	const uint32_t header[3] = { 0x46525350u, static_cast<uint32_t>(width), static_cast<uint32_t>(height) };
+	std::fwrite(header, sizeof(header), 1, out);
+	std::fwrite(motion.data(), sizeof(float), motion.size(), out);
+	std::fclose(out);
+}
+
 int64_t NowUs()
 {
 	static LARGE_INTEGER frequency = [] {
@@ -804,6 +849,8 @@ void Renderer::ThreadMain()
 				StopDlss();
 				frameGen_.Release();
 				motion_.Release();
+				// (the next stream starts with the fine motion field again)
+				motion_.SetLight(false);
 				ReleaseSizeDependent();
 				rtx_.ReleaseVsr();
 				lastMotionUs_ = 0;
@@ -838,6 +885,7 @@ void Renderer::ThreadMain()
 		StopDlss();
 		frameGen_.Release();
 		motion_.Release();
+		motion_.SetLight(false);
 		ReleaseSizeDependent();
 		rtx_.Shutdown();
 		vsrSdkAvailable_ = false;
@@ -1850,6 +1898,55 @@ bool Renderer::ExpectedRepeat(CadenceDetector::Kind kind) const
 	return kind == CadenceDetector::Kind::Repeat && cadenceFollowing_;
 }
 
+// Development aids, for a test scene whose exact motion is known (a folder of
+// files, one per pair of pictures, named by the numbers the test playback gives
+// them: see OracleDir).
+//
+// The exact motion takes the place of the one just estimated, on both sides: to
+// see what the generator makes of a perfect estimate.
+void Renderer::LoadExactMotion(int64_t picture)
+{
+	if(OracleDir().empty())
+		return;
+	wchar_t name[64];
+	std::vector<float> values;
+	int width = 0, height = 0;
+	swprintf_s(name, L"b%05lld_%05lld.flow", static_cast<long long>(picture), static_cast<long long>(lastMotionPts_));
+	if(LoadMotionFile(std::filesystem::path(OracleDir()) / name, values, width, height))
+		motion_.WriteField(values, width, height);
+	// (the previous picture's own points: where each goes, turned into the motion
+	// towards the previous picture that both fields are kept as)
+	swprintf_s(name, L"b%05lld_%05lld.flow", static_cast<long long>(lastMotionPts_), static_cast<long long>(picture));
+	if(LoadMotionFile(std::filesystem::path(OracleDir()) / name, values, width, height))
+	{
+		for(float &value : values)
+			value = -value;
+		motion_.WriteField(values, width, height, true);
+	}
+}
+
+// The motion used for a picture of a series goes to two files beside its
+// pictures, one per side, each as where the points of its picture go: to measure
+// the estimate itself against the exact motion.
+void Renderer::SaveMotion(const std::wstring &folder, int64_t picture)
+{
+	wchar_t name[64];
+	std::vector<float> values;
+	int width = 0, height = 0;
+	if(motion_.ReadField(values, width, height))
+	{
+		swprintf_s(name, L"p%05lld_to%05lld.flow", static_cast<long long>(picture), static_cast<long long>(lastMotionPts_));
+		SaveMotionFile(std::filesystem::path(folder) / name, values, width, height);
+	}
+	if(motion_.ReadField(values, width, height, true))
+	{
+		for(float &value : values)
+			value = -value;
+		swprintf_s(name, L"p%05lld_to%05lld.flow", static_cast<long long>(lastMotionPts_), static_cast<long long>(picture));
+		SaveMotionFile(std::filesystem::path(folder) / name, values, width, height);
+	}
+}
+
 AVFrame *Renderer::TakeWaitingFrame()
 {
 	std::lock_guard lock(queueMutex_);
@@ -2690,6 +2787,7 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	} shotsBack{ *this, shots };
 
 	motionThisFrame_ = false;
+	motionBothSides_ = fgFactor > 1;
 
 	bool wantSourceRgb = method != "vsr_driver" || config.compare || fgFactor > 1;
 	for(const auto &request : shots)
@@ -2697,13 +2795,17 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 
 	effectiveUpscaler_ = method;
 	PollGpuTimer();
+	PollGpu(sharedMotionTimer_);
+	// (the upscaling time holds DLSS's motion estimate; the part of it made for
+	// frame generation is taken off: it says nothing about DLSS)
+	sharedMotionMs_ = method == "dlss" && motionBothSides_ ? std::min(sharedMotionTimer_.ms, upscaleGpuMs_) : 0.0;
 	if(method == "dlss")
 	{
 		// Three seconds above the budget: this graphics card needs something
 		// lighter. First the fixed areas go back to the classic filter, then DLSS
 		// to its lighter model. Decided once per stream, and only for what was
 		// left on "automatic".
-		dlssSlowFrames_ = upscaleGpuMs_ > kDlssSlowGpuMs ? dlssSlowFrames_ + 1 : 0;
+		dlssSlowFrames_ = upscaleGpuMs_ - sharedMotionMs_ > kDlssSlowGpuMs ? dlssSlowFrames_ + 1 : 0;
 		if(dlssSlowFrames_ > 180)
 		{
 			dlssSlowFrames_ = 0;
@@ -3054,6 +3156,18 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		}
 		HandleScreenshot(shots);
 	};
+	// Development aid: every picture shown for the pictures of a series, each in
+	// its own file (the picture's number is the one the test playback gave it).
+	const int64_t seriesStep = std::max(config.shotSeriesStep, 1);
+	const int64_t seriesOffset = frame->pts >= 0 ? frame->pts - config.shotSeriesFirst : -1;
+	const bool series = !config.shotSeriesDir.empty() && config.shotSeriesCount > 0 && frame->pts >= 0 && seriesOffset >= 0 && seriesOffset % seriesStep == 0
+			&& seriesOffset / seriesStep < config.shotSeriesCount;
+	const auto seriesShot = [&](const Target &picture, int phase, int pictures) {
+		wchar_t name[96];
+		swprintf_s(name, L"p%05lld_j%d_n%d_r%d.raw", static_cast<long long>(frame->pts), phase, pictures, cadenceRatio_);
+		shots.push_back(ScreenshotRequest{ std::filesystem::path(config.shotSeriesDir) / name, false, nullptr });
+		takeShots(picture);
+	};
 
 	// ---- frame generation: the pictures between the previous one and this one
 	// They are shown first, at even intervals, and this picture last: that is
@@ -3068,17 +3182,18 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	}
 	PollGpu(fgMotionTimer_);
 	PollGpu(fgPictureTimer_);
-	fgOwnMotion_ = false;
 	if(fgFactor > 1)
 	{
 		// The picture changed its coding (HDR10 <-> SDR: the display's HDR mode or RTX
 		// Video HDR was switched): the one before can neither be compared with it nor
 		// blended into it, even when both are held in the same format.
 		const bool sameCoding = fgPreviousHdr_ == hdrOut;
-		if(!motionThisFrame_)
+		// (timed as one: the motion, unless DLSS already had it estimated, and what
+		// the generator works out from it once for the whole interval)
+		BeginGpu(fgMotionTimer_);
+		const bool ownMotion = !motionThisFrame_;
+		if(ownMotion)
 		{
-			fgOwnMotion_ = true;
-			BeginGpu(fgMotionTimer_);
 			// (after a pause, what arrives no longer follows from the last picture)
 			const int64_t nowUs = NowUs();
 			if((lastMotionUs_ != 0 && nowUs - lastMotionUs_ > 250000) || (fgHavePrevious_ && !sameCoding))
@@ -3090,15 +3205,24 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 			lastMotionUs_ = nowUs;
 			MotionEstimator::Result estimate;
 			if((motion_.Ready() || motion_.Init(device_->Device(), context)) && rgb_.resource
-					&& motion_.Estimate(rgb_.resource.get(), width, height, estimate))
+					&& motion_.Estimate(rgb_.resource.get(), width, height, estimate, true))
+			{
 				motionThisFrame_ = true;
-			EndGpu(fgMotionTimer_);
+				LoadExactMotion(frame->pts);
+			}
 		}
 		field = motion_.LastField();
 		generating = motionThisFrame_ && fgHavePrevious_ && sameCoding && fgPrevious_.texture && fgPrevious_.width == outWidth
 				&& fgPrevious_.height == outHeight && fgPrevious_.format == shown.format
 				&& EnsureTarget(fgPicture_, outWidth, outHeight, false, shown.format)
 				&& frameGen_.Begin(field, fgPrevious_.resource.get(), shown.resource.get(), outWidth, outHeight);
+		EndGpu(fgMotionTimer_);
+		if(ownMotion)
+		{
+			if(motionThisFrame_ && series)
+				SaveMotion(config.shotSeriesDir, frame->pts);
+			lastMotionPts_ = frame->pts;
+		}
 	}
 
 	const int64_t cycleStart = NowUs();
@@ -3107,6 +3231,16 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	// picture of the game lasts when the game's own cadence is followed (the slot
 	// stays the same: the same pictures per second, spread over a longer interval).
 	const int perPicture = fgFactor > 1 ? fgFactor * cadenceRatio_ : 1;
+	// The first picture of an interval cannot be on screen before the graphics card
+	// has made it: this picture's upscaling, the motion, the generator's set-up and
+	// that first picture (each one measured). Presented at once, it comes that much
+	// late and then stays on screen for less than the others: a hitch at every
+	// interval, and one that grows with the work (4 ms where it used to be 1). The
+	// whole interval is therefore shifted by that time, and every picture is shown
+	// for as long as the others. Never by more than six tenths of a slot: the next
+	// picture of the stream must not be kept waiting, and with many pictures per
+	// interval the slots are short.
+	const int64_t headUs = generating ? static_cast<int64_t>(std::min((upscaleGpuMs_ + fgMotionTimer_.ms + fgPictureTimer_.ms) * 1000.0, slotUs * 0.6)) : 0;
 	int64_t waitedUs = 0; // time spent outside the drawing itself (waiting for a slot, presenting)
 	int picturesShown = 0;
 	bool shotsTaken = false;
@@ -3114,7 +3248,7 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	int64_t rushedBehindUs = 0; // how far past its slot the next generated picture was when it was given up
 	if(generating)
 	{
-		frameGen_.SetDebugView(config.debugView == "fg:vectors" ? 1 : config.debugView == "fg:sides" ? 2 : 0);
+		frameGen_.SetDebugView(config.debugView == "fg:vectors" ? 1 : config.debugView == "fg:sides" ? 2 : config.debugView == "fg:fixed" ? 3 : 0);
 		for(int j = 1; j < perPicture; j++)
 		{
 			// (one of them is timed: they all cost the same)
@@ -3130,10 +3264,15 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 				takeShots(fgPicture_);
 				shotsTaken = true;
 			}
+			if(series)
+				seriesShot(fgPicture_, j, perPicture);
 			const int64_t unlocked = NowUs();
+			// (the graphics card starts on it now, not when it is presented; handing
+			// the work over is counted with the presentation, as it always was)
+			context->Flush();
 			d3d.unlock();
-			// The first one at once, the others one slot after the other.
-			WaitUntil(cycleStart + static_cast<int64_t>((j - 1) * slotUs));
+			// The first one as soon as it can be ready, the others one slot after the other.
+			WaitUntil(cycleStart + headUs + static_cast<int64_t>((j - 1) * slotUs));
 			Present();
 			picturesShown++;
 			shownPictures_++;
@@ -3159,14 +3298,14 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 				if(NextPictureDue() && !SkipRepeatedPictures(width, height, tenBit, frame->format) && j + 1 < perPicture)
 				{
 					rushed = true;
-					rushedBehindUs = NowUs() - (cycleStart + static_cast<int64_t>(j * slotUs));
+					rushedBehindUs = NowUs() - (cycleStart + headUs + static_cast<int64_t>(j * slotUs));
 					break;
 				}
 			}
 			else if(j + 1 < perPicture && NextPictureDue())
 			{
 				rushed = true;
-				rushedBehindUs = NowUs() - (cycleStart + static_cast<int64_t>(j * slotUs));
+				rushedBehindUs = NowUs() - (cycleStart + headUs + static_cast<int64_t>(j * slotUs));
 				break;
 			}
 		}
@@ -3176,11 +3315,18 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		return;
 	if(!shotsTaken && !shots.empty())
 		takeShots(shown);
+	if(series)
+	{
+		seriesShot(shown, 0, perPicture);
+		// (and, with the last one, what the generation costs the graphics card)
+		if(seriesOffset / seriesStep == config.shotSeriesCount - 1)
+			LogInfo("render", "Frame generation timers: motion {:.2f} ms, one picture {:.2f} ms", fgMotionTimer_.ms, fgPictureTimer_.ms);
+	}
 	// What the next interval starts from: this picture as shown, and its motion.
 	if(fgFactor > 1)
 	{
 		if(frameGen_.Ready())
-			frameGen_.End(field);
+			frameGen_.End();
 		if(EnsureTarget(fgPrevious_, outWidth, outHeight, false, shown.format))
 		{
 			context->CopyResource(fgPrevious_.texture.get(), shown.texture.get());
@@ -3200,11 +3346,16 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 			motion_.Release();
 			lastMotionUs_ = 0;
 		}
+		// (the coarser field was for generation that could not keep the pace: DLSS
+		// alone gets the fine one back)
+		motion_.SetLight(false);
 		fgPrevious_ = {};
 		fgPicture_ = {};
 		fgHavePrevious_ = false;
 	}
 	const int64_t drawEnd = NowUs();
+	if(generating)
+		context->Flush();
 	d3d.unlock();
 
 	if(generating)
@@ -3215,17 +3366,32 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		// next picture of the stream did not come early, the generated ones came
 		// late. Counted as on time, a card too slow to reach the end of an interval
 		// would never be given fewer pictures to make.)
-		const int64_t lastSlot = rushed ? NowUs() : cycleStart + static_cast<int64_t>((perPicture - 1) * slotUs);
+		const int64_t lastSlot = rushed ? NowUs() : cycleStart + headUs + static_cast<int64_t>((perPicture - 1) * slotUs);
 		const bool late = rushed ? rushedBehindUs > static_cast<int64_t>(slotUs * 0.75)
 				: NowUs() - lastSlot > static_cast<int64_t>(slotUs * 0.75);
 		fgLateCycles_ = late ? fgLateCycles_ + 1 : std::max(0, fgLateCycles_ - 2);
 		if(fgLateCycles_ > 90)
 		{
 			fgLateCycles_ = 0;
-			fgCeiling_ = fgFactor - 1;
-			fgSlowNotice_ = true;
-			LogWarn("render", "Frame generation x{} does not fit in the time between two pictures on this graphics card: x{} from now on",
-					fgFactor, fgCeiling_);
+			if(!motion_.Light())
+			{
+				// First a motion field half as fine: less than half the work for about
+				// the same pictures. (DLSS, when it runs, gets its motion from it too.)
+				d3d.lock();
+				motion_.SetLight(true);
+				frameGen_.Reset();
+				fgHavePrevious_ = false;
+				d3d.unlock();
+				LogInfo("render", "Frame generation x{} does not fit in the time between two pictures on this graphics card: a coarser motion field from now on",
+						fgFactor);
+			}
+			else
+			{
+				fgCeiling_ = fgFactor - 1;
+				fgSlowNotice_ = true;
+				LogWarn("render", "Frame generation x{} does not fit in the time between two pictures on this graphics card: x{} from now on",
+						fgFactor, fgCeiling_);
+			}
 		}
 		WaitUntil(lastSlot);
 	}
@@ -3253,7 +3419,8 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		fpsWindowStartUs_ = now;
 	}
 	fgFactorInUse_ = generating ? fgFactor : 1;
-	fgDelayMs_ = generating ? (perPicture - 1) * slotUs / 1000.0 : 0.0;
+	// (what the generation adds to the delay: the slots before this picture, and the time to make the first one)
+	fgDelayMs_ = generating ? (static_cast<double>(headUs) + (perPicture - 1) * slotUs) / 1000.0 : 0.0;
 	upscalerActive_ = !(method == "vsr_driver" && vsrJudgedInactive_);
 
 	double jitterUs;
@@ -3267,10 +3434,10 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	stats_.frameGen = fgFactorInUse_;
 	stats_.frameGenDelayMs = fgDelayMs_;
 	// (per picture of the stream: a picture of the game is several of them)
-	stats_.frameGenGpuMs = generating ? ((fgOwnMotion_ ? fgMotionTimer_.ms : 0.0) + (perPicture - 1) * fgPictureTimer_.ms) / cadenceRatio_ : 0.0;
+	stats_.frameGenGpuMs = generating ? (sharedMotionMs_ + fgMotionTimer_.ms + (perPicture - 1) * fgPictureTimer_.ms) / cadenceRatio_ : 0.0;
 	stats_.gameFps = fgFactor > 1 ? gameFps_ : 0.0;
 	stats_.renderMs = renderMs_;
-	stats_.upscaleMs = upscaleGpuMs_;
+	stats_.upscaleMs = upscaleGpuMs_ - sharedMotionMs_;
 	stats_.pacingDelayMs = jitterUs / 1000.0;
 	stats_.framesPresented = presented_;
 	stats_.sourceWidth = frame->width;
@@ -3350,7 +3517,14 @@ bool Renderer::RunDlss(const RenderConfig &config, int width, int height, int ou
 	lastDlssFrameUs_ = now;
 
 	MotionEstimator::Result motion;
-	if(!motion_.Estimate(rgb_.resource.get(), width, height, motion))
+	// (both sides of the motion when frame generation builds on this estimate too:
+	// four times the work, which is frame generation's, not DLSS's)
+	if(motionBothSides_)
+		BeginGpu(sharedMotionTimer_);
+	const bool estimated = motion_.Estimate(rgb_.resource.get(), width, height, motion, motionBothSides_);
+	if(motionBothSides_)
+		EndGpu(sharedMotionTimer_);
+	if(!estimated)
 		return false;
 	motionThisFrame_ = true;
 	lastMotionUs_ = now;

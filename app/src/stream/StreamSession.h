@@ -10,6 +10,8 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <cstdio>
+#include <filesystem>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -189,6 +191,12 @@ public:
 	StreamSession &operator=(const StreamSession &) = delete;
 
 	void SetCallbacks(Callbacks callbacks) override { callbacks_ = std::move(callbacks); }
+	/// Diagnostic aid (--record-stream): the video of every session is also
+	/// written to `folder` as it comes from the console, one file per connection,
+	/// `maxBytes` at most each. Such a file is what the test playback reads
+	/// (--play): a defect seen in a game can then be looked at again, picture by
+	/// picture, without the console. Call before the first Start.
+	void SetRecording(std::filesystem::path folder, uint64_t maxBytes);
 
 	void Start(StreamRequest request) override;
 	void Stop(bool sleepConsole) override;
@@ -330,6 +338,17 @@ private:
 	std::atomic<double> arrivalJitterMs_{ 0.0 };
 	std::atomic<double> arrivalIntervalMs_{ 16.7 };
 	std::atomic<uint64_t> unitsReceived_{ 0 };
+	// The recording of the stream (see SetRecording); the file is written by the
+	// thread that receives the video and closed by the session's own.
+	void OpenRecording(bool hevc);
+	void CloseRecording();
+	std::filesystem::path recordFolder_;
+	uint64_t recordMax_ = 0;
+	std::mutex recordMutex_;
+	FILE *recordFile_ = nullptr;
+	std::filesystem::path recordPath_;
+	uint64_t recordBytes_ = 0;
+	bool recordFull_ = false;
 	std::atomic<uint64_t> fecFailures_{ 0 };
 
 	// ---- probe (the handle itself belongs to probeWorker_)

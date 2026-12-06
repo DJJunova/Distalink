@@ -162,7 +162,9 @@ bool CadenceDetector::Learn()
 			ratio = candidate;
 		}
 	}
-	if(ratio == 0 || agreeing * 10 < gaps.size() * 9)
+	// (four gaps in five: a game that now and then shows a picture one slot late and
+	// the next one on time, as many do, has its cadence all the same)
+	if(ratio == 0 || agreeing * 10 < gaps.size() * 8)
 		return false;
 
 	locked_ = true;
@@ -246,12 +248,22 @@ CadenceDetector::Kind CadenceDetector::Feed(double change, int skipped)
 	}
 
 	// ---- does the cadence still hold?
+	// A game does not keep its pace to the picture: now and then one comes a slot
+	// late and the next one on time (a gap too long, then one too short), or two
+	// come in a row. That is still the same cadence, and following it through
+	// such a slip costs nothing: the picture that came early is shown with the
+	// next one, on the beat. Seen on a console (2026-12-06): a game at 30 pictures
+	// per second gave two short gaps within half a second seven times in a
+	// hundred seconds, and each time the cadence was given up and found again a
+	// second later, the generated pictures changing their pace twice. The
+	// cadence is only given up when a third of the last gaps are short (the game
+	// really runs faster) or when fewer than half are the cadence's own.
 	const auto early = std::count_if(gaps_.begin(), gaps_.end(), [this](int gap) { return gap < ratio_; });
 	const auto agreeing = std::count(gaps_.begin(), gaps_.end(), ratio_);
 	const char *lost = nullptr;
-	if(early >= 2)
+	if(early * 3 >= static_cast<ptrdiff_t>(kGaps))
 		lost = "new pictures come sooner";
-	else if(agreeing * 4 < static_cast<ptrdiff_t>(gaps_.size()) * 3)
+	else if(agreeing * 2 < static_cast<ptrdiff_t>(gaps_.size()))
 		lost = "new pictures no longer come at regular intervals";
 	else if(NewLevel() < kContrast * RepeatLevel())
 		lost = "new and repeated pictures no longer differ";

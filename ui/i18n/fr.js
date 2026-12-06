@@ -618,8 +618,8 @@ export default {
   'settings.hidden.show': 'Afficher',
   'framegen.info.none': 'Écran {hz} Hz : il n’affiche pas plus d’images que le flux n’en envoie ({fps} par seconde). La génération d’images resterait sans effet.',
   'framegen.info.upTo': 'Écran {hz} Hz : jusqu’à x{max} pour un flux à {fps} images par seconde.',
-  'framegen.info.used': 'Écran {hz} Hz : x{used} affiche {shown} images par seconde, avec environ {delay} ms de retard.',
-  'framegen.info.capped': 'Écran {hz} Hz : x{used} sera utilisé au lieu de x{k} ({shown} images par seconde, environ {delay} ms de retard). L’écran n’en affiche pas davantage.',
+  'framegen.info.used': 'Écran {hz} Hz : x{used} affiche {shown} images par seconde, avec environ {delay} ms de retard, plus le temps de calcul.',
+  'framegen.info.capped': 'Écran {hz} Hz : x{used} sera utilisé au lieu de x{k} ({shown} images par seconde, environ {delay} ms de retard, plus le temps de calcul). L’écran n’en affiche pas davantage.',
 
   // ------------------------------------------------------------ manettes
   'controllers.count.one': '{n} manette connectée',
@@ -1202,7 +1202,7 @@ export default {
   'dev.rumble': 'Vibration du jeu',
   'hud.frameGen.game': 'x{k} · jeu à {game} · {shown} affichées · +{delay} ms',
   'qm.frameGen.game': 'x{k} · jeu à {game}',
-  'framegen.info.cadence': 'Si le jeu tourne à {game} images par seconde, x{used} en affiche {shown} quand même, avec environ {delay} ms de retard.',
+  'framegen.info.cadence': 'Si le jeu tourne à {game} images par seconde, x{used} en affiche {shown} quand même, avec environ {delay} ms de retard, plus le temps de calcul.',
   'dev.game30': 'Jeu à 30 images par seconde',
   'stream.watch.fired.ended': 'Vigie : la console a mis fin à la session à {time}',
 };

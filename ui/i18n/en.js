@@ -617,8 +617,8 @@ export default {
   'settings.hidden.show': 'Show',
   'framegen.info.none': 'Display at {hz} Hz: it shows no more pictures than the stream sends ({fps} per second). Frame generation would have no effect.',
   'framegen.info.upTo': 'Display at {hz} Hz: up to x{max} for a stream at {fps} pictures per second.',
-  'framegen.info.used': 'Display at {hz} Hz: x{used} shows {shown} pictures per second, with about {delay} ms of delay.',
-  'framegen.info.capped': 'Display at {hz} Hz: x{used} will be used instead of x{k} ({shown} pictures per second, about {delay} ms of delay). The display shows no more.',
+  'framegen.info.used': 'Display at {hz} Hz: x{used} shows {shown} pictures per second, with about {delay} ms of delay, plus the time to compute.',
+  'framegen.info.capped': 'Display at {hz} Hz: x{used} will be used instead of x{k} ({shown} pictures per second, about {delay} ms of delay, plus the time to compute). The display shows no more.',
 
   // ------------------------------------------------------------ controllers
   'controllers.count.one': '{n} controller connected',
@@ -1201,7 +1201,7 @@ export default {
   'dev.rumble': 'Rumble from the game',
   'hud.frameGen.game': 'x{k} · game at {game} · {shown} shown · +{delay} ms',
   'qm.frameGen.game': 'x{k} · game at {game}',
-  'framegen.info.cadence': 'If the game runs at {game} frames per second, x{used} still shows {shown}, with about {delay} ms of delay.',
+  'framegen.info.cadence': 'If the game runs at {game} frames per second, x{used} still shows {shown}, with about {delay} ms of delay, plus the time to compute.',
   'dev.game30': 'Game at 30 frames per second',
   'stream.watch.fired.ended': 'Lookout: the console ended the session at {time}',
 };

@@ -1,7 +1,7 @@
 # Distalink.exe -- native host: window, WebView2 interface, Direct3D 11 video
 # pipeline, audio, controllers. Built with MSVC; dependencies come from vcpkg.
 cmake_minimum_required(VERSION 3.24)
-project(Distalink VERSION 0.6.1 LANGUAGES CXX)
+project(Distalink VERSION 0.6.2 LANGUAGES CXX)
 
 if(NOT MSVC)
 	message(FATAL_ERROR "Distalink.exe is built with MSVC. Use scripts/build.ps1.")
@@ -48,7 +48,7 @@ function(psr_shader_group group)
 	file(MAKE_DIRECTORY "${outdir}")
 	set(includes "")
 	foreach(entry IN LISTS ARGN)
-		if(entry STREQUAL "VSMain")
+		if(entry MATCHES "^VS")
 			set(profile vs_5_0)
 		else()
 			set(profile ps_5_0)
@@ -68,9 +68,9 @@ endfunction()
 
 psr_shader_group(video VSMain PSConvert PSBilinear PSNearest PSBicubic PSLanczos PSFinal PSHybrid
 	PSLumaReduce PSLumaChange)
-psr_shader_group(framegen VSMain PSVectors PSPropagate PSCompose)
+psr_shader_group(framegen VSMain VSSplat PSSeen PSRank PSDetail PSFixed PSSplat PSMerge PSCompose)
 psr_shader_group(motion VSMain PSLuma PSDown PSSoften PSGradient PSTensor PSBlurH PSBlurV
-	PSProducts PSSolve PSProductsCubic PSMedian PSResidual PSConfidence PSSpread PSSmooth
+	PSProducts PSSolve PSProductsCubic PSSearch PSChoose PSMark PSAgree PSMedian PSResidual PSConfidence PSSpread PSSmooth
 	PSSettle PSMotion PSTrustRaw PSTrust PSGrey PSVisualize)
 
 target_include_directories(Distalink PRIVATE

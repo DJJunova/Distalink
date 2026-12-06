@@ -6,6 +6,7 @@
 #include "render/D3DDevice.h"
 #include "render/Renderer.h"
 #include "util/Log.h"
+#include "util/Strings.h"
 #include "util/Text.h"
 
 #include <algorithm>
@@ -511,6 +512,7 @@ void StreamSession::Cleanup()
 	StopProbe();
 	renderer_->SetStreaming(false);
 	decoder_.Close();
+	CloseRecording();
 	audio_->Close();
 	input_->SetStateSink(nullptr);
 	input_->StopFeedback();
@@ -793,6 +795,7 @@ void StreamSession::BeginAttempt()
 			Fail("decoder", Tr("Impossible d'ouvrir le décodeur vidéo.", "The video decoder could not be opened."), false);
 			return;
 		}
+		OpenRecording(hevc);
 		renderer_->SetStreaming(true);
 	}
 	liveGeneration_ = generation;
@@ -914,6 +917,7 @@ void StreamSession::ScheduleRetry(int delayMs)
 	// frame-pacing timer while waiting for the console to answer again.
 	renderer_->SetStreaming(false);
 	decoder_.Close();
+	CloseRecording();
 	retryAtMs_ = SteadyMs() + delayMs;
 }
 
@@ -1057,6 +1061,56 @@ void StreamSession::HandleEnd(int reason, bool isError, const std::string &detai
 	Fail(text.code, text.message, text.canRetry);
 }
 
+// ------------------------------------------------------------------ recording
+
+void StreamSession::SetRecording(std::filesystem::path folder, uint64_t maxBytes)
+{
+	recordFolder_ = std::move(folder);
+	recordMax_ = recordFolder_.empty() ? 0 : maxBytes;
+}
+
+void StreamSession::OpenRecording(bool hevc)
+{
+	if(recordMax_ == 0)
+		return;
+	CloseRecording();
+	SYSTEMTIME now{};
+	GetLocalTime(&now);
+	wchar_t name[64];
+	swprintf_s(name, L"flux-%04u%02u%02u-%02u%02u%02u.%ls", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond,
+			hevc ? L"h265" : L"h264");
+	std::error_code ec;
+	std::filesystem::create_directories(recordFolder_, ec);
+	const std::filesystem::path file = recordFolder_ / name;
+	std::lock_guard lock(recordMutex_);
+	recordBytes_ = 0;
+	recordFull_ = false;
+	recordPath_ = file;
+	if(_wfopen_s(&recordFile_, file.c_str(), L"wb") != 0)
+		recordFile_ = nullptr;
+	if(recordFile_)
+		LogInfo("session", "Recording the stream as received to {} ({} MB at most)", Narrow(file.wstring()), recordMax_ >> 20);
+	else
+		LogWarn("session", "Cannot record the stream to {}", Narrow(file.wstring()));
+}
+
+void StreamSession::CloseRecording()
+{
+	std::lock_guard lock(recordMutex_);
+	if(!recordFile_)
+		return;
+	std::fclose(recordFile_);
+	recordFile_ = nullptr;
+	if(recordBytes_ == 0)
+	{
+		// (a connection that brought no picture leaves no file)
+		std::error_code ec;
+		std::filesystem::remove(recordPath_, ec);
+		return;
+	}
+	LogInfo("session", "Recording of the stream closed: {} MB", recordBytes_ >> 20);
+}
+
 // ------------------------------------------------------------------ callbacks
 
 int32_t PSR_CALL StreamSession::VideoCallback(const uint8_t *buffer, size_t size, int32_t framesLost, int32_t frameRecovered, void *user)
@@ -1083,6 +1137,21 @@ int32_t PSR_CALL StreamSession::VideoCallback(const uint8_t *buffer, size_t size
 	self->lastVideoMs_ = nowUs / 1000;
 	self->unitsReceived_++;
 
+	if(self->recordMax_ != 0)
+	{
+		std::lock_guard lock(self->recordMutex_);
+		if(self->recordFile_ && !self->recordFull_)
+		{
+			// (a stream is only readable whole: once the limit is reached, nothing more)
+			if(self->recordBytes_ + size > self->recordMax_)
+				self->recordFull_ = true;
+			else
+			{
+				std::fwrite(buffer, 1, size, self->recordFile_);
+				self->recordBytes_ += size;
+			}
+		}
+	}
 	const bool decoded = self->decoder_.Submit(buffer, size);
 	// After a decoder restart only a keyframe can resume the picture: reporting
 	// a failure makes the console send one.

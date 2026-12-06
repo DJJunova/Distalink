@@ -18,6 +18,22 @@ namespace psr {
 /// shaders: both pictures are reduced to a pyramid of luma images, the motion
 /// is found on the smallest one and refined level by level.
 ///
+/// For frame generation (Estimate with bothSides) that is not enough, and the
+/// estimate is made otherwise, measured against a test scene whose exact motion
+/// is known (a walk among posts, people and walls, a HUD over it):
+///  - following the slope of the picture finds a motion only as far as one of
+///    its details reaches. On every level motions are therefore proposed (those
+///    of the neighbours, the one the place had a picture earlier, the one found
+///    from the other side, none, a few tries around) and the one that brings
+///    the two pictures together is kept, before the slope refines it;
+///  - the motion is found twice, for the points of the current picture and for
+///    those of the previous one, each from its own side: at the border of
+///    whatever moves, each picture shows things the other does not;
+///  - the two fields are then set against each other: a texel takes, among the
+///    motions around it, the one the pictures and the other field agree on, and
+///    what the other picture does not show takes the motion of what looks like
+///    it nearby (the ground behind a character moves with the ground).
+///
 /// Two things matter as much as the precision itself:
 ///  - where the picture has no texture (a sky) or only edges in one direction,
 ///    the motion cannot be seen locally. Such pixels take the motion of the
@@ -74,6 +90,12 @@ public:
 		/// is compensated; w = 1 where it moves, 0 where it was set to zero.
 		ID3D11Texture2D *flowTexture = nullptr;
 		ID3D11ShaderResourceView *flow = nullptr;
+		/// The same motion for the points of the previous picture: a point at p in
+		/// the previous picture is at p - xy in the current one. Found on its own,
+		/// from the previous picture's side: where the two pictures do not show the
+		/// same things (what one covers, the other does not), the two fields differ,
+		/// and that is how whoever builds pictures in between knows it.
+		ID3D11ShaderResourceView *flowPrevious = nullptr;
 		/// Luma of the two pictures at the size of the field (R16_UNORM).
 		ID3D11ShaderResourceView *lumaCurrent = nullptr;
 		ID3D11ShaderResourceView *lumaPrevious = nullptr;
@@ -96,9 +118,20 @@ public:
 	bool Ready() const { return ready_; }
 	/// Forgets the previous picture: the next result reports a reset.
 	void Reset();
+	/// A motion field half as fine (a quarter of the picture's size each way for a
+	/// 1080p stream instead of half): less than half the work, for a graphics card
+	/// that cannot keep the pace, and about the same pictures in between (measured:
+	/// 3.05 % of the picture visibly off instead of 2.79 % on the test scene). Takes
+	/// effect at the next estimate, which starts afresh.
+	void SetLight(bool light);
+	bool Light() const { return light_; }
 
 	/// color: the current picture (any RGB format), width x height pixels.
-	bool Estimate(ID3D11ShaderResourceView *color, int width, int height, Result &result);
+	/// bothSides: the motion is also found for the points of the previous picture
+	/// (Field::flowPrevious), and searched as well as followed (see Solve): what
+	/// building pictures in between needs, at about four times the cost. Without
+	/// it the estimate is the one a temporal upscaler was tuned with.
+	bool Estimate(ID3D11ShaderResourceView *color, int width, int height, Result &result, bool bothSides = false);
 
 	/// Development aid: paints the last trust map into a target, in grey.
 	void VisualizeTrust(ID3D11RenderTargetView *target, int width, int height);
@@ -111,6 +144,12 @@ public:
 	void Overwrite(float x, float y);
 	/// Development aid: reads the last motion field back (slow, blocks the GPU).
 	bool Summarize(Summary &summary);
+	/// Development aids: the last field (see Field::flow) as pairs of floats, row
+	/// after row (slow, blocks the GPU), and the same the other way: the field
+	/// replaced by motions known from elsewhere (the exact ones of a test scene).
+	/// previous: the field of the previous picture's points (Field::flowPrevious).
+	bool ReadField(std::vector<float> &motion, int &width, int &height, bool previous = false);
+	bool WriteField(const std::vector<float> &motion, int width, int height, bool previous = false);
 
 private:
 	struct Surface
@@ -133,7 +172,7 @@ private:
 		Surface scratch;
 		Surface products;
 		Surface confidence; // motion weighted by how sure it is, with a mip chain
-		Surface flow[2];
+		Surface flow[3];
 	};
 
 	struct Constants
@@ -142,6 +181,7 @@ private:
 		float size1[4];
 		float args[4];
 		float args2[4];
+		float args3[4];
 	};
 
 	bool CreateSurface(Surface &surface, int width, int height, DXGI_FORMAT format, bool mipChain = false);
@@ -154,6 +194,11 @@ private:
 			ID3D11ShaderResourceView *t1 = nullptr, ID3D11ShaderResourceView *t2 = nullptr, ID3D11ShaderResourceView *t3 = nullptr,
 			float a0 = 0, float a1 = 0, float a2 = 0, float a3 = 0);
 	bool PollSceneChange();
+	/// The motion of one picture (target: its index in Level::luma) towards the
+	/// other, from the smallest level to the finest, into `out` (sign: -1 keeps
+	/// the opposite motion). prior, priorMode: a motion known from elsewhere, see
+	/// PSSearch. measureChange: this is the pass that tells a change of scene.
+	void Solve(int target, const Surface *prior, float priorMode, bool measureChange, Surface &out, float sign, bool search);
 
 	ID3D11Device *device_ = nullptr;
 	ID3D11DeviceContext *context_ = nullptr;
@@ -170,6 +215,10 @@ private:
 	wil::com_ptr<ID3D11PixelShader> psProducts_;
 	wil::com_ptr<ID3D11PixelShader> psProductsCubic_;
 	wil::com_ptr<ID3D11PixelShader> psSolve_;
+	wil::com_ptr<ID3D11PixelShader> psSearch_;
+	wil::com_ptr<ID3D11PixelShader> psChoose_;
+	wil::com_ptr<ID3D11PixelShader> psMark_;
+	wil::com_ptr<ID3D11PixelShader> psAgree_;
 	wil::com_ptr<ID3D11PixelShader> psMedian_;
 	wil::com_ptr<ID3D11PixelShader> psConfidence_;
 	wil::com_ptr<ID3D11PixelShader> psSpread_;
@@ -188,6 +237,7 @@ private:
 
 	int width_ = 0;
 	int height_ = 0;
+	bool light_ = false;
 	std::vector<Level> levels_;
 	int finest_ = 0;       // level the motion is refined down to
 	int full_ = 0;         // finest level that gets the whole treatment (the ones below are only refined)
@@ -200,8 +250,16 @@ private:
 	Surface change_;       // leftover difference with a mip chain down to 1x1
 	UINT changeLastMip_ = 0;
 	Surface *settled_ = nullptr;
+	// The two fields of the last estimate, at the size of the finest level: [1] the
+	// current picture's points, [0] the previous picture's (Field::flowPrevious).
+	Surface fields_[2];
+	Surface history_;      // the current picture's field of the estimate before: where things were going
+	bool haveHistory_ = false;
 	Field field_;
-	float settleDrop_[2] = { 0, 0 }; // second pair of arguments of the settling pass
+	float extra_[4] = { 0, 0, 0, 0 }; // second set of arguments of the next pass (args2 in the shaders)
+	float wide_ = 0;                  // and its third (args3.x, args3.y, args3.z)
+	float span_ = 0;
+	float wideStep_ = 1;
 
 	struct Readback
 	{
