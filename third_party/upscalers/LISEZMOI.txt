@@ -1,0 +1,52 @@
+Kits FSR et XeSS pour Distalink
+===============================
+
+Ce dossier reçoit les kits d'AMD et d'Intel dont se sert le module optionnel
+« upscalers » (distalink_upscalers.dll, sources dans upscalers\, licence MIT).
+Ils ne font jamais partie du code source de Distalink : chacun les obtient
+auprès de leur éditeur, sous sa licence. scripts\fetch-deps.ps1 (que lance
+scripts\build.ps1) s'en charge ; pour s'en passer : scripts\fetch-deps.ps1
+-NoUpscalers. Quand ce dossier contient un kit, le module est construit avec la
+technologie correspondante.
+
+Pourquoi un module à part : ces technologies n'existent qu'en Direct3D 12 (ou
+Vulkan), alors que Distalink dessine en Direct3D 11. Le module ouvre un second
+périphérique, Direct3D 12, sur la même carte graphique, et échange les images
+avec Distalink par des textures que les deux voient.
+
+AMD FSR (FSR 4 sur les Radeon qui l'ont, FSR 3.1 sur les autres cartes)
+----------------------------------------------------------------------
+Kit : « AMD FSR SDK » (ex-FidelityFX SDK), dépôt officiel
+  https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK
+Ce que fetch-deps.ps1 en prend, dans third_party\upscalers\fsr\ :
+  Kits\FidelityFX\api\include\         les en-têtes de l'API FSR (ffx_api)
+  Kits\FidelityFX\upscalers\include\   ceux de la mise à l'échelle
+  Kits\FidelityFX\signedbin\           amd_fidelityfx_loader_dx12.dll
+                                       amd_fidelityfx_upscaler_dx12.dll
+  docs\license.md                      la licence d'AMD
+Ce sont les bibliothèques signées par AMD, telles quelles : c'est à cette
+signature que le pilote Radeon reconnaît une application à laquelle il peut
+fournir FSR 4. fetch-deps.ps1 vérifie cette signature.
+
+Intel XeSS (super résolution)
+-----------------------------
+Kit : « XeSS SDK », dépôt officiel
+  https://github.com/intel/xess
+Ce que fetch-deps.ps1 en prend, dans third_party\upscalers\xess\ :
+  inc\xess\                  les en-têtes (xess.h, xess_d3d12.h)
+  bin\libxess.dll            la bibliothèque, signée par Intel (vérifié)
+  LICENSE.txt                Intel Simplified Software License
+  third-party-programs.txt   les notices des composants qu'elle contient
+
+Comment Distalink s'en sert
+---------------------------
+FSR et XeSS, comme DLSS, sont faits pour les jeux : ils assemblent des images
+qu'un jeu décale d'une fraction de pixel à chaque fois et dont il donne le
+mouvement et la profondeur. Un flux vidéo n'apporte rien de cela, et seuls ils y
+sont moins fidèles que le filtre Lanczos (mesuré : voir le README). Distalink
+agrandit donc d'abord l'image (RTX Video Super Resolution quand elle est là, le
+filtre Lanczos sinon), puis leur confie l'image agrandie, à sa propre taille,
+pour la stabiliser d'une image à l'autre.
+
+Sans ces kits, rien ne change : Distalink et son installeur sont construits
+sans FSR ni XeSS, et l'application le dit dans « Image et 4K ».

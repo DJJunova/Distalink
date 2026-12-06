@@ -3,13 +3,17 @@
 /build_logs/
 /installer_output/
 
-# Third-party sources are fetched by scripts\fetch-deps.ps1 (chiaki-ng, the DLSS SDK)
-# or put there by hand (the RTX Video SDK). NVIDIA's SDKs are not free software
-# and must never be published: only the note explaining how to get them is kept.
+# Third-party sources are fetched by scripts\fetch-deps.ps1 (chiaki-ng, the DLSS SDK,
+# AMD's FSR SDK, Intel's XeSS SDK) or put there by hand (the RTX Video SDK). The kits
+# of NVIDIA, AMD and Intel are not free software and are never part of this
+# repository: only the notes explaining how to get them are kept.
 /third_party/*
 !/third_party/nvidia/
 /third_party/nvidia/*
 !/third_party/nvidia/LISEZMOI.txt
+!/third_party/upscalers/
+/third_party/upscalers/*
+!/third_party/upscalers/LISEZMOI.txt
 
 # The home screen's former picture (until 0.4): a product photo whose rights are
 # not ours. The interface no longer uses it; it must never be published.

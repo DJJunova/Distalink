@@ -100,6 +100,7 @@ export function resolveUpscalerId(settings, system) {
   // Until the SDK has been probed, report the configured method on the home
   // screen. A live stream reports the effective method separately.
   if (gpu.rtxPending && ['auto', 'vsr_sdk', 'dlss'].includes(id)) return id;
+  if (gpu.upscalersPending && ['fsr', 'xess'].includes(id)) return id;
   const usable = (value) => {
     const opt = item && item.options.find((o) => o.value === value);
     return !!opt && opt.status !== 'soon' && (!opt.needs || capability(system, opt.needs));
@@ -119,7 +120,7 @@ export function upscalerShort(id, hostLabel) {
   return label === key ? hostLabel || id : label;
 }
 
-const AI_UPSCALERS = ['vsr_driver', 'vsr_sdk', 'dlss'];
+const AI_UPSCALERS = ['vsr_driver', 'vsr_sdk', 'dlss', 'fsr', 'xess'];
 
 /**
  * `active: false` only matters for the AI methods: one was requested but the driver is

@@ -1,13 +1,17 @@
 # Builds Distalink.exe with MSVC against the vcpkg dependencies and the already
 # built distalink_core, then assembles a runnable folder in dist\Distalink.
 #
-#   .\scripts\build-app.ps1 [-Config RelWithDebInfo|Release|Debug] [-Clean] [-NoStage] [-NoNvidia]
+#   .\scripts\build-app.ps1 [-Config RelWithDebInfo|Release|Debug] [-Clean] [-NoStage] [-NoNvidia] [-NoUpscalers]
 #
-# -NoNvidia makes a build that can be redistributed: the NVIDIA SDKs are left
-# out even when they are in third_party\nvidia, the build has its own folder
-# (the everyday one is left as it is), dist\Distalink is assembled from an empty
-# folder, and interface files kept out of the published sources (.gitignore)
-# stay out of it.
+# The technologies of NVIDIA (DLSS, RTX Video), AMD (FSR) and Intel (XeSS) are not
+# part of the sources: each is built into its own module, in its own folder of
+# dist\Distalink (nvidia, upscalers), when its kit is in third_party. -NoNvidia
+# and -NoUpscalers leave them out even then, and build in a folder of their own
+# (the everyday build is left as it is).
+#
+# dist\Distalink is always assembled from an empty folder, and interface files
+# kept out of the published sources (.gitignore) stay out of it: what is shared
+# never holds anything the repository does not.
 #
 # Keep this file ASCII-only (Windows PowerShell 5.1).
 param(
@@ -15,7 +19,8 @@ param(
     [string]$Config = 'RelWithDebInfo',
     [switch]$Clean,
     [switch]$NoStage,
-    [switch]$NoNvidia
+    [switch]$NoNvidia,
+    [switch]$NoUpscalers
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,10 +52,21 @@ if (-not (Test-Path (Join-Path $coreDir 'distalink_core.lib'))) {
 }
 
 $buildName = $Config
-if ($NoNvidia) { $buildName = "$Config-redist" }
+if ($NoNvidia -or $NoUpscalers) { $buildName = "$Config-redist" }
 $buildDir = Join-Path $buildRoot "app_build\$buildName"
 $nvidiaSdks = 'ON'
 if ($NoNvidia) { $nvidiaSdks = 'OFF' }
+$upscalerSdks = 'ON'
+if ($NoUpscalers) { $upscalerSdks = 'OFF' }
+
+# A library a maker signed: nothing else goes into what is shared under its name.
+function Assert-Signed {
+    param([string]$File, [string]$Signer)
+    $signature = Get-AuthenticodeSignature $File
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch $Signer) {
+        throw "$File is not signed by $Signer"
+    }
+}
 if ($Clean -and (Test-Path $buildDir)) { Remove-Item -Recurse -Force $buildDir }
 
 Write-Host "== Configuring Distalink ($Config)"
@@ -64,7 +80,8 @@ Invoke-Native 'cmake configure' {
         "-DVCPKG_MANIFEST_DIR=$(ConvertTo-CMakePath $repo)" `
         -DVCPKG_MANIFEST_INSTALL=OFF `
         "-DPSR_CORE_DIR=$(ConvertTo-CMakePath $coreDir)" `
-        "-DPSR_USE_NVIDIA_SDKS=$nvidiaSdks"
+        "-DPSR_USE_NVIDIA_SDKS=$nvidiaSdks" `
+        "-DPSR_USE_UPSCALER_SDKS=$upscalerSdks"
 }
 
 Write-Host '== Building Distalink'
@@ -75,9 +92,9 @@ if (-not (Test-Path $exe)) { throw "Build did not produce $exe" }
 
 if (-not $NoStage) {
     $dist = Join-Path $repo 'dist\Distalink'
-    # A build meant to be shared starts from an empty folder: nothing from an
-    # everyday build (NVIDIA libraries, local files) can stay behind in it.
-    if ($NoNvidia -and (Test-Path $dist)) { Remove-Item -Recurse -Force $dist }
+    # Assembled from an empty folder: nothing an earlier build left (a technology
+    # since left out, a local file) can stay behind in it.
+    if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
     New-Item -ItemType Directory -Force $dist | Out-Null
     Copy-Item $exe $dist -Force
     Copy-Item (Join-Path $buildDir 'distalink_core.dll') $dist -Force
@@ -85,16 +102,16 @@ if (-not $NoStage) {
     if (Test-Path $pdb) { Copy-Item $pdb $dist -Force }
     # The NVIDIA module (built when the RTX Video SDK and / or the DLSS SDK were
     # found): distalink_nvidia.dll and NVIDIA's feature libraries in their own
-    # folder, with the two licences that apply to them. What an earlier build
-    # left (NVIDIA libraries were once next to the program) is removed first.
-    Get-ChildItem $dist -Filter 'nvngx_*.dll' -ErrorAction SilentlyContinue | Remove-Item -Force
+    # folder, with the two licences that apply to them.
     $nvidiaDist = Join-Path $dist 'nvidia'
-    if (Test-Path $nvidiaDist) { Remove-Item -Recurse -Force $nvidiaDist }
     $nvidiaBuild = Join-Path $buildDir 'nvidia'
     if (-not $NoNvidia -and (Test-Path (Join-Path $nvidiaBuild 'distalink_nvidia.dll'))) {
         New-Item -ItemType Directory -Force $nvidiaDist | Out-Null
         Get-ChildItem $nvidiaBuild -File | Where-Object { $_.Name -eq 'distalink_nvidia.dll' -or $_.Name -like 'nvngx_*.dll' } |
-            ForEach-Object { Copy-Item $_.FullName $nvidiaDist -Force }
+            ForEach-Object {
+                if ($_.Name -like 'nvngx_*.dll') { Assert-Signed $_.FullName 'NVIDIA' }
+                Copy-Item $_.FullName $nvidiaDist -Force
+            }
         Copy-Item (Join-Path $repo 'nvidia\LICENSE.txt') (Join-Path $nvidiaDist 'LICENSE.txt') -Force
         # NVIDIA's licence: the DLSS SDK's text covers every RTX SDK; the RTX Video
         # SDK alone only has it as a PDF.
@@ -106,6 +123,37 @@ if (-not $NoStage) {
             Copy-Item $rtxLicense (Join-Path $nvidiaDist 'NVIDIA-RTX-Video-SDK-License.pdf') -Force
         } else {
             throw "NVIDIA's licence text was not found next to the SDKs: the module cannot be assembled without it."
+        }
+    }
+
+    # The upscalers module (built when third_party\upscalers is there):
+    # distalink_upscalers.dll in its own folder, with the libraries AMD and Intel
+    # publish and sign, taken from their kits as they are, and their licences.
+    $upscalersBuild = Join-Path $buildDir 'upscalers'
+    if (-not $NoUpscalers -and (Test-Path (Join-Path $upscalersBuild 'distalink_upscalers.dll'))) {
+        $upscalersDist = Join-Path $dist 'upscalers'
+        $kits = Join-Path $repo 'third_party\upscalers'
+        New-Item -ItemType Directory -Force $upscalersDist | Out-Null
+        Copy-Item (Join-Path $upscalersBuild 'distalink_upscalers.dll') $upscalersDist -Force
+        Copy-Item (Join-Path $repo 'upscalers\LICENSE.txt') (Join-Path $upscalersDist 'LICENSE.txt') -Force
+        $fsrBin = Join-Path $kits 'fsr\Kits\FidelityFX\signedbin'
+        if (Test-Path (Join-Path $fsrBin 'amd_fidelityfx_loader_dx12.dll')) {
+            $fsrLicense = Join-Path $kits 'fsr\docs\license.md'
+            if (-not (Test-Path $fsrLicense)) { throw "AMD's licence text was not found in the FSR kit: FSR cannot be assembled without it." }
+            foreach ($name in 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_upscaler_dx12.dll') {
+                Assert-Signed (Join-Path $fsrBin $name) 'Advanced Micro Devices'
+                Copy-Item (Join-Path $fsrBin $name) $upscalersDist -Force
+            }
+            Copy-Item $fsrLicense (Join-Path $upscalersDist 'AMD-FSR-LICENSE.txt') -Force
+        }
+        $xessKit = Join-Path $kits 'xess'
+        if (Test-Path (Join-Path $xessKit 'bin\libxess.dll')) {
+            if (-not (Test-Path (Join-Path $xessKit 'LICENSE.txt'))) { throw "Intel's licence text was not found in the XeSS kit: XeSS cannot be assembled without it." }
+            Assert-Signed (Join-Path $xessKit 'bin\libxess.dll') 'Intel'
+            Copy-Item (Join-Path $xessKit 'bin\libxess.dll') $upscalersDist -Force
+            Copy-Item (Join-Path $xessKit 'LICENSE.txt') (Join-Path $upscalersDist 'INTEL-XeSS-LICENSE.txt') -Force
+            $programs = Join-Path $xessKit 'third-party-programs.txt'
+            if (Test-Path $programs) { Copy-Item $programs (Join-Path $upscalersDist 'INTEL-XeSS-third-party-programs.txt') -Force }
         }
     }
 
@@ -148,7 +196,7 @@ if (-not $NoStage) {
     $ui = Join-Path $repo 'ui'
     if (Test-Path (Join-Path $ui 'index.html')) {
         $excluded = @('*.d.ts')
-        if ($NoNvidia -and (Test-Path (Join-Path $repo '.git'))) {
+        if (Test-Path (Join-Path $repo '.git')) {
             # Only what the published sources hold: a file kept out of the
             # repository on purpose (.gitignore) never goes into a shared build.
             $ignored = & git -C $repo ls-files --others --ignored --exclude-standard -- ui

@@ -12,16 +12,17 @@ body:
     attributes:
       label: Distalink version
       description: Shown in About.
-      placeholder: "0.6.2"
+      placeholder: "0.7.0"
     validations:
       required: true
   - type: dropdown
     id: nvidia-module
     attributes:
-      label: NVIDIA module
+      label: Technologies of NVIDIA, AMD and Intel (DLSS, RTX Video, FSR, XeSS)
+      description: Components of the installer. "Picture and 4K" says when a copy lacks them.
       options:
-        - Installed
-        - Not installed
+        - All installed
+        - Some or none installed
         - I do not know
     validations:
       required: true

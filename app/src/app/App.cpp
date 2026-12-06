@@ -107,6 +107,10 @@ const char *UpscalerLabel(const std::string &id, bool intel)
 		return "RTX Video Super Resolution";
 	if(id == "dlss")
 		return "DLSS";
+	if(id == "fsr")
+		return "FSR";
+	if(id == "xess")
+		return "XeSS";
 	if(id == "vsr_driver")
 		return intel ? Tr("Intel Video Super Resolution (pilote)", "Intel Video Super Resolution (driver)")
 					 : Tr("RTX Video Super Resolution (pilote)", "RTX Video Super Resolution (driver)");
@@ -789,10 +793,17 @@ void App::OnSlowTick(int64_t now)
 			Toast("warning", Tr("La carte graphique ne suit pas ce niveau de génération d'images : il a été réduit pour ce flux.",
 									 "The graphics card cannot keep up with this level of frame generation: it was lowered for this stream."));
 		}
-		if(renderer_.TakeDlssFailedNotice())
+		// (DLSS, FSR or XeSS: the one the settings name)
+		const std::string technology = UpscalerLabel(settings_.GetString("image.upscaler"), false);
+		if(renderer_.TakeTechnologyFailedNotice())
 		{
-			Toast("warning", Tr("DLSS n'a pas pu démarrer avec ce flux. Une autre méthode de mise à l'échelle a pris le relais.",
-									 "DLSS could not start with this stream. Another upscaling method took over."));
+			Toast("warning", technology + Tr(" n'a pas pu démarrer avec ce flux. Une autre méthode d'agrandissement a pris le relais.",
+													 " could not start with this stream. Another upscaling method took over."));
+		}
+		if(renderer_.TakeTemporalSlowNotice())
+		{
+			Toast("warning", technology + Tr(" prend trop de temps sur cette carte graphique : il est retiré pour ce flux, l'agrandissement reste.",
+													 " takes too long on this graphics card: it is left out for this stream, the upscaling stays."));
 		}
 		const RenderStats render = renderer_.Stats();
 		if(render.upscaler != pushedUpscaler_ || render.upscalerModel + render.upscalerStill != pushedUpscalerModel_
@@ -1267,9 +1278,15 @@ json App::SystemJson()
 									{ "vsrDriver", renderer_.VsrDriverAvailable() && (rtx || arc) },
 									{ "vsrSdk", renderer_.VsrSdkAvailable() },
 									{ "rtxPending", renderer_.RtxPending() },
+									{ "upscalersPending", renderer_.UpscalersPending() },
 									{ "rtxHdr", renderer_.RtxHdrAvailable() },
 									{ "dlss", renderer_.DlssAvailable() },
 									{ "nvidiaModule", RtxVideo::ModuleState() },
+									{ "fsr", renderer_.FsrAvailable() },
+									{ "xess", renderer_.XessAvailable() },
+									{ "fsrName", renderer_.FsrName() },
+									{ "xessName", renderer_.XessName() },
+									{ "upscalersModule", Upscalers::ModuleState() },
 									{ "hevc", device_.CanDecodeHevc() },
 									{ "hevc10", device_.CanDecodeHevc10() } } },
 		{ "display", DisplayInfoJson(window_.Handle(), display_.State()) },
@@ -1360,15 +1377,17 @@ json App::StreamJson()
 	pushedOutBits_ = render.outputBits;
 	pushedRtxHdr_ = render.rtxHdr;
 	std::string upscalerLabel = UpscalerLabel(upscaler, device_.Info().Intel());
-	if(upscaler == "dlss" && !render.upscalerModel.empty())
+	if((upscaler == "dlss" || upscaler == "fsr" || upscaler == "xess") && !render.upscalerModel.empty())
 	{
-		// Model K is the DLSS 4 generation, L and M the DLSS 4.5 one.
-		upscalerLabel = std::string(render.upscalerModel == "K" ? "DLSS 4" : "DLSS 4.5") + Tr(" (modèle ", " (model ") + render.upscalerModel + ")";
-		// Where nothing moves, another method shows through.
+		// Model K is the DLSS 4 generation, L and M the DLSS 4.5 one; FSR and XeSS
+		// say themselves what they are ("FSR 3.1.6", "XeSS 2.0.2").
+		upscalerLabel = upscaler != "dlss" ? render.upscalerModel
+				: std::string(render.upscalerModel == "K" ? "DLSS 4" : "DLSS 4.5") + Tr(" (modèle ", " (model ") + render.upscalerModel + ")";
+		// What enlarged the picture before it.
 		if(render.upscalerStill == "vsr_sdk")
-			upscalerLabel += " + RTX VSR";
+			upscalerLabel = "RTX VSR + " + upscalerLabel;
 		else if(render.upscalerStill == "lanczos")
-			upscalerLabel += " + Lanczos";
+			upscalerLabel = "Lanczos + " + upscalerLabel;
 	}
 	stream["upscaler"] = { { "id", upscaler },
 		{ "label", upscalerLabel },
@@ -1451,8 +1470,9 @@ void App::ApplyRenderConfig()
 	RenderConfig config;
 	config.upscaler = settings_.GetString("image.upscaler");
 	config.vsrQuality = settings_.GetInt("image.vsrQuality");
-	config.dlssModel = settings_.GetString("image.dlssModel");
-	config.dlssStill = settings_.GetString("image.dlssStill");
+	config.dlssModel = settings_.GetString("image.dlssPreset");
+	config.fsrVersion = settings_.GetString("image.fsrVersion");
+	config.enlargeBefore = settings_.GetString("image.enlargeBefore");
 	config.debugView = options_.debugView;
 	config.motionStats = options_.motionStats;
 	config.shotWindow = options_.shotWindow;

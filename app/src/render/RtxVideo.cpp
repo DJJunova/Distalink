@@ -179,6 +179,8 @@ bool RtxVideo::Dlss(const DlssFrame &frame)
 	nv.model = frame.model;
 	nv.reset = frame.reset ? 1 : 0;
 	nv.frameMs = frame.frameMs;
+	nv.motionScaleX = frame.motionScaleX;
+	nv.motionScaleY = frame.motionScaleY;
 	return api_->Dlss(context_, &nv) != 0;
 }
 

@@ -163,7 +163,6 @@ function UpdateStatus({ app, streaming }) {
     title = t('about.update.failed');
     text = has(`about.update.error.${u.error}`) ? t(`about.update.error.${u.error}`) : typo(u.message || '');
   } else title = t('about.update.never');
-  if (found && u.module && u.canInstall !== false) text = [text, t('about.update.withModule')].filter(Boolean).join(' ');
   if (found && u.canInstall === false) text = [text, t('about.update.manual')].filter(Boolean).join(' ');
 
   return html`<div class="set-row set-row--stacked update-status" role="status">
@@ -240,6 +239,10 @@ export function About({ route }) {
             <${Button} iconEnd="external" onClick=${() => run('app.openExternal', { url: 'https://github.com/unknownskl/greenlight' })}>${t('about.credits.xbox.project')}<//>
             <${Button} iconEnd="external" onClick=${() => run('app.openExternal', { url: 'https://github.com/paullouisageneau/libdatachannel' })}>${t('about.credits.xbox.webrtc')}<//>
           </div>
+        </div>
+        <div class="explain-item">
+          <h3>${t('about.credits.tech.title')}</h3>
+          <p class="muted pretty">${t('about.credits.tech.text')}</p>
         </div>
         <div class="explain-item">
           <h3>${t('about.credits.sony.title')}</h3>

@@ -29,6 +29,9 @@ struct DlssFrame
 	bool reset = false;
 	/// Time since the previous picture, 0 when unknown.
 	float frameMs = 0;
+	/// What a vector of `motion` is multiplied by to give pixels of the input.
+	float motionScaleX = 1;
+	float motionScaleY = 1;
 };
 
 /// NVIDIA's AI upscalers -- RTX Video Super Resolution driven directly, RTX

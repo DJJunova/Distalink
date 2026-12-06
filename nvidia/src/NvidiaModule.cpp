@@ -559,8 +559,8 @@ bool Nvidia::Dlss(const PsrNvDlssFrame &frame)
 	eval.InRenderSubrectDimensions.Height = static_cast<unsigned int>(frame.inHeight);
 	// A network that has just been created has no history either.
 	eval.InReset = (frame.reset || dlssFresh_) ? 1 : 0;
-	eval.InMVScaleX = 1.0f;
-	eval.InMVScaleY = 1.0f;
+	eval.InMVScaleX = frame.motionScaleX > 0.0f ? frame.motionScaleX : 1.0f;
+	eval.InMVScaleY = frame.motionScaleY > 0.0f ? frame.motionScaleY : 1.0f;
 	eval.InFrameTimeDeltaInMsec = frame.frameMs;
 
 	const NVSDK_NGX_Result result = NGX_D3D11_EVALUATE_DLSS_EXT(context_, dlss_, dlssParameters_, &eval);

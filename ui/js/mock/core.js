@@ -45,13 +45,17 @@ export function resolveUpscaler(settings, gpu, lang = 'fr') {
   const labels = {
     vsr_sdk: { fr: 'RTX Video Super Resolution', en: 'RTX Video Super Resolution' },
     vsr_driver: { fr: 'Super résolution du pilote', en: 'Driver super resolution' },
+    dlss: { fr: 'DLSS', en: 'DLSS' },
+    fsr: { fr: 'FSR', en: 'FSR' },
+    xess: { fr: 'XeSS', en: 'XeSS' },
     sharp: { fr: 'Lanczos + netteté adaptative', en: 'Lanczos + adaptive sharpening' },
     lanczos: { fr: 'Lanczos', en: 'Lanczos' },
     bicubic: { fr: 'Bicubique', en: 'Bicubic' },
     bilinear: { fr: 'Bilinéaire', en: 'Bilinear' },
     nearest: { fr: 'Pixels nets', en: 'Sharp pixels' },
   };
-  const usable = (id) => !!labels[id] && (id !== 'vsr_sdk' || gpu.vsrSdk) && (id !== 'vsr_driver' || gpu.vsrDriver);
+  const usable = (id) => !!labels[id] && (id !== 'vsr_sdk' || gpu.vsrSdk) && (id !== 'vsr_driver' || gpu.vsrDriver)
+    && (id !== 'dlss' || gpu.dlss) && (id !== 'fsr' || gpu.fsr) && (id !== 'xess' || gpu.xess);
   let id = settings['image.upscaler'];
   // (as the host: "auto" with the lowest-latency pacing is the Lanczos filter)
   if (id === 'auto' && settings['display.pacing'] === 'latency') id = 'lanczos';
@@ -286,7 +290,7 @@ export function createCore({ schema, deliver, urlFlags }) {
 
   const useSaved = saved && !urlFlags.has('firstrun') && !firstRun;
   core.state = {
-    app: { name: 'Distalink', version: '0.6.2', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
+    app: { name: 'Distalink', version: '0.7.0', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
     system,
     settings,
     ui: (saved && !urlFlags.has('firstrun') && saved.ui) || {},

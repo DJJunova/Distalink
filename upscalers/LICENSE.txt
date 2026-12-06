@@ -1,0 +1,64 @@
+Distalink upscalers module (AMD FSR, Intel XeSS)
+================================================
+
+distalink_upscalers.dll is the optional module that gives Distalink AMD FSR and
+Intel XeSS. These technologies only exist for Direct3D 12, while Distalink draws
+with Direct3D 11: the module opens a Direct3D 12 device of its own on the same
+graphics card and exchanges pictures with Distalink. Distalink itself is
+distributed under the GNU Affero General Public License version 3 and contains
+no code from AMD or Intel; it loads this module at run time when the module is
+installed next to it, in its "upscalers" folder, and works the same without it.
+The module's sources are in the "upscalers" folder of Distalink's repository:
+https://github.com/DJJunova/Distalink
+
+1. Distalink's own code in the module
+
+The module's source files (upscalers/include/psr_upscalers.h and
+upscalers/src/UpscalersModule.cpp in the repository) are distributed under the
+MIT licence below. The GNU AGPL does not apply to them.
+
+    MIT License
+
+    Copyright (c) 2026 Distalink contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+
+2. AMD's components
+
+amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_upscaler_dx12.dll come from
+the AMD FSR SDK (https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK).
+They are the libraries AMD publishes and signs, unchanged, distributed in binary
+form under AMD's licence, whose text comes with the module (AMD-FSR-LICENSE.txt).
+They may not be reverse engineered, decompiled or disassembled.
+
+3. Intel's component
+
+libxess.dll comes from the Intel XeSS SDK (https://github.com/intel/xess). It is
+the library Intel publishes and signs, unchanged, distributed in binary form
+under the Intel Simplified Software License, whose text comes with the module
+(INTEL-XeSS-LICENSE.txt, with INTEL-XeSS-third-party-programs.txt). It may not be
+reverse engineered, decompiled, disassembled or modified.
+
+Neither kit is part of Distalink's source repository: whoever builds the module
+gets them from AMD and Intel (scripts/fetch-deps.ps1 does it; see
+third_party/upscalers/LISEZMOI.txt).
+
+Distalink is not sponsored or endorsed by AMD or Intel. AMD, Radeon and
+FidelityFX are trademarks of Advanced Micro Devices, Inc. Intel, Arc and XeSS
+are trademarks of Intel Corporation.

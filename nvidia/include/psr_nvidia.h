@@ -26,7 +26,7 @@ extern "C" {
 
 /* Changes whenever the table below changes: Distalink refuses a module made for
    another version of it. */
-#define PSR_NVIDIA_API_VERSION 1u
+#define PSR_NVIDIA_API_VERSION 2u /* 2: PsrNvDlssFrame says what its motion is multiplied by */
 
 /* The one function distalink_nvidia.dll exports (type: PsrNvidiaGetApiFn). */
 #define PSR_NVIDIA_ENTRY_POINT "PsrNvidiaGetApi"
@@ -70,6 +70,10 @@ typedef struct PsrNvDlssFrame
 	char model;     /* 'K' (DLSS 4), 'L' or 'M' (DLSS 4.5); 0: NVIDIA's choice for the enlargement */
 	uint8_t reset;  /* forget the previous pictures (first one, change of scene) */
 	float frameMs;  /* time since the previous picture, 0 when unknown */
+	/* What a vector of `motion` is multiplied by to give pixels of the input (the
+	   motion was estimated on a smaller picture); 0: 1. */
+	float motionScaleX;
+	float motionScaleY;
 } PsrNvDlssFrame;
 
 typedef struct PsrNvContext PsrNvContext;

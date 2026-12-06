@@ -99,8 +99,6 @@ export interface UpdateState {
   url?: string;
   notes?: string;
   publishedAt?: number;
-  /** The NVIDIA module installed here will be updated with it. */
-  module?: boolean;
   /** What will be downloaded, in bytes. */
   sizeBytes?: number;
   /** "downloading": 0..1. */
@@ -120,12 +118,21 @@ export interface SystemInfo {
     /** RTX Video SDK present: direct control of the quality level. */
     vsrSdk: boolean;
     rtxPending?: boolean; // Optional NVIDIA features have not been probed yet.
+    upscalersPending?: boolean; // The same for FSR and XeSS (they are loaded apart, when first needed).
     rtxHdr: boolean;
     dlss: boolean;
     /** The optional NVIDIA module (nvidia/distalink_nvidia.dll next to the program), which
      *  vsrSdk, rtxHdr and dlss come from: "incompatible" when it is there but made for
      *  another version of Distalink. */
     nvidiaModule?: "missing" | "installed" | "incompatible";
+    /** AMD FSR and Intel XeSS, by the optional module of Direct3D 12 upscalers
+     *  (upscalers/distalink_upscalers.dll next to the program); what each really is on this
+     *  card ("FSR 3.1.6", "FSR 4.1.2", "XeSS 2.0.2"), and the module's own state. */
+    fsr?: boolean;
+    xess?: boolean;
+    fsrName?: string;
+    xessName?: string;
+    upscalersModule?: "missing" | "installed" | "incompatible";
     hevc: boolean;
     hevc10: boolean;
   };

@@ -189,9 +189,7 @@ struct Updater::DownloadResult
 	std::string error;
 	std::string message;
 	std::filesystem::path program;
-	std::filesystem::path module;
 	std::string programSha256;
-	std::string moduleSha256;
 };
 
 Updater::Updater() : cancel_(std::make_shared<std::atomic<bool>>(false))
@@ -207,8 +205,6 @@ void Updater::Init(Callbacks callbacks)
 {
 	callbacks_ = std::move(callbacks);
 	const std::filesystem::path exeDir = Paths::ExeDir();
-	std::error_code ec;
-	moduleInstalled_ = std::filesystem::exists(exeDir / L"nvidia" / L"distalink_nvidia.dll", ec);
 	// Only a copy the installer put in place can install the next one over itself.
 	canInstall_ = !Paths::Portable() && AnyUninstaller(exeDir);
 }
@@ -336,7 +332,6 @@ Updater::CheckResult Updater::FetchLatest(const std::string &currentVersion, con
 		return result;
 	}
 	const std::string programName = std::format("Distalink-{}-Setup.exe", out.version);
-	const std::string moduleName = std::format("Distalink-NVIDIA-{}-Setup.exe", out.version);
 	if(release.contains("assets") && release["assets"].is_array())
 	{
 		for(const json &asset : release["assets"])
@@ -354,8 +349,6 @@ Updater::CheckResult Updater::FetchLatest(const std::string &currentVersion, con
 				continue;
 			if(SameName(item.name, programName))
 				out.program = item;
-			else if(SameName(item.name, moduleName))
-				out.module = item;
 		}
 	}
 	result.ok = true;
@@ -388,11 +381,10 @@ void Updater::OnChecked(const CheckResult &result, bool manual)
 	// The files downloaded for this version are still good.
 	const bool keepReady = same && wasReady;
 	release_ = result.release;
-	LogInfo("update", "Version {} is available (installer {}, NVIDIA module {})", release_.version,
-			release_.program.name.empty() ? "missing" : "published", release_.module.name.empty() ? "not published" : "published");
+	LogInfo("update", "Version {} is available (installer {})", release_.version, release_.program.name.empty() ? "missing" : "published");
 	if(!keepReady)
 	{
-		totalBytes_ = release_.program.size + (moduleInstalled_ ? release_.module.size : 0);
+		totalBytes_ = release_.program.size;
 		downloadedBytes_ = 0;
 		Set(Phase::Available);
 	}
@@ -415,9 +407,7 @@ void Updater::Download()
 		Fail("noAsset", "no installer in this release");
 		return;
 	}
-	std::vector<Asset> assets = { release_.program };
-	if(moduleInstalled_ && !release_.module.name.empty())
-		assets.push_back(release_.module);
+	const std::vector<Asset> assets = { release_.program };
 	for(const Asset &asset : assets)
 	{
 		if(asset.sha256.empty())
@@ -543,16 +533,8 @@ Updater::DownloadResult Updater::Fetch(const std::vector<Asset> &assets, const s
 			before += asset.size;
 			progress(before);
 		}
-		if(index == 0)
-		{
-			result.program = file;
-			result.programSha256 = asset.sha256;
-		}
-		else
-		{
-			result.module = file;
-			result.moduleSha256 = asset.sha256;
-		}
+		result.program = file;
+		result.programSha256 = asset.sha256;
 	}
 	result.ok = true;
 	return result;
@@ -571,11 +553,9 @@ void Updater::OnDownloaded(const DownloadResult &result)
 		return;
 	}
 	programFile_ = result.program;
-	moduleFile_ = result.module;
 	programSha256_ = result.programSha256;
-	moduleSha256_ = result.moduleSha256;
 	downloadedBytes_ = totalBytes_;
-	LogInfo("update", "Version {} is downloaded and checked{}", release_.version, moduleFile_.empty() ? "" : " (with the NVIDIA module)");
+	LogInfo("update", "Version {} is downloaded and checked", release_.version);
 	Set(Phase::Ready);
 	if(callbacks_.ready)
 		callbacks_.ready(release_.version);
@@ -592,14 +572,12 @@ std::optional<UpdateInstall> Updater::InstallCommand(bool relaunch) const
 	install.sha256 = programSha256_;
 	install.version = release_.version;
 	// Silent: a progress window and no question. The installer keeps the choices made
-	// at the first installation (folder, shortcuts, firewall rule), installs the NVIDIA
-	// module downloaded with it, and starts Distalink again when asked to.
+	// at the first installation (folder, shortcuts, firewall rule, which technologies
+	// of NVIDIA, AMD and Intel go with the program), and starts Distalink again when
+	// asked to.
 	install.parameters = L"/SILENT /SUPPRESSMSGBOXES /NORESTART /LOG=\"" + (Folder() / L"install.log").wstring() + L"\"";
 	if(relaunch)
 		install.parameters += L" /RELAUNCH=1";
-	// (the installer checks the module's SHA-256 itself before starting it)
-	if(!moduleFile_.empty())
-		install.parameters += L" /MODULE=\"" + moduleFile_.wstring() + L"\" /MODULESHA256=" + Widen(moduleSha256_);
 	return install;
 }
 
@@ -639,8 +617,7 @@ json Updater::ToJson() const
 		out["notes"] = release_.notes;
 		if(release_.publishedAtMs)
 			out["publishedAt"] = release_.publishedAtMs;
-		out["module"] = moduleInstalled_ && !release_.module.name.empty();
-		out["sizeBytes"] = release_.program.size + (moduleInstalled_ ? release_.module.size : 0);
+		out["sizeBytes"] = release_.program.size;
 	}
 	if(phase_ == Phase::Downloading)
 		out["progress"] = totalBytes_ > 0 ? std::clamp(static_cast<double>(downloadedBytes_) / static_cast<double>(totalBytes_), 0.0, 1.0) : 0.0;

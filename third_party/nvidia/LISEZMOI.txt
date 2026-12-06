@@ -31,8 +31,8 @@ Sans ce SDK, Distalink se rabat sur la super résolution appliquée par le pilot
 (à activer dans l'application NVIDIA : Système > Vidéo > Super résolution RTX
 Video), puis sur son filtre Lanczos.
 
-DLSS SDK (mode DLSS, expérimental)
-----------------------------------
+DLSS SDK (DLSS 4.5 et DLSS 4)
+-----------------------------
 Dépôt public de NVIDIA, sans compte :
   https://github.com/NVIDIA/DLSS
 
@@ -42,22 +42,24 @@ nvngx_dlss.dll, guide de programmation) dans :
 et vérifie que nvngx_dlss.dll est bien signée par NVIDIA. Pour s'en passer :
 scripts\fetch-deps.ps1 -NoDlss.
 
-Avec ce SDK, Distalink propose la méthode « DLSS » : DLSS 4.5 (modèles L et M)
-ou DLSS 4 (modèle K).
+Avec ce SDK, Distalink propose la technologie « DLSS » : DLSS 4.5 (modèles M et
+L) ou DLSS 4 (modèle K).
 
 DLSS assemble plusieurs images successives et a besoin, pour cela, du
-mouvement de chaque pixel. Un jeu le lui fournit ; un flux vidéo ne le contient
-pas. Distalink l'estime donc lui-même, sur la carte graphique, à partir des
-images reçues (app\src\render\MotionEstimator.cpp). Conséquences :
+mouvement de chaque pixel. Un jeu le lui fournit, avec des images qu'il décale
+d'une fraction de pixel à chaque fois ; un flux vidéo n'a rien de cela.
+Distalink estime donc lui-même le mouvement, sur la carte graphique, à partir
+des images reçues (app\src\render\MotionEstimator.cpp). Conséquences, toutes
+mesurées (voir le README, « À propos de la 4K ») :
 
-  - DLSS n'est affiché que là où ce mouvement est fiable. Dans les zones
-    immobiles (menus, texte, HUD) et là où le mouvement est incertain, c'est
-    RTX Video Super Resolution, ou Lanczos, qui est montré : sans mouvement,
-    DLSS n'a rien à assembler et rend une image plus molle ;
-  - le modèle L est le choix par défaut, parce qu'il supporte le mieux un
-    mouvement estimé. Le modèle K (DLSS 4) exige un mouvement juste à quelques
-    centièmes de pixel près et a tendance à baver sur un flux vidéo ;
-  - le mode reste expérimental : RTX Video Super Resolution est la technique
+  - seul, DLSS est moins fidèle sur un flux vidéo que le filtre Lanczos.
+    Distalink agrandit donc d'abord l'image (RTX Video Super Resolution quand
+    il est là, Lanczos sinon), puis donne à DLSS l'image agrandie, à sa propre
+    taille (DLAA) : il la stabilise d'une image à l'autre ;
+  - le modèle M est le choix par défaut : la meilleure image pour le moindre
+    coût. L est plus lourd pour un résultat voisin, K (DLSS 4) le plus léger et
+    le moins fidèle ;
+  - RTX Video Super Resolution seul reste le plus fidèle : c'est la technique
     que NVIDIA a conçue pour la vidéo, et le choix « Automatique » la préfère.
 
 Quand les deux SDK sont présents, c'est la bibliothèque NGX du DLSS SDK (la
@@ -72,11 +74,8 @@ NVIDIA : il charge le module au lancement, s'il le trouve dans le dossier
 
 Avec au moins un de ces SDK, la compilation produit ce module dans
 dist\Distalink\nvidia, avec les fichiers nvngx_*.dll et la licence de NVIDIA.
-creer_installeur.bat fabrique alors deux installeurs :
-  - Distalink_Setup.exe : Distalink et le module ensemble, pour ton usage
-    personnel, à ne pas redistribuer tel quel ;
-  - Distalink_Module_NVIDIA_Setup.exe : le module seul. Il contient du code
-    NVIDIA qui n'est pas libre, distribué selon la licence de NVIDIA : il se
-    publie à part de Distalink, jamais dans son installeur.
-scripts\build.ps1 -NoNvidia (ou creer_installeur.bat --sans-nvidia) laisse le
-module de côté, même quand les SDK sont là.
+creer_installeur.bat en fait un composant de l'installeur : il s'installe dans
+son dossier, sous la licence de NVIDIA, affichée avant l'installation, et peut
+être décoché. scripts\build.ps1 -NoNvidia (ou creer_installeur.bat
+--sans-technos, qui laisse aussi FSR et XeSS de côté) ne fabrique pas le
+module, même quand les SDK sont là.

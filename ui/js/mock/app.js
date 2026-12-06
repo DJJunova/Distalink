@@ -204,7 +204,7 @@ export function registerAppCommands(core) {
     core.state.app = { ...core.state.app, update: { current: core.state.app.version, ...update } };
     core.emitState('app');
   };
-  const PREVIEW_UPDATE = { latest: '0.4.1', sizeBytes: 13_200_000, module: false, url: 'https://github.com/DJJunova/Distalink/releases/latest' };
+  const PREVIEW_UPDATE = { latest: '0.4.1', sizeBytes: 104_000_000, url: 'https://github.com/DJJunova/Distalink/releases/latest' };
   c['app.update.check'] = () => {
     const update = core.state.app.update || {};
     if (['checking', 'downloading', 'installing'].includes(update.state)) return;

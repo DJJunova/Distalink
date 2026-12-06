@@ -2,7 +2,7 @@
 
 **[English](README.md)** · **[Télécharger la dernière version](https://github.com/DJJunova/Distalink/releases/latest)**
 
-Application Windows pour jouer à distance sur une PS5, une PS4 ou une Xbox (One, Series X|S), dans l'esprit de chiaki et de PXPlay : découverte et réveil des consoles, flux vidéo et audio, manette DualSense, et mise à l'échelle 4K par RTX Video Super Resolution. Une PlayStation passe par le réseau local avec le protocole de chiaki-ng ; une Xbox, chez toi comme ailleurs, par les serveurs de Microsoft.
+Application Windows pour jouer à distance sur une PS5, une PS4 ou une Xbox (One, Series X|S), dans l'esprit de chiaki et de PXPlay : découverte et réveil des consoles, flux vidéo et audio, manette DualSense, et mise à l'échelle 4K par RTX Video Super Resolution, DLSS, FSR ou XeSS. Une PlayStation passe par le réseau local avec le protocole de chiaki-ng ; une Xbox, chez toi comme ailleurs, par les serveurs de Microsoft.
 
 ![L'accueil de Distalink](docs/images/home.png)
 
@@ -12,7 +12,7 @@ Distalink s’appelait PSRemote jusqu’à la version 0.2. La mise à jour depui
 
 ## État du projet
 
-Version 0.6, en cours de développement.
+Version 0.7, en cours de développement.
 
 | Fonction | État |
 | --- | --- |
@@ -23,10 +23,10 @@ Version 0.6, en cours de développement.
 | Réception renforcée pour les hauts débits (tampon réseau, très grandes images) | fait, vérifié par un programme de contrôle (`scripts\build-core.ps1 -Check`) |
 | Décodage H.264 / HEVC / HEVC 10 bits sur la carte graphique, repli processeur | fait, vérifié sur flux de test jusqu'à 110 Mb/s |
 | Mise à l'échelle : RTX Video Super Resolution (SDK), super résolution du pilote, Lanczos, bicubique… | fait, vérifié (1080p → 4K à 60 i/s) |
-| Module NVIDIA séparé (DLSS, RTX VSR piloté par l'application, RTX Video HDR), chargé par Distalink quand il est installé | fait, vérifié : les trois fonctions passent par le module, et sans lui l'application le signale dans « Image et 4K » |
-| Mode DLSS expérimental (DLSS 4.5, modèles L et M ; DLSS 4, modèle K), avec le mouvement estimé par l'application | fait, mesuré sur des séquences de test |
-| Génération d'images x2 à x6 : images intermédiaires calculées par l'application à partir du mouvement, cadencées à la fréquence de l'écran | refaite en 0.6.2 après un essai sur une vraie PS5 (trop d'artefacts avec la première version) ; mesurée sur une scène d'essai façon jeu dont chaque instant est connu exactement (voir « Génération d'images ») |
-| Génération d'images calée sur le jeu : un jeu à 30 (ou 20) images par seconde dans un flux à 60 est reconnu, et les images calculées sont réparties entre deux vraies images du jeu | fait ; cadence d'un jeu à 30 images par seconde reconnue sur une vraie PS5 (copies strictement identiques) ; depuis la 0.6.2 elle est gardée quand le jeu a un écart de rythme (vérifié par un test permanent) |
+| Technologies de NVIDIA (DLSS, RTX VSR piloté par l'application, RTX Video HDR), d'AMD (FSR) et d'Intel (XeSS) dans des modules à part (dossiers `nvidia` et `upscalers`), chargés par Distalink quand ils sont là ; un seul installeur, où chacune est un composant | fait, vérifié : chaque fonction passe par son module, et sans lui l'application le signale dans « Image et 4K » ; installeur essayé avec chaque choix de composants (`scripts\test-installer.ps1`) |
+| DLSS 4.5 (modèles M et L) et DLSS 4 (modèle K), AMD FSR (FSR 4 sur les Radeon qui l'ont, FSR 3.1 ailleurs), Intel XeSS, au choix dans un sélecteur : l'image est agrandie d'abord (RTX VSR, sinon Lanczos), puis la technologie la stabilise d'une image à l'autre, avec le mouvement estimé par l'application | fait, mesuré avec DLSS 4.5, FSR 3.1.6 et XeSS 2.0.2 sur une scène d'essai dont chaque image exacte est connue (voir « À propos de la 4K ») |
+| Génération d'images x2 à x6 : images intermédiaires calculées par l'application à partir du mouvement, cadencées à la fréquence de l'écran | refaite en 0.7 après un essai sur une vraie PS5 (trop d'artefacts avec la première version) ; mesurée sur une scène d'essai façon jeu dont chaque instant est connu exactement (voir « Génération d'images ») |
+| Génération d'images calée sur le jeu : un jeu à 30 (ou 20) images par seconde dans un flux à 60 est reconnu, et les images calculées sont réparties entre deux vraies images du jeu | fait ; cadence d'un jeu à 30 images par seconde reconnue sur une vraie PS5 (copies strictement identiques) ; depuis la 0.7 elle est gardée quand le jeu a un écart de rythme (vérifié par un test permanent) |
 | Vigie : pendant que tu fais autre chose, une alerte Windows quand la manette vibre, quand l'écran change ou quand le son reprend | fait ; vibration et son vérifiés contre une Xbox simulée, écran sur une séquence de test (fenêtre réduite comprise) |
 | Vibrations à l'écran : la vibration demandée par le jeu dessinée en halo sur les bords de l'image, pour jouer au clavier ou avec une manette sans moteurs | fait, vérifié avec une vibration simulée |
 | Visée à la souris par le gyroscope (expérimental) : la souris envoyée comme le mouvement de la manette | fait, l'angle transmis est vérifié par un programme de contrôle |
@@ -37,7 +37,7 @@ Version 0.6, en cours de développement.
 | Touches du clavier et boutons de la manette réaffectables, raccourcis à la manette, glissements tactiles avec les flèches | fait |
 | Captures d'écran, profils, raccourcis | fait |
 | Xbox (One, Series X et S) : connexion au compte Microsoft avec un code (microsoft.com/link), liste et réveil des consoles par Xbox Live, lecture à distance en WebRTC (H.264 1080p ou 720p à 60 i/s, son Opus, manette et vibrations, clavier de la console), image passée par la même chaîne que la PS5 (RTX VSR, DLSS, génération d'images, HUD, captures) | fait, vérifié de bout en bout contre une Xbox simulée (`tests/xbox_fake_console.cpp` : session, connexion chiffrée, 60 i/s affichées en 4K, paquets perdus redemandés et récupérés, bouton et vibration) |
-| Mises à jour automatiques depuis les versions publiées sur GitHub, bouton « Rechercher les mises à jour », module NVIDIA mis à jour avec le programme | fait ; recherche, téléchargement et vérification SHA-256 essayés contre la version 0.3.0 publiée, **l'installation silencieuse elle-même sera vue à la première mise à jour réelle** |
+| Mises à jour automatiques depuis les versions publiées sur GitHub, bouton « Rechercher les mises à jour » | fait ; recherche, téléchargement et vérification SHA-256 essayés contre la version 0.3.0 publiée, **l'installation silencieuse elle-même sera vue à la première mise à jour réelle** |
 | Diagnostic réseau (latence, gigue et pertes par ping, vérification que la Lecture à distance répond) | fait, vérifié face à une vraie PS5 : 2,8 ms mesurés en Ethernet |
 | Flux sans image ou sans son, action à la mise en veille du PC, consoles masquées, mode diffusion, journal nettoyé | fait |
 | Jeu hors domicile par PSN (profil à part, aide pour les réseaux mobiles) | écrit ; essayé sur une vraie PS5 : PlayStation Network refuse pour l’instant la session (erreur HTTP 403 de sa connexion de notifications), cause pas encore trouvée. Depuis la 0.6.1, l’application dit quelle étape a échoué au lieu d’« erreur réseau » |
@@ -45,7 +45,7 @@ Version 0.6, en cours de développement.
 
 ## Utilisation
 
-1. Télécharge l'installeur de la dernière version (`Distalink-…-Setup.exe`) dans les [Releases](https://github.com/DJJunova/Distalink/releases) et lance-le. Il n'est pas signé : si Windows affiche « Windows a protégé votre ordinateur », clique sur « Informations complémentaires » puis « Exécuter quand même ». Au premier lancement, Windows peut demander d'autoriser l'application sur le réseau : accepte pour le réseau privé, sinon la recherche des consoles ne voit rien.
+1. Télécharge l'installeur de la dernière version (`Distalink-…-Setup.exe`) dans les [Releases](https://github.com/DJJunova/Distalink/releases) et lance-le : un seul fichier, avec tout. Les technologies de NVIDIA, d'AMD et d'Intel y sont des composants cochés par défaut, et leurs licences sont affichées avant l'installation. Il n'est pas signé : si Windows affiche « Windows a protégé votre ordinateur », clique sur « Informations complémentaires » puis « Exécuter quand même ». Au premier lancement, Windows peut demander d'autoriser l'application sur le réseau : accepte pour le réseau privé, sinon la recherche des consoles ne voit rien.
 2. Pour une PlayStation, sur la PS5 : **Paramètres > Système > Lecture à distance > Activer la Lecture à distance**. Pour pouvoir la réveiller depuis le PC, coche aussi, dans **Paramètres > Système > Gestion de l'alimentation > Fonctionnalités disponibles en mode repos**, « Rester connecté à Internet » et « Activer la mise en marche de la PS5 depuis le réseau ».
 3. Dans Distalink, connecte-toi à ton compte PlayStation Network. La fenêtre qui s'ouvre affiche la page de Sony ; Distalink ne voit jamais ton mot de passe, il ne garde que l'identifiant du compte et les jetons de session, chiffrés pour ton compte Windows.
 4. Appaire la console : sur la PS5, **Paramètres > Système > Lecture à distance > Associer un appareil** affiche un code à 8 chiffres, à saisir dans Distalink.
@@ -53,14 +53,18 @@ Version 0.6, en cours de développement.
 
 Une Xbox ne s'appaire pas : connecte ton compte Microsoft, ses consoles arrivent dans la liste (voir [Xbox](#xbox) plus bas).
 
-Avec une carte NVIDIA RTX, installe aussi le **module NVIDIA** (`Distalink-NVIDIA-…-Setup.exe`, publié à côté de chaque version) : il apporte DLSS, RTX Video Super Resolution piloté par l'application et RTX Video HDR. Sans lui, RTX Video Super Resolution passe par le pilote, à activer dans l'application NVIDIA (**Système > Vidéo > Super résolution RTX Video**).
+Sans les technologies NVIDIA (composant décoché, ou copie compilée sans leurs kits), RTX Video Super Resolution passe par le pilote, à activer dans l'application NVIDIA (**Système > Vidéo > Super résolution RTX Video**).
 
-### Le module NVIDIA
+### Les technologies de NVIDIA, d'AMD et d'Intel
 
-Distalink ne contient aucun code NVIDIA. Tout ce qu'il fait avec les SDK de NVIDIA (DLSS, RTX Video Super Resolution piloté directement, RTX Video HDR) se trouve dans un module à part, `distalink_nvidia.dll`, que Distalink charge au lancement s'il le trouve dans son dossier `nvidia`. Il y a une raison à ce découpage : la licence de NVIDIA interdit de soumettre ses SDK à une licence libre, et celle de chiaki-ng (l'AGPL) exige les sources de tout ce qui est livré avec son code dans un même programme.
+DLSS, RTX Video Super Resolution piloté directement, RTX Video HDR (NVIDIA), FSR (AMD) et XeSS (Intel) ne sont pas des logiciels libres, et aucun n'est dans ce dépôt. Chacun vit dans un module à part, que Distalink charge au lancement quand il le trouve à côté de lui, par une petite interface C ; sans eux, Distalink fonctionne de la même façon.
 
-- **Distalink**, sous licence GNU AGPL, s'installe avec `Distalink-…-Setup.exe`.
-- **Le module NVIDIA** s'installe à part avec `Distalink-NVIDIA-…-Setup.exe`, dans le dossier de Distalink déjà installé. Ce n'est pas un logiciel libre : son propre code est sous licence MIT (`nvidia\LICENSE.txt`), mais il contient la bibliothèque NGX et les fichiers `nvngx_*.dll` de NVIDIA, distribués selon la licence de NVIDIA. Installe toujours le module de la même version que Distalink : sinon, « Image et 4K » demande de le mettre à jour.
+- `nvidia\distalink_nvidia.dll` réunit tout ce qui se fait avec les SDK de NVIDIA (la bibliothèque NGX, `nvngx_dlss.dll`, `nvngx_vsr.dll`, `nvngx_truehdr.dll`), sous la licence NVIDIA RTX SDKs.
+- `upscalers\distalink_upscalers.dll` pilote les bibliothèques signées d'AMD et d'Intel (`amd_fidelityfx_*.dll`, `libxess.dll`), chacune sous la licence de son éditeur. FSR et XeSS n'existent qu'en Direct3D 12 : ce module ouvre donc son propre périphérique Direct3D 12 sur la même carte graphique et échange les images avec celui, Direct3D 11, de Distalink.
+
+Le code que Distalink ajoute dans ces modules est sous licence MIT (`nvidia\LICENSE.txt`, `upscalers\LICENSE.txt`). **Distalink lui-même** est un logiciel libre sous licence GNU AGPL : c'est lui, et lui seul, que contient ce dépôt.
+
+L'installeur publié avec chaque version contient le programme et ces modules, en composants distincts : chacun dans son dossier, avec la licence de son éditeur, affichée avant l'installation, et chacun peut être décoché. Compilé à partir de ce dépôt seul, Distalink n'en a aucun ; les scripts récupèrent les kits qui sont publics (DLSS, FSR, XeSS), et l'application dit dans « Image et 4K » ce qui manque à une copie.
 
 ### Xbox
 
@@ -78,7 +82,7 @@ Distalink suit ce que les projets publics Greenlight, xbox-xcloud-player et xal-
 
 Distalink demande à GitHub, au démarrage puis toutes les 12 heures, si une nouvelle version est publiée (**À propos > Mises à jour**, où se trouve aussi le bouton **Rechercher les mises à jour**). Il n'envoie rien d'autre que sa propre version.
 
-- **Télécharger et installer** (par défaut) : la nouvelle version est téléchargée en arrière-plan, jamais pendant un flux, et chaque fichier est vérifié contre l'empreinte SHA-256 que GitHub publie ; un fichier qui ne correspond pas est supprimé sans être ouvert. Elle s'installe quand tu fermes Distalink, ou tout de suite avec **Installer maintenant** (Distalink se ferme puis redémarre). Windows demande ton accord, puisque l'installation se fait dans Program Files. Si le module NVIDIA est installé, il est mis à jour en même temps, sans seconde demande.
+- **Télécharger et installer** (par défaut) : la nouvelle version est téléchargée en arrière-plan, jamais pendant un flux, et chaque fichier est vérifié contre l'empreinte SHA-256 que GitHub publie ; un fichier qui ne correspond pas est supprimé sans être ouvert. Elle s'installe quand tu fermes Distalink, ou tout de suite avec **Installer maintenant** (Distalink se ferme puis redémarre). Windows demande ton accord, puisque l'installation se fait dans Program Files. Les technologies choisies à l'installation sont mises à jour avec le programme : c'est le même fichier.
 - **Prévenir seulement** : un message annonce la nouvelle version ; rien n'est téléchargé avant que tu cliques sur « Installer ».
 - **Désactivées** : seul le bouton cherche une nouvelle version.
 
@@ -88,37 +92,56 @@ Une installation ne démarre jamais pendant un flux, ni quand Windows s'éteint.
 
 Ni une PS5 ni une Xbox n'envoient plus que du 1080p en lecture à distance, quelle que soit l'application. Distalink demande donc du 1080p au débit le plus élevé et l'agrandit sur le PC. Les profils « 1440p (essai) » et « 2160p (essai) » demandent quand même ces résolutions à la console ; si elle refuse, l'application le dit, et dans tous les cas elle affiche la résolution réellement reçue.
 
-La cadence **Latence minimale** est activée par défaut. Distalink choisit la dernière image décodée lorsque l’écran est prêt et, si la mise à l’échelle est sur **Automatique**, utilise le filtre **Lanczos** : une image nette pour un coût presque nul. Avec les cadences **Équilibrée** et **Fluide**, Automatique privilégie **RTX Video Super Resolution** sur les cartes compatibles. Les filtres choisis manuellement s’appliquent dans les trois modes : RTX VSR et DLSS restent disponibles par leur nom avec la cadence Latence minimale.
+La cadence **Latence minimale** est activée par défaut. Distalink choisit la dernière image décodée lorsque l’écran est prêt et, si la mise à l’échelle est sur **Automatique**, utilise le filtre **Lanczos** : une image nette pour un coût presque nul. Avec les cadences **Équilibrée** et **Fluide**, Automatique privilégie **RTX Video Super Resolution** sur les cartes compatibles. Les méthodes choisies manuellement s’appliquent dans les trois modes : RTX VSR, DLSS, FSR et XeSS restent disponibles par leur nom avec la cadence Latence minimale.
 
 Ce que chaque méthode coûte à la carte graphique, par image, de 1080p vers la 4K (mesuré sur une RTX 5080) :
 
 | Méthode | Temps de carte graphique |
 | --- | --- |
 | Léger (bilinéaire) | 0,04 ms |
-| Lanczos | 0,11 ms |
-| DLSS, modèle L | 2,5 à 3,5 ms |
-| RTX Video Super Resolution, qualité 4 | 3,4 ms |
+| Lanczos | 0,13 ms |
+| RTX Video Super Resolution, qualité 4 | 3,7 ms |
+| RTX VSR puis FSR 3.1.6 | 5,5 ms |
+| RTX VSR puis XeSS 2.0.2 | 5,8 ms |
+| RTX VSR puis DLSS 4 (modèle K) | 5,3 ms |
+| RTX VSR puis DLSS 4.5 (modèle M, le choix par défaut) | 8,8 ms |
+| RTX VSR puis DLSS 4.5 (modèle L) | 10,0 ms |
+| Lanczos puis FSR 3.1.6 / XeSS 2.0.2 / DLSS 4.5 (M) | 2,7 / 3,0 / 5,2 ms |
 
-Automatique en Latence minimale utilisait le filtre bilinéaire, visiblement plus flou ; Lanczos donne une image nette pour 0,07 ms de plus.
+Automatique en Latence minimale utilisait le filtre bilinéaire, visiblement plus flou ; Lanczos donne une image nette pour 0,1 ms de plus.
 
-**DLSS** est proposé en mode expérimental. DLSS a besoin d'informations que seul le moteur du jeu possède (vecteurs de mouvement, profondeur) et qu'un flux vidéo ne contient pas : Distalink estime donc lui-même le mouvement entre deux images, sur la carte graphique, et le donne à DLSS. Ce que les mesures sur des séquences de test ont montré :
+**DLSS, FSR et XeSS** sont faits pour les jeux : ils assemblent des images que le jeu décale d'une fraction de pixel à chaque fois, et dont il donne le mouvement exact et la profondeur. Un flux vidéo n'apporte rien de cela. Distalink estime donc lui-même le mouvement entre deux images, sur la carte graphique, et s'en sert là où ces technologies aident : l'image est **agrandie d'abord** (par RTX Video Super Resolution quand il est là, sinon par le filtre Lanczos), puis la technologie choisie reçoit l'image agrandie, à sa propre taille (DLAA pour DLSS, « Native AA » pour FSR, « Anti-aliasing » pour XeSS), pour la stabiliser d'une image à l'autre. **Image et 4K > Technologie** les propose dans le même sélecteur que les autres méthodes ; « Agrandissement avant DLSS, FSR ou XeSS » (réglage avancé) choisit ce qui agrandit.
 
-- DLSS ne gagne que là où l'image bouge et où le mouvement estimé est juste. Sur une image fixe (menus, texte, HUD), il est plus doux qu'un filtre Lanczos et loin derrière RTX VSR. Le mode affiche donc DLSS par-dessus RTX VSR (ou Lanczos), zone par zone, selon la confiance accordée au mouvement.
-- Les modèles L et M (DLSS 4.5) supportent un mouvement estimé ; le modèle K (DLSS 4) exige un mouvement exact et bave sur de la vidéo. L est le choix par défaut, M est plus léger.
-- En fidélité à l'image d'origine, ce mode fait au moins aussi bien que RTX VSR sur les séquences essayées et mieux sur les travellings ; RTX VSR reste plus mordant à l'œil.
-- Sur une scène faite de petit texte et de motifs fins réguliers (lignes d'un pixel, grilles, rayures, anneaux), le classement s'inverse. Mesure du 28/11 : flux 1080p à 15 Mb/s, affiché en 3132 x 1760 (une fenêtre entre deux agrandissements de DLSS), netteté à 20 %, fidélité à la scène d'origine en PSNR :
+Mesuré sur une scène d'essai façon jeu dont l'image exacte est connue à chaque instant : réduite à 960 x 540, compressée en HEVC à 8 Mb/s, agrandie en 1080p par chaque méthode, puis comparée à l'original (carte RTX 5080, DLSS 4.5, FSR 3.1.6, XeSS 2.0.2).
 
-  | Méthode | Mouvement lent (un quart de pixel par image) | Mouvement rapide (2 pixels par image) |
-  | --- | --- | --- |
-  | RTX Video Super Resolution | 20,6 dB | 20,7 dB |
-  | Lanczos | 19,4 dB | 19,3 dB |
-  | DLSS, zones immobiles « Automatique » | 19,2 dB | 18,2 dB |
-  | DLSS, zones immobiles en Lanczos | 18,6 dB | 18,2 dB |
-  | DLSS partout | 15,5 dB | 18,2 dB |
+| Méthode | Fidélité (PSNR) | Part de l'image visiblement fausse | Détail conservé | Coût à cette taille |
+| --- | --- | --- | --- | --- |
+| RTX Video Super Resolution (qualité 4) | 31,7 dB | 1,9 % | 0,90 | 1,0 ms |
+| RTX VSR puis DLSS 4.5, modèle M | 31,2 dB | 2,4 % | 0,74 | 3,2 ms |
+| RTX VSR puis DLSS 4.5, modèle L | 31,1 dB | 2,4 % | 0,74 | 3,5 ms |
+| RTX VSR puis DLSS 4, modèle K | 30,2 dB | 3,4 % | 0,66 | 2,1 ms |
+| RTX VSR puis FSR 3.1.6 | 31,2 dB | 2,4 % | 0,78 | 2,1 ms |
+| RTX VSR puis XeSS 2.0.2 | 31,2 dB | 2,7 % | 0,60 | 2,5 ms |
+| Lanczos | 30,0 dB | 4,9 % | 0,51 | 0,03 ms |
+| Lanczos puis FSR 3.1.6 | 29,8 dB | 5,1 % | 0,52 | 1,0 ms |
+| Lanczos puis XeSS 2.0.2 | 29,5 dB | 6,2 % | 0,42 | 1,5 ms |
+| Lanczos puis DLSS 4.5, modèle M | 29,2 dB | 5,6 % | 0,53 | 2,1 ms |
+| DLSS 4.5 seul (modèle M) | 29,7 dB | 5,2 % | 0,60 | 1,0 ms |
+| XeSS 2.0.2 seul | 29,2 dB | 6,2 % | 0,68 | 1,4 ms |
+| FSR 3.1.6 seul | 28,0 dB | 9,0 % | 0,54 | 0,8 ms |
 
-  « DLSS partout » y dissout le petit texte et efface les motifs réguliers dès que l'image bouge lentement, et c'est le rendu qui change le plus d'une image à la suivante (ce qui se voit comme un scintillement) : ce choix est à garder pour des essais, et le réglage le dit. En mouvement rapide les trois variantes de DLSS donnent la même image (le mouvement est jugé fiable partout) et restent derrière les deux autres méthodes sur ces motifs.
-- Là où DLSS garde l'avantage : le grain de la compression. Sur une image naturelle fixe avec du grain, il varie le moins d'une image à la suivante (0,31 niveau en moyenne, contre 0,37 pour Lanczos et 1,0 pour RTX VSR), et de même en travelling. RTX VSR, lui, ajoute un léger grain dans les aplats (0,9 contre 0,33 pour Lanczos).
-- La netteté à 20 % ne change rien de mesurable à ces chiffres (0,1 dB). Un filtre fait pour réduire (Lanczos étiré) a été essayé pour ramener l'image DLSS à la taille de la fenêtre à la place du filtre bicubique : aucun gain mesuré, il n'a pas été gardé.
+Ce que ces mesures disent :
+
+- **RTX Video Super Resolution seul reste le plus fidèle**, et c'est ce que choisit Automatique. C'est la technologie que NVIDIA a conçue pour la vidéo compressée.
+- **Après RTX VSR, les trois technologies se valent en fidélité** (31,2 dB) et font ce pour quoi Distalink les emploie : sur une image fixe, la variation d'une image à la suivante (ce qui se voit comme un scintillement du grain de compression) passe de 1,0 niveau en moyenne avec RTX VSR seul à 0,53 avec DLSS, 0,45 avec FSR et 0,43 avec XeSS. Le prix : un peu de détail (0,90 → 0,60 à 0,78) et 2 à 6 ms de carte graphique de plus en 4K.
+- **Sans RTX VSR** (agrandissement par Lanczos, ce qu'obtient une carte sans RTX Video), aucune des trois ne fait mieux que le filtre Lanczos seul sur cette scène.
+- **Seules**, c'est-à-dire en agrandissant elles-mêmes l'image comme dans un jeu, elles sont toutes en dessous du filtre Lanczos : le choix « Aucun : la technologie agrandit seule » n'existe que pour comparer.
+- Pour DLSS, le modèle M (DLSS 4.5) donne la meilleure image pour le moindre coût et devient le choix par défaut ; le modèle K (DLSS 4) est le plus léger et le moins fidèle. Jusqu'à la version 0.6, le mode DLSS montrait DLSS par-dessus RTX VSR zone par zone : sur la même scène il donnait 30,6 dB, 3,6 % de l'image visiblement fausse et 0,63 de détail conservé. La nouvelle organisation fait mieux sur les trois (31,2 dB, 2,4 %, 0,74).
+- À 3 Mb/s, le classement est le même : Lanczos 28,7 dB, RTX VSR 29,9 dB, RTX VSR puis FSR 29,7 dB, puis XeSS 29,6 dB, puis DLSS 29,6 dB.
+
+Une technologie qui prend plus de 12,5 ms par image sur ta carte graphique (les trois quarts d'une image d'un flux à 60 images par seconde) est retirée pour le flux en cours, et l'application le dit ; ce qui agrandit l'image reste. Pendant qu'une fenêtre change de taille, la technologie attend que la taille soit stable.
+
+**Ce qui n'est pas là, et pourquoi.** DLSS 5 : NVIDIA n'en a pas publié le SDK (le SDK DLSS public, 310.x, s'arrête aux modèles de DLSS 4.5). AFMF d'AMD est une fonction du pilote Radeon, qui s'active dans AMD Software pour toute application en plein écran : une application ne peut pas la piloter elle-même, et la génération d'images de Distalink (x2 à x6) fonctionne sur toutes les cartes. XeSS Frame Generation demande un moteur de jeu (profondeur, matrices de caméra, chaîne d'affichage Direct3D 12) et, au-delà de x2, une carte Intel : même réponse.
 
 ### Génération d'images
 
@@ -126,7 +149,7 @@ Automatique en Latence minimale utilisait le filtre bilinéaire, visiblement plu
 
 Ce n'est pas la « Frame Generation » de DLSS : celle-ci a besoin de données que seul le moteur du jeu possède (profondeur, vecteurs de mouvement exacts, interface séparée de l'image) et ne s'applique pas à un flux vidéo. Distalink calcule donc lui-même ces images, sur la carte graphique, à partir du mouvement qu'il estime entre deux images du flux.
 
-La première version (0.3 à 0.6.1) a été essayée sur une vraie PS5 le 6 décembre 2026, avec un jeu à 30 images par seconde : beaucoup trop d'artefacts. Elle a été refaite en 0.6.2, sur un autre principe, en la mesurant sur une scène d'essai faite pour ressembler à un jeu (une marche parmi des arbres, des poteaux, des murs et des passants, une caméra qui tourne à quatre vitesses, un personnage qui reste au centre de l'écran, de la neige, et un HUD posé sur le tout : textes, barres, carte, panneaux translucides), dont chaque instant peut être dessiné exactement : chaque image générée est comparée à l'image exacte de son instant, et le mouvement estimé au mouvement exact.
+La première version (0.3 à 0.6.1) a été essayée sur une vraie PS5 le 6 décembre 2026, avec un jeu à 30 images par seconde : beaucoup trop d'artefacts. Elle a été refaite en 0.7, sur un autre principe, en la mesurant sur une scène d'essai faite pour ressembler à un jeu (une marche parmi des arbres, des poteaux, des murs et des passants, une caméra qui tourne à quatre vitesses, un personnage qui reste au centre de l'écran, de la neige, et un HUD posé sur le tout : textes, barres, carte, panneaux translucides), dont chaque instant peut être dessiné exactement : chaque image générée est comparée à l'image exacte de son instant, et le mouvement estimé au mouvement exact.
 
 Ce que ces mesures ont montré, et ce qui a été fait :
 
@@ -138,7 +161,7 @@ Ce que ces mesures ont montré, et ce qui a été fait :
 
 Part de l'image visiblement fausse (blocs de 16 pixels dont l'écart à l'image exacte se voit, un pixel de décalage toléré, flocons de neige à part), et, après la barre, part franchement fausse, sur la scène d'essai encodée en HEVC à 30 Mb/s :
 
-| | 0.6.1 | 0.6.2 |
+| | 0.6.1 | 0.7.0 |
 | --- | --- | --- |
 | Jeu à 60 images par seconde, x2 | 2,55 % / 0,92 % | 1,16 % / 0,21 % |
 | Jeu à 60 images par seconde, x4 | 2,09 % / 0,71 % | 0,92 % / 0,17 % |
@@ -148,7 +171,7 @@ Part de l'image visiblement fausse (blocs de 16 pixels dont l'écart à l'image 
 
 À 12 Mb/s (ce qu'une PS5 envoie vraiment) les chiffres sont les mêmes à 0,1 près. Une vraie image du flux est à 0,05 %. Par vitesse de caméra, pour un jeu à 30 images par seconde, cadence suivie : marche avec caméra lente 3,34 → 1,48 % ; virage (22 pixels par image du jeu) 4,01 → 2,05 % ; virage rapide (66 pixels par image du jeu, un écran de large par seconde) 10,88 → 5,06 %. Ce qui reste, et qui se voit encore dans un virage rapide à 30 images par seconde : un poteau fin devant un fond chargé peut être en partie rongé, ce qui entre ou sort par le bord de l'écran est approximatif, l'intérieur d'un panneau translucide du HUD se brouille quand le décor file derrière, et ce qui ne va pas à vitesse constante entre deux images (un demi-tour brusque de la caméra) est placé là où une vitesse constante l'aurait mis.
 
-Le prix est un retard : il faut avoir reçu l'image suivante pour calculer celles d'avant. Il vaut (facteur − 1) / facteur d'une image du flux, soit à 60 images par seconde 8,3 ms en x2, 12,5 ms en x4 et 13,9 ms en x6, plus le temps de calcul : la première image intermédiaire ne peut pas être à l'écran avant que la carte graphique l'ait faite, et tout l'intervalle est décalé d'autant, pour que chaque image reste à l'écran aussi longtemps que les autres. Mesuré sur une RTX 5080 et un écran 240 Hz, entre le moment où l'image du flux devait être montrée et celui où elle l'est : 12,4 ms en x2, 12,6 ms en x3, 13,5 à 16,6 ms en x4 (15,1 ms sans synchronisation verticale), 20 à 23 ms en x4 quand DLSS agrandit l'image en 4K. C'est ce retard mesuré, et non un calcul, que le HUD affiche, avec le facteur réellement utilisé et les images affichées par seconde.
+Le prix est un retard : il faut avoir reçu l'image suivante pour calculer celles d'avant. Il vaut (facteur − 1) / facteur d'une image du flux, soit à 60 images par seconde 8,3 ms en x2, 12,5 ms en x4 et 13,9 ms en x6, plus le temps de calcul : la première image intermédiaire ne peut pas être à l'écran avant que la carte graphique l'ait faite, et tout l'intervalle est décalé d'autant, pour que chaque image reste à l'écran aussi longtemps que les autres. Mesuré sur une RTX 5080 et un écran 240 Hz, entre le moment où l'image du flux devait être montrée et celui où elle l'est : 12,4 ms en x2, 12,6 ms en x3, 13,5 à 16,6 ms en x4 (15,1 ms sans synchronisation verticale) ; en x4 dans une fenêtre 4K, 17 ms avec RTX VSR, 20 ms avec FSR après lui, 21 ms avec XeSS, 23 ms avec DLSS. C'est ce retard mesuré, et non un calcul, que le HUD affiche, avec le facteur réellement utilisé et les images affichées par seconde.
 
 Quand l'écran montre autant d'images qu'il a de rafraîchissements (x4 d'un flux à 60 images par seconde sur un écran 240 Hz, avec la synchronisation verticale), c'est lui qui donne le rythme : chaque image attend qu'il ait pris la précédente, et la carte graphique commence le calcul d'un intervalle pendant que l'écran prend la dernière image du précédent. Rien ne rattrape alors de lui-même un rafraîchissement perdu (une image du flux arrivée en retard, un flux un rien plus rapide que l'écran), et toutes les images suivantes seraient montrées un rafraîchissement plus tard qu'elles ne pourraient l'être. L'application le voit (l'écran a de la place plus tard que le moment où la première image aurait pu être prête) et montre alors une image de moins dans l'intervalle, réparties également, ce qui regagne ce rafraîchissement : 3 ms de retard en moins en x4 qu'en laissant faire, mesurés. Sur 240 images par seconde demandées, 240 sont affichées, sans une image abandonnée, dans une fenêtre 1080p comme dans une fenêtre 4K. Si l'image suivante du flux est déjà arrivée, les images intermédiaires restantes sont abandonnées plutôt que de prendre du retard. Ce rythme repose sur des minuteries précises : elles sont gardées même quand la fenêtre est recouverte et que le son est coupé (Windows 11 les retire sinon aux programmes qu'on ne voit ni n'entend, et les images arrivent alors par à-coups de 15,6 ms).
 
@@ -299,7 +322,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build.ps1
 
 Le premier passage télécharge et compile les bibliothèques (FFmpeg, SDL, OpenSSL…) : compte vingt à quarante minutes. Le résultat est dans `dist\Distalink`. Les fichiers intermédiaires vont dans `C:\DistalinkBuild`, hors du dépôt, parce que plusieurs outils ne supportent pas les accents dans les chemins (variable `DISTALINK_BUILD_ROOT` pour choisir un autre dossier).
 
-Les sources tierces ne sont pas dans le dépôt. `scripts\fetch-deps.ps1`, appelé par `build.ps1`, récupère chiaki-ng à la version prévue et lui applique les correctifs de `patches\chiaki-ng`, puis le SDK DLSS public de NVIDIA. Le RTX Video SDK demande un compte NVIDIA Developer : il se télécharge à la main, comme l'explique `third_party\nvidia\LISEZMOI.txt`. Avec au moins un de ces SDK, la compilation produit aussi le module NVIDIA, dans `dist\Distalink\nvidia` (sans le RTX Video SDK, le module n'a que DLSS ; sans le SDK DLSS, il n'a pas de mode DLSS). `Distalink.exe` est le même dans tous les cas : il ne contient aucun code NVIDIA. `build.ps1 -NoNvidia` ne fabrique pas le module, même quand les SDK sont dans `third_party\nvidia`.
+Les sources tierces ne sont pas dans le dépôt. `scripts\fetch-deps.ps1`, appelé par `build.ps1`, récupère chiaki-ng à la version prévue et lui applique les correctifs de `patches\chiaki-ng`, puis les kits qui sont publics : le SDK DLSS de NVIDIA, le SDK FSR d'AMD et le SDK XeSS d'Intel (chaque bibliothèque est vérifiée contre la signature de son éditeur). Le RTX Video SDK demande un compte NVIDIA Developer : il se télécharge à la main, comme l'explique `third_party\nvidia\LISEZMOI.txt` ; `third_party\upscalers\LISEZMOI.txt` décrit les kits d'AMD et d'Intel. Avec un kit, la compilation produit aussi son module, dans `dist\Distalink\nvidia` ou `dist\Distalink\upscalers` (sans le RTX Video SDK, le module NVIDIA n'a que DLSS). `Distalink.exe` est le même dans tous les cas : il ne contient aucun code de NVIDIA, d'AMD ou d'Intel. `build.ps1 -NoNvidia -NoUpscalers` ne fabrique aucun module, même quand les kits sont là : le programme est alors exactement ce que contient ce dépôt.
 
 ### Créer l'installeur
 
@@ -307,8 +330,9 @@ Double-clique sur `creer_installeur.bat`. Il vérifie les outils, compile l'appl
 
 - `creer_installeur.bat --check` vérifie les outils et les fichiers sans rien compiler.
 - `creer_installeur.bat --sans-pause` n'attend aucune touche (automatisation).
-- Avec les SDK NVIDIA, `creer_installeur.bat` fabrique deux installeurs. `Distalink_Setup.exe` contient Distalink et le module : il est pour ton usage personnel, à ne pas redistribuer tel quel. `Distalink_Module_NVIDIA_Setup.exe` ne contient que le module : c'est lui qui se publie à part.
-- `creer_installeur.bat --sans-nvidia` fabrique un installeur sans aucun code NVIDIA, le seul de Distalink lui-même qui puisse être redistribué. Les versions des Releases sont faites ainsi, à partir d'une copie propre du dépôt au tag de la version ; le module qui les accompagne est compilé à partir du même tag.
+- `creer_installeur.bat` fabrique un seul installeur. Les technologies dont les kits sont là y sont des composants : chacune s'installe dans son dossier, avec la licence de son éditeur, affichée avant l'installation.
+- `creer_installeur.bat --sans-technos` fabrique l'installeur du programme seul, sans NVIDIA, FSR ni XeSS.
+- `scripts\test-installer.ps1` essaie l'installeur qui vient d'être préparé sans toucher à une copie installée : installation à part, sans droits d'administrateur, avec chaque choix de composants, puis désinstallation.
 
 L'installeur est en français et en anglais. Il installe Distalink dans `Program Files`, crée les raccourcis, propose d'ajouter la règle de pare-feu qui laisse passer les réponses de la console sur le réseau local, et retire tout à la désinstallation (tes réglages ne sont supprimés que si tu le demandes). Son contenu est décrit dans `installer\installer.iss`.
 
@@ -332,8 +356,9 @@ Scripts utiles pendant le développement :
 core\        distalink_core.dll : le protocole (chiaki-ng) derrière une interface C stable
 app\         Distalink.exe : fenêtre, rendu Direct3D 11, décodage, son, manettes, session
 ui\          l'interface (HTML, CSS, modules JavaScript, sans étape de compilation)
-nvidia\      distalink_nvidia.dll : le module NVIDIA (DLSS, RTX VSR, RTX Video HDR), licence MIT
-installer\   les scripts Inno Setup (Distalink, module NVIDIA) et les textes des installeurs
+nvidia\      distalink_nvidia.dll : le module des technologies NVIDIA (DLSS, RTX VSR, RTX Video HDR), licence MIT
+upscalers\   distalink_upscalers.dll : le module de FSR (AMD) et de XeSS (Intel), licence MIT
+installer\   le script Inno Setup et les textes de l'installeur
 patches\     corrections appliquées aux sources tierces
 third_party\ sources tierces récupérées par fetch-deps.ps1 (non versionnées)
 ```
@@ -358,4 +383,4 @@ Distalink est distribué sous licence GNU Affero General Public License version 
 
 Bibliothèques : FFmpeg, SDL 3, OpenSSL, libcurl, Opus, libdatachannel et libjuice (MPL 2.0), nlohmann/json, WIL, Microsoft Edge WebView2, Preact et htm (voir `ui\vendor\NOTICE.txt`). Polices : Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
 
-Distalink ne contient aucun code NVIDIA. Le module NVIDIA (dossier `nvidia`) est à part. Son propre code est sous licence MIT (`nvidia\LICENSE.txt`), mais une fois compilé, il contient la bibliothèque NGX et les fichiers `nvngx_*.dll` de NVIDIA, distribués selon la licence NVIDIA RTX SDKs, qui n'est pas une licence libre : le module n'est donc pas un logiciel libre et se publie à côté de Distalink, jamais dedans. Les SDK de NVIDIA ne sont jamais dans ce dépôt. Un installeur qui contient à la fois Distalink et le module sert à un usage personnel et ne se redistribue pas. NVIDIA, RTX et DLSS sont des marques de NVIDIA Corporation ; Distalink n'est ni soutenu ni approuvé par NVIDIA.
+Distalink ne contient aucun code de NVIDIA, d'AMD ou d'Intel. Leurs technologies sont dans des modules à part (dossiers `nvidia` et `upscalers`), dont le code propre à Distalink est sous licence MIT (`nvidia\LICENSE.txt`, `upscalers\LICENSE.txt`). Une fois compilés, ces modules contiennent ou accompagnent des bibliothèques de leurs éditeurs (NGX et `nvngx_*.dll` sous la licence NVIDIA RTX SDKs, `amd_fidelityfx_*.dll` sous la licence d'AMD, `libxess.dll` sous l'Intel Simplified Software License), qui ne sont pas des licences libres : ce sont des composants distincts de Distalink, jamais dans ce dépôt, que l'installeur publié réunit avec lui. NVIDIA, RTX et DLSS sont des marques de NVIDIA Corporation ; AMD, Radeon et FidelityFX, d'Advanced Micro Devices, Inc. ; Intel, Arc et XeSS, d'Intel Corporation. Distalink n'est ni soutenu ni approuvé par NVIDIA, AMD ou Intel.

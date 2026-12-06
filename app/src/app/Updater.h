@@ -29,9 +29,9 @@ struct UpdateInstall
 /// New versions of the application, from the releases published on GitHub.
 ///
 /// Asks GitHub for the latest release, compares its version with this one,
-/// downloads its installer (and the NVIDIA module's when that module is installed
-/// here), checks every file against the SHA-256 GitHub publishes for it, and
-/// prepares the command that installs them. Nothing is installed by this class:
+/// downloads its installer (one file: the program with the technologies of NVIDIA,
+/// AMD and Intel it comes with), checks it against the SHA-256 GitHub publishes for
+/// it, and prepares the command that installs it. Nothing is installed by this class:
 /// the application decides when (never during a stream). Each network operation
 /// runs on a thread of its own that is never waited for (closing the application
 /// must not hang on a slow server): it only touches its own copies, and hands its
@@ -100,7 +100,6 @@ private:
 		std::string notes;
 		int64_t publishedAtMs = 0;
 		Asset program;
-		Asset module;
 	};
 	struct CheckResult;
 	struct DownloadResult;
@@ -120,7 +119,6 @@ private:
 	std::shared_ptr<std::atomic<bool>> cancel_;
 	Phase phase_ = Phase::Idle;
 	Release release_;
-	bool moduleInstalled_ = false;
 	bool canInstall_ = false;
 	bool installAtExit_ = false;
 	/// A download was ready when the current check started: what the check finds
@@ -131,11 +129,9 @@ private:
 	int64_t totalBytes_ = 0;
 	std::string errorCode_;
 	std::string errorMessage_;
-	/// The downloaded files (Ready).
+	/// The downloaded file (Ready).
 	std::filesystem::path programFile_;
-	std::filesystem::path moduleFile_;
 	std::string programSha256_;
-	std::string moduleSha256_;
 };
 
 /// Starts an installation prepared by Updater::InstallCommand. To be called once

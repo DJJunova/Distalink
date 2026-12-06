@@ -85,23 +85,25 @@
           "label": { "fr": "Mise à l'échelle", "en": "Upscaling" },
           "items": [
             { "key": "image.upscaler", "type": "enum", "default": "auto", "live": true,
-              "label": { "fr": "Mise à l'échelle", "en": "Upscaling" },
-              "help": { "fr": "Avec la cadence Latence minimale, Automatique utilise le filtre Lanczos : une image nette pour un coût presque nul. Avec les cadences Équilibrée et Fluide, il privilégie la super résolution disponible, qui donne la meilleure image pour quelques millisecondes de carte graphique. RTX Video Super Resolution et DLSS se choisissent aussi par leur nom, quelle que soit la cadence.", "en": "With Lowest latency pacing, Automatic uses the Lanczos filter: a sharp picture at almost no cost. With Balanced or Smooth pacing, it prefers the available super resolution, which gives the best picture for a few milliseconds of graphics card. RTX Video Super Resolution and DLSS can also be chosen by name, whatever the pacing." },
+              "label": { "fr": "Technologie", "en": "Technology" },
+              "help": { "fr": "Ce qui agrandit l'image reçue jusqu'à la taille de ta fenêtre. Seules les technologies que ton PC peut utiliser se choisissent.", "en": "What enlarges the received picture to the size of your window. Only the technologies your PC can use can be chosen." },
               "options": [
                 { "value": "auto", "label": { "fr": "Automatique", "en": "Automatic" } },
-                { "value": "vsr_sdk", "label": { "fr": "RTX Video Super Resolution", "en": "RTX Video Super Resolution" }, "needs": "gpu.vsrSdk", "advanced": true },
-                { "value": "vsr_driver", "label": { "fr": "Super résolution du pilote (réglage NVIDIA / Intel)", "en": "Driver super resolution (NVIDIA / Intel setting)" }, "needs": "gpu.vsrDriver", "advanced": true },
-                { "value": "dlss", "label": { "fr": "DLSS (expérimental)", "en": "DLSS (experimental)" }, "needs": "gpu.dlss", "experimental": true, "advanced": true },
-                { "value": "sharp", "label": { "fr": "Lanczos + netteté adaptative", "en": "Lanczos + adaptive sharpening" }, "advanced": true },
-                { "value": "lanczos", "label": { "fr": "Lanczos", "en": "Lanczos" }, "advanced": true },
+                { "value": "vsr_sdk", "label": { "fr": "RTX Video Super Resolution", "en": "RTX Video Super Resolution" }, "needs": "gpu.vsrSdk" },
+                { "value": "dlss", "label": { "fr": "DLSS", "en": "DLSS" }, "needs": "gpu.dlss" },
+                { "value": "fsr", "label": { "fr": "FSR", "en": "FSR" }, "needs": "gpu.fsr" },
+                { "value": "xess", "label": { "fr": "XeSS", "en": "XeSS" }, "needs": "gpu.xess" },
+                { "value": "vsr_driver", "label": { "fr": "Super résolution du pilote", "en": "Driver super resolution" }, "needs": "gpu.vsrDriver", "advanced": true },
+                { "value": "sharp", "label": { "fr": "Lanczos + netteté", "en": "Lanczos + sharpening" }, "advanced": true },
+                { "value": "lanczos", "label": { "fr": "Lanczos", "en": "Lanczos" } },
                 { "value": "bicubic", "label": { "fr": "Bicubique", "en": "Bicubic" }, "advanced": true },
-                { "value": "bilinear", "label": { "fr": "Léger (bilinéaire)", "en": "Lightweight (bilinear)" } },
-                { "value": "nearest", "label": { "fr": "Pixels nets (entier)", "en": "Sharp pixels (integer)" }, "advanced": true }
+                { "value": "bilinear", "label": { "fr": "Bilinéaire (léger)", "en": "Bilinear (light)" } },
+                { "value": "nearest", "label": { "fr": "Pixels nets", "en": "Sharp pixels" }, "advanced": true }
               ] },
             { "key": "image.sharpen", "type": "int", "default": 0, "min": 0, "max": 100, "step": 5, "unit": "%", "live": true,
               "label": { "fr": "Netteté", "en": "Sharpening" },
               "help": { "fr": "Accentue les contours de l'image. À 0, elle n'est pas retouchée ; avec RTX Video Super Resolution, c'est rarement utile.", "en": "Sharpens the edges of the picture. At 0 it is untouched; with RTX Video Super Resolution it is rarely useful." } },
-            { "key": "image.vsrQuality", "type": "enum", "default": 4, "live": true, "requires": { "image.upscaler": ["auto", "vsr_sdk", "dlss"] }, "needs": "gpu.vsrSdk", "advanced": true,
+            { "key": "image.vsrQuality", "type": "enum", "default": 4, "live": true, "requires": { "image.upscaler": ["auto", "vsr_sdk", "dlss", "fsr", "xess"] }, "needs": "gpu.vsrSdk", "advanced": true,
               "label": { "fr": "Qualité RTX VSR", "en": "RTX VSR quality" },
               "options": [
                 { "value": 1, "label": { "fr": "1 · Légère", "en": "1 · Light" } },
@@ -109,22 +111,29 @@
                 { "value": 3, "label": { "fr": "3 · Haute", "en": "3 · High" } },
                 { "value": 4, "label": { "fr": "4 · Ultra", "en": "4 · Ultra" } }
               ] },
-            { "key": "image.dlssModel", "type": "enum", "default": "auto", "live": true, "requires": { "image.upscaler": ["dlss"] }, "needs": "gpu.dlss", "advanced": true,
+            { "key": "image.dlssPreset", "type": "enum", "default": "auto", "live": true, "requires": { "image.upscaler": ["dlss"] }, "needs": "gpu.dlss", "advanced": true,
               "label": { "fr": "Modèle DLSS", "en": "DLSS model" },
-              "help": { "fr": "Le modèle L est celui qui supporte le mieux un mouvement estimé, donc imprécis ; M est plus léger. Le modèle K (DLSS 4) exige un mouvement exact : sur un flux vidéo, il a tendance à baver.", "en": "Model L copes best with an estimated, hence imprecise, motion; M is lighter. Model K (DLSS 4) needs an exact motion: on a video stream it tends to smear." },
+              "help": { "fr": "M et L sont les modèles de DLSS 4.5, K celui de DLSS 4. Sur un flux vidéo, M donne la meilleure image pour le moindre coût (mesuré) ; L est plus lourd pour un résultat voisin, K reste en retrait.", "en": "M and L are the models of DLSS 4.5, K that of DLSS 4. On a video stream M gives the best picture for the least cost (measured); L is heavier for a similar result, K stays behind." },
               "options": [
-                { "value": "auto", "label": { "fr": "Automatique (DLSS 4.5, modèle L)", "en": "Automatic (DLSS 4.5, model L)" } },
-                { "value": "l", "label": { "fr": "DLSS 4.5 · modèle L (le plus tolérant)", "en": "DLSS 4.5 · model L (most forgiving)" } },
-                { "value": "m", "label": { "fr": "DLSS 4.5 · modèle M (plus léger)", "en": "DLSS 4.5 · model M (lighter)" } },
-                { "value": "k", "label": { "fr": "DLSS 4 · modèle K (déconseillé ici)", "en": "DLSS 4 · model K (not advised here)" } }
+                { "value": "auto", "label": { "fr": "Automatique (DLSS 4.5, modèle M)", "en": "Automatic (DLSS 4.5, model M)" } },
+                { "value": "m", "label": { "fr": "DLSS 4.5 · modèle M", "en": "DLSS 4.5 · model M" } },
+                { "value": "l", "label": { "fr": "DLSS 4.5 · modèle L", "en": "DLSS 4.5 · model L" } },
+                { "value": "k", "label": { "fr": "DLSS 4 · modèle K", "en": "DLSS 4 · model K" } }
               ] },
-            { "key": "image.dlssStill", "type": "enum", "default": "auto", "live": true, "requires": { "image.upscaler": ["dlss"] }, "needs": "gpu.dlss", "advanced": true,
-              "label": { "fr": "Zones immobiles avec DLSS", "en": "Still areas with DLSS" },
-              "help": { "fr": "DLSS reconstruit les détails à partir du mouvement. Là où rien ne bouge (menus, texte, HUD) ou là où le mouvement est incertain, une autre méthode donne une image plus nette. « DLSS partout » retire cette protection : dès que l'image bouge lentement, le petit texte et les motifs fins réguliers (grilles, rayures) se brouillent et scintillent. À garder pour des essais.", "en": "DLSS rebuilds detail from motion. Where nothing moves (menus, text, HUD) or where the motion is unsure, another method gives a sharper picture. “DLSS everywhere” removes that safeguard: as soon as the picture moves slowly, small text and fine regular patterns (grids, stripes) smear and shimmer. Keep it for trials." },
+            { "key": "image.fsrVersion", "type": "enum", "default": "auto", "live": true, "requires": { "image.upscaler": ["fsr"] }, "needs": "gpu.fsr", "advanced": true,
+              "label": { "fr": "Version de FSR", "en": "FSR version" },
+              "help": { "fr": "Automatique prend la version la plus récente que ta carte graphique propose : FSR 4 sur les cartes Radeon qui l'ont (il vient de leur pilote), FSR 3.1 sur toutes les autres.", "en": "Automatic takes the most recent version your graphics card offers: FSR 4 on the Radeon cards that have it (it comes with their driver), FSR 3.1 on all the others." },
+              "options": [
+                { "value": "auto", "label": { "fr": "Automatique", "en": "Automatic" } },
+                { "value": "3", "label": { "fr": "FSR 3.1", "en": "FSR 3.1" } }
+              ] },
+            { "key": "image.enlargeBefore", "type": "enum", "default": "auto", "live": true, "requires": { "image.upscaler": ["dlss", "fsr", "xess"] }, "advanced": true,
+              "label": { "fr": "Agrandissement avant DLSS, FSR ou XeSS", "en": "Enlargement before DLSS, FSR or XeSS" },
+              "help": { "fr": "Ces trois technologies sont faites pour les jeux : elles attendent des images qu'un jeu décale d'une fraction de pixel à chaque fois, ce qu'un flux vidéo ne fait pas. Seules, elles donnent ici une image moins fidèle qu'un simple filtre (mesuré). Distalink agrandit donc d'abord l'image, puis leur confie ce qu'elles font bien : la stabiliser d'une image à l'autre.", "en": "These three technologies are made for games: they expect pictures a game shifts by a fraction of a pixel every time, which a video stream does not do. On their own they give a less faithful picture here than a plain filter (measured). So Distalink enlarges the picture first, then hands them what they do well: keeping it steady from one picture to the next." },
               "options": [
                 { "value": "auto", "label": { "fr": "Automatique (RTX VSR si possible)", "en": "Automatic (RTX VSR when possible)" } },
                 { "value": "lanczos", "label": { "fr": "Filtre Lanczos", "en": "Lanczos filter" } },
-                { "value": "off", "label": { "fr": "DLSS partout", "en": "DLSS everywhere" } }
+                { "value": "off", "label": { "fr": "Aucun : la technologie agrandit seule", "en": "None: the technology enlarges by itself" } }
               ] }
           ]
         },

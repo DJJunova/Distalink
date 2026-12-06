@@ -172,24 +172,6 @@ float4 PSNearest(VSOut i) : SV_Target
 	return float4(tex0.SampleLevel(sampPoint, i.uv, 0).rgb, 1);
 }
 
-// DLSS laid over a picture upscaled without memory, as far as it can be
-// trusted (the output is blended by its alpha). tex0: the DLSS picture
-// (srcSize: its size, misc.z: 1 when that is also the target's), tex1: trust.
-float4 PSHybrid(VSOut i) : SV_Target
-{
-	float3 c;
-	if(misc.z > 0.5)
-		c = tex0.SampleLevel(sampPoint, i.uv, 0).rgb;
-	else
-	{
-		c = SampleCatmullRom(tex0, i.uv, srcSize.xy).rgb;
-		float3 lo, hi;
-		LocalRange(tex0, i.uv, srcSize.xy, lo, hi);
-		c = clamp(c, lo, hi);
-	}
-	return float4(saturate(c), tex1.SampleLevel(sampLinear, i.uv, 0).r);
-}
-
 float4 PSBicubic(VSOut i) : SV_Target
 {
 	float3 c = SampleCatmullRom(tex0, i.uv, srcSize.xy).rgb;

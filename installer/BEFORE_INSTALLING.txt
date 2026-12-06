@@ -7,13 +7,20 @@ Distalink is affiliated with neither Sony Interactive Entertainment nor Microsof
 
 Free software
 Distalink is distributed under the GNU Affero General Public License version 3: the full text is installed with the application (LICENSE.txt). It uses the protocol library of the chiaki-ng project. The licences of the other components are in the "licenses" folder. Its source code is published at https://github.com/DJJunova/Distalink.
-Distalink contains no NVIDIA code. DLSS, RTX Video Super Resolution driven by the application and RTX Video HDR come from the NVIDIA module, which is not free software and is installed separately. If this build already contains that module ("nvidia" folder), it is meant for personal use and must not be redistributed as it is.
 
-Your PlayStation Network account
+[WITH]
+Technologies of NVIDIA, AMD and Intel
+This installer also contains, as optional components, DLSS, RTX Video Super Resolution and RTX Video HDR (NVIDIA), FSR (AMD) and XeSS (Intel). They are not free software and are not part of Distalink's source code: each stays under its maker's licence, shown on the next step, and is installed in its own folder next to Distalink, which also works without them. Distalink is not sponsored or endorsed by NVIDIA, AMD or Intel.
+[WITHOUT]
+Technologies of NVIDIA, AMD and Intel
+This build contains neither DLSS, nor RTX Video Super Resolution driven by the application, nor RTX Video HDR, nor FSR, nor XeSS: it was built from the source code alone. The installer published at https://github.com/DJJunova/Distalink/releases contains them.
+[END]
+
+Your PlayStation Network and Microsoft (Xbox) accounts
 You sign in on Sony's own page, or on Microsoft's with a code to type. Distalink never sees your password. It keeps the account id and the session tokens on this PC, encrypted for your Windows account.
 
 Windows Firewall
-On the next step, a checkbox offers to add a firewall rule: it lets the answers the console sends from your local network reach Distalink, and nothing else. Without it, the automatic console search may stay empty. The rule is removed when you uninstall.
+Further on, a checkbox offers to add a firewall rule: it lets the answers the console sends from your local network reach Distalink, and nothing else. Without it, the automatic console search may stay empty. The rule is removed when you uninstall.
 
 What you need
 64-bit Windows 10 or 11, the Microsoft Edge WebView2 component (already part of Windows 11) and a console with Remote Play enabled.

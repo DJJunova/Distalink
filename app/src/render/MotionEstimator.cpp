@@ -946,6 +946,16 @@ void MotionEstimator::Overwrite(float x, float y)
 	context_->ClearRenderTargetView(motion_.view.get(), value);
 }
 
+void MotionEstimator::Refresh()
+{
+	if(!ready_ || !settled_ || !field_.valid || !motion_.view)
+		return;
+	const Level &fine = levels_[static_cast<size_t>(finest_)];
+	Pass(psMotion_.get(), motion_, fine.width, fine.height, nullptr, change_.resource.get(), nullptr, settled_->resource.get(),
+			static_cast<float>(width_) / static_cast<float>(fine.width), static_cast<float>(height_) / static_cast<float>(fine.height),
+			GetTuning().sceneChange);
+}
+
 bool MotionEstimator::ReadField(std::vector<float> &motion, int &width, int &height, bool previous)
 {
 	motion.clear();

@@ -1,7 +1,7 @@
 # Distalink.exe -- native host: window, WebView2 interface, Direct3D 11 video
 # pipeline, audio, controllers. Built with MSVC; dependencies come from vcpkg.
 cmake_minimum_required(VERSION 3.24)
-project(Distalink VERSION 0.6.2 LANGUAGES CXX)
+project(Distalink VERSION 0.7.0 LANGUAGES CXX)
 
 if(NOT MSVC)
 	message(FATAL_ERROR "Distalink.exe is built with MSVC. Use scripts/build.ps1.")
@@ -66,7 +66,7 @@ function(psr_shader_group group)
 		CONTENT "#pragma once\nnamespace psr::${group} {\n${includes}}\n")
 endfunction()
 
-psr_shader_group(video VSMain PSConvert PSBilinear PSNearest PSBicubic PSLanczos PSFinal PSHybrid
+psr_shader_group(video VSMain PSConvert PSBilinear PSNearest PSBicubic PSLanczos PSFinal
 	PSLumaReduce PSLumaChange)
 psr_shader_group(framegen VSMain VSSplat PSSeen PSRank PSDetail PSFixed PSSplat PSMerge PSCompose)
 psr_shader_group(motion VSMain PSLuma PSDown PSSoften PSGradient PSTensor PSBlurH PSBlurV
@@ -198,6 +198,67 @@ if(_psr_have_rtx_video)
 	endforeach()
 elseif(PSR_USE_NVIDIA_SDKS)
 	message(STATUS "RTX Video SDK: not found (RTX VSR direct control disabled)")
+endif()
+
+# The upscalers that only exist for Direct3D 12 -- AMD FSR, Intel XeSS -- live in a
+# second separate module, distalink_upscalers.dll (sources in ../upscalers, MIT
+# licence), loaded at run time from the "upscalers" folder next to Distalink.exe.
+# It is built when third_party/upscalers is there (see its LISEZMOI.txt): each
+# technology is compiled in when its headers are found, and its libraries are
+# copied next to the module.
+target_include_directories(Distalink PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../upscalers/include")
+option(PSR_USE_UPSCALER_SDKS "Build the upscalers module from what is found in third_party/upscalers" ON)
+set(PSR_UPSCALERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/upscalers" CACHE PATH "Folder of the FSR and XeSS kits (optional)")
+if(PSR_USE_UPSCALER_SDKS AND EXISTS "${PSR_UPSCALERS_DIR}")
+	set(_psr_upscalers_out "${CMAKE_CURRENT_BINARY_DIR}/upscalers")
+	add_library(distalink_upscalers SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../upscalers/src/UpscalersModule.cpp")
+	set_target_properties(distalink_upscalers PROPERTIES
+		RUNTIME_OUTPUT_DIRECTORY "${_psr_upscalers_out}"
+		PDB_OUTPUT_DIRECTORY "${_psr_upscalers_out}")
+	target_include_directories(distalink_upscalers PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../upscalers/include")
+	target_compile_definitions(distalink_upscalers PRIVATE
+		UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN
+		_WIN32_WINNT=0x0A00
+		PSR_VERSION="${PROJECT_VERSION}")
+	target_compile_options(distalink_upscalers PRIVATE /W4 /permissive- /utf-8 /Zc:__cplusplus /EHsc
+		/wd4100   # unreferenced parameter
+		$<$<CONFIG:Release,RelWithDebInfo>:/Zi /O2 /Gy>)
+	target_link_options(distalink_upscalers PRIVATE $<$<CONFIG:Release,RelWithDebInfo>:/DEBUG /OPT:REF /OPT:ICF /INCREMENTAL:NO>)
+	target_link_libraries(distalink_upscalers PRIVATE d3d11 d3d12 dxgi dxguid)
+	add_dependencies(Distalink distalink_upscalers)
+	message(STATUS "Upscalers module: distalink_upscalers.dll in ${_psr_upscalers_out}")
+
+	# AMD FSR: the interface's headers, and AMD's signed libraries next to the module
+	# (the loader finds the upscaler library beside itself, or the one a Radeon
+	# driver brings).
+	set(_psr_fsr_kit "${PSR_UPSCALERS_DIR}/fsr/Kits/FidelityFX")
+	if(EXISTS "${_psr_fsr_kit}/upscalers/include/ffx_upscale.h" AND EXISTS "${_psr_fsr_kit}/signedbin/amd_fidelityfx_loader_dx12.dll")
+		message(STATUS "FSR SDK: ${_psr_fsr_kit}")
+		target_compile_definitions(distalink_upscalers PRIVATE PSR_HAVE_FSR)
+		target_include_directories(distalink_upscalers SYSTEM PRIVATE "${_psr_fsr_kit}/api/include" "${_psr_fsr_kit}/upscalers/include")
+		foreach(library amd_fidelityfx_loader_dx12 amd_fidelityfx_upscaler_dx12)
+			add_custom_command(TARGET distalink_upscalers POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_psr_fsr_kit}/signedbin/${library}.dll" "${_psr_upscalers_out}"
+				VERBATIM)
+		endforeach()
+	else()
+		message(STATUS "FSR SDK: not found (no FSR)")
+	endif()
+
+	# Intel XeSS: its headers, and Intel's library next to the module.
+	set(_psr_xess_kit "${PSR_UPSCALERS_DIR}/xess")
+	if(EXISTS "${_psr_xess_kit}/inc/xess/xess_d3d12.h" AND EXISTS "${_psr_xess_kit}/bin/libxess.dll")
+		message(STATUS "XeSS SDK: ${_psr_xess_kit}")
+		target_compile_definitions(distalink_upscalers PRIVATE PSR_HAVE_XESS)
+		target_include_directories(distalink_upscalers SYSTEM PRIVATE "${_psr_xess_kit}/inc")
+		add_custom_command(TARGET distalink_upscalers POST_BUILD
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_psr_xess_kit}/bin/libxess.dll" "${_psr_upscalers_out}"
+			VERBATIM)
+	else()
+		message(STATUS "XeSS SDK: not found (no XeSS)")
+	endif()
+elseif(PSR_USE_UPSCALER_SDKS)
+	message(STATUS "Upscalers module: not built (no third_party/upscalers)")
 endif()
 
 # Debug information in release builds too: it is what makes a crash dump readable.

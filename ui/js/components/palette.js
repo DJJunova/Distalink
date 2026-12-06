@@ -119,8 +119,8 @@ export function CommandPalette() {
   const active = Math.min(index, Math.max(0, results.length - 1));
 
   useEffect(() => {
-    if (system.gpu.rtxPending) run('system.probeGraphics');
-  }, [system.gpu.rtxPending]);
+    if (system.gpu.rtxPending || system.gpu.upscalersPending) run('system.probeGraphics');
+  }, [system.gpu.rtxPending, system.gpu.upscalersPending]);
 
   useEffect(() => {
     const el = listRef.current && listRef.current.querySelector('[aria-selected="true"]');

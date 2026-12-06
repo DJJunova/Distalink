@@ -5,14 +5,17 @@
 #                             the patches from patches\chiaki-ng applied
 #   third_party\nvidia\RTXVideoSDK   unpacked from the archive you downloaded
 #                             yourself, when it is present (see LISEZMOI.txt there)
-#   third_party\nvidia\DLSS   NVIDIA's public DLSS SDK, for the experimental DLSS
-#                             mode (not fetched with -NoDlss)
+#   third_party\nvidia\DLSS   NVIDIA's public DLSS SDK, for the DLSS mode (not
+#                             fetched with -NoDlss)
+#   third_party\upscalers\fsr   AMD's public FSR SDK and
+#   third_party\upscalers\xess  Intel's public XeSS SDK, for the upscalers module
+#                             (not fetched with -NoUpscalers)
 #
-#   .\scripts\fetch-deps.ps1 [-Force] [-NoDlss]
+#   .\scripts\fetch-deps.ps1 [-Force] [-NoDlss] [-NoUpscalers]
 #
 # Needs git. Nothing is installed system-wide.
 # Keep this file ASCII-only (Windows PowerShell 5.1).
-param([switch]$Force, [switch]$NoDlss)
+param([switch]$Force, [switch]$NoDlss, [switch]$NoUpscalers)
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -120,6 +123,62 @@ if ($NoDlss) {
     }
 } else {
     Write-Host "== DLSS SDK is already present ($dlssDir)"
+}
+
+# AMD's FSR SDK and Intel's XeSS SDK are public too. Only what the upscalers
+# module uses is fetched: the headers of each interface and the libraries their
+# makers built and signed (the Radeon driver only gives FSR 4 to an application
+# that carries AMD's own signed libraries). Skipped with -NoUpscalers.
+$upscalersDir = Join-Path $thirdParty 'upscalers'
+function Test-Signed {
+    param([string]$File, [string]$Signer)
+    $signature = Get-AuthenticodeSignature $File
+    return ($signature.Status -eq 'Valid' -and $signature.SignerCertificate.Subject -match $Signer)
+}
+
+$fsrTag = 'v2.4.0'
+$fsrUrl = 'https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK'
+$fsrDir = Join-Path $upscalersDir 'fsr'
+$fsrBin = Join-Path $fsrDir 'Kits\FidelityFX\signedbin'
+if ($NoUpscalers) {
+    Write-Host '== FSR and XeSS SDKs skipped (-NoUpscalers): the upscalers module will not be built.'
+} elseif (-not (Test-Path (Join-Path $fsrDir 'Kits\FidelityFX\upscalers\include\ffx_upscale.h'))) {
+    Write-Host "== Fetching the AMD FSR SDK $fsrTag (about 60 MB)"
+    New-Item -ItemType Directory -Force $upscalersDir | Out-Null
+    if (Test-Path $fsrDir) { Remove-Item -Recurse -Force $fsrDir }
+    Invoke-Git @('clone', '--depth', '1', '--branch', $fsrTag, '--filter=blob:none', '--sparse', $fsrUrl, $fsrDir)
+    # (a leading slash: that file of the repository's root only, not every file of that name)
+    Invoke-Git @('-C', $fsrDir, 'sparse-checkout', 'set', '--no-cone', '/Kits/FidelityFX/api/include/*', '/Kits/FidelityFX/upscalers/include/*',
+        '/Kits/FidelityFX/signedbin/amd_fidelityfx_loader_dx12.dll', '/Kits/FidelityFX/signedbin/amd_fidelityfx_loader_dx12.lib',
+        '/Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_dx12.dll', '/docs/license.md')
+    foreach ($name in 'amd_fidelityfx_loader_dx12.dll', 'amd_fidelityfx_upscaler_dx12.dll') {
+        if (-not (Test-Signed (Join-Path $fsrBin $name) 'Advanced Micro Devices')) {
+            Remove-Item -Recurse -Force $fsrDir
+            throw "$name is not signed by AMD: the FSR SDK was removed."
+        }
+    }
+} else {
+    Write-Host "== FSR SDK is already present ($fsrDir)"
+}
+
+$xessTag = 'v3.0.2'
+$xessUrl = 'https://github.com/intel/xess'
+$xessDir = Join-Path $upscalersDir 'xess'
+if ($NoUpscalers) {
+    # (said above)
+} elseif (-not (Test-Path (Join-Path $xessDir 'inc\xess\xess_d3d12.h'))) {
+    Write-Host "== Fetching the Intel XeSS SDK $xessTag (about 80 MB)"
+    New-Item -ItemType Directory -Force $upscalersDir | Out-Null
+    if (Test-Path $xessDir) { Remove-Item -Recurse -Force $xessDir }
+    Invoke-Git @('clone', '--depth', '1', '--branch', $xessTag, '--filter=blob:none', '--sparse', $xessUrl, $xessDir)
+    Invoke-Git @('-C', $xessDir, 'sparse-checkout', 'set', '--no-cone', '/inc/xess/*', '/lib/libxess.lib', '/bin/libxess.dll', '/LICENSE.txt',
+        '/third-party-programs.txt')
+    if (-not (Test-Signed (Join-Path $xessDir 'bin\libxess.dll') 'Intel')) {
+        Remove-Item -Recurse -Force $xessDir
+        throw 'libxess.dll is not signed by Intel: the XeSS SDK was removed.'
+    }
+} else {
+    Write-Host "== XeSS SDK is already present ($xessDir)"
 }
 
 Write-Host '== Dependencies ready'

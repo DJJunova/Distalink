@@ -7,13 +7,20 @@ Distalink n'est affilié ni à Sony Interactive Entertainment ni à Microsoft, n
 
 Logiciel libre
 Distalink est distribué sous licence GNU Affero General Public License version 3 : le texte complet est installé avec l'application (LICENSE.txt). Il utilise la bibliothèque de protocole du projet chiaki-ng. Les licences des autres composants sont dans le dossier « licenses ». Son code source est publié sur https://github.com/DJJunova/Distalink.
-Distalink ne contient aucun code NVIDIA. DLSS, RTX Video Super Resolution piloté par l'application et RTX Video HDR viennent du module NVIDIA, qui n'est pas libre et s'installe à part. Si cette version contient déjà ce module (dossier « nvidia »), elle est faite pour un usage personnel et ne doit pas être redistribuée telle quelle.
+
+[WITH]
+Technologies de NVIDIA, d'AMD et d'Intel
+Cet installeur contient aussi, en composants facultatifs, DLSS, RTX Video Super Resolution et RTX Video HDR (NVIDIA), FSR (AMD) et XeSS (Intel). Ce ne sont pas des logiciels libres et ils ne font pas partie du code source de Distalink : chacun reste sous la licence de son éditeur, affichée à l'étape suivante, et s'installe dans son propre dossier à côté de Distalink, qui fonctionne aussi sans eux. Distalink n'est ni parrainé ni approuvé par NVIDIA, AMD ou Intel.
+[WITHOUT]
+Technologies de NVIDIA, d'AMD et d'Intel
+Cette version ne contient ni DLSS, ni RTX Video Super Resolution piloté par l'application, ni RTX Video HDR, ni FSR, ni XeSS : elle a été construite à partir du code source seul. L'installeur publié sur https://github.com/DJJunova/Distalink/releases les contient.
+[END]
 
 Ton compte PlayStation Network et ton compte Microsoft (Xbox)
 La connexion se fait sur la page de Sony, ou sur celle de Microsoft avec un code à saisir. Distalink ne voit jamais ton mot de passe. Il garde sur ce PC, chiffrés pour ton compte Windows, l'identifiant du compte et les jetons de session.
 
 Pare-feu Windows
-À l'étape suivante, une case propose d'ajouter une règle au pare-feu : elle laisse passer vers Distalink les réponses que la console envoie depuis ton réseau local, rien d'autre. Sans elle, la recherche automatique de la console peut rester vide. La règle est retirée à la désinstallation.
+Plus loin, une case propose d'ajouter une règle au pare-feu : elle laisse passer vers Distalink les réponses que la console envoie depuis ton réseau local, rien d'autre. Sans elle, la recherche automatique de la console peut rester vide. La règle est retirée à la désinstallation.
 
 Ce qu'il faut
 Windows 10 ou 11 en 64 bits, le composant Microsoft Edge WebView2 (déjà présent sur Windows 11) et une console sur laquelle la lecture à distance est activée.

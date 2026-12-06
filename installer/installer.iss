@@ -1,10 +1,17 @@
 ; Script Inno Setup pour Distalink.
-; Il n'est pas compile depuis ici : creer_installeur.bat le copie (en UTF-8 avec
-; marque d'ordre des octets), avec l'application assemblee dans dist\Distalink,
-; dans un dossier sans accents, puis appelle Inno Setup sur cette copie.
+; Il n'est pas compile depuis ici : creer_installeur.bat copie l'application
+; assemblee (dist\Distalink) dans un dossier sans accents, scripts\stage-installer.ps1
+; y prepare ce script, ses textes et version.iss, puis Inno Setup compile cette copie.
 ; Tous les chemins ci-dessous sont donc relatifs a ce dossier de preparation.
+;
+; Un seul installeur : le programme (GNU AGPL) et, en composants facultatifs, les
+; technologies de NVIDIA (DLSS, RTX Video), d'AMD (FSR) et d'Intel (XeSS). Ce sont
+; des oeuvres distinctes, sous la licence de leur editeur, chacune dans son dossier
+; (nvidia, upscalers) ; le programme fonctionne sans elles et son code source ne
+; les contient pas. Un installeur fait sans leurs kits n'a pas ces composants.
 
-; Version lue dans app\CMakeLists.txt par creer_installeur.bat
+; Version, et technologies presentes dans cette fabrication (WithNvidia, WithFsr,
+; WithXess, WithTechnologies, UpscalerComponents) : ecrit par stage-installer.ps1.
 #include "version.iss"
 
 #define MyAppName "Distalink"
@@ -14,7 +21,13 @@
 
 [Setup]
 ; Identifiant unique de l'application : ne jamais le changer, il relie les mises a jour.
+#ifndef TestInstall
 AppId={{6F0C8D1E-7B7A-4E55-9C9B-2D7A3E5F1A64}
+#else
+; (essai de l'installeur : une installation a part, sans droits d'administrateur,
+; qui ne touche pas a celle de l'utilisateur ; voir scripts\test-installer.ps1)
+AppId={{0E6C1B5D-52B5-4E0B-9C0E-6B9B0C5A7D11}
+#endif
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
@@ -26,8 +39,12 @@ VersionInfoVersion={#MyAppVersion4}
 ; Jusqu'a la version 0.2, le programme s'appelait PSRemote et s'installait dans
 ; {autopf}\PSRemote : une mise a jour de celle-la va dans le dossier du nouveau nom,
 ; et l'ancien dossier est retire (voir [InstallDelete]).
+#ifndef TestInstall
 DefaultDirName={code:PsrDefaultDir}
 UsePreviousAppDir=no
+#else
+DefaultDirName={localappdata}\DistalinkInstallTest
+#endif
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 ; Icone de l'installeur et de la desinstallation
@@ -44,22 +61,33 @@ DisableWelcomePage=no
 ; Nom du fichier installeur genere
 OutputDir=installer_output
 OutputBaseFilename=Distalink_Setup
+#ifndef TestInstall
 ; Droits administrateur : installation dans Program Files et regle de pare-feu
 PrivilegesRequired=admin
+; L'application tient ce mutex tant qu'elle tourne : l'installeur demande de la fermer.
+AppMutex=Distalink.Instance,PSRemote.Instance
+CloseApplications=yes
+#else
+PrivilegesRequired=lowest
+CloseApplications=no
+#endif
 ; Architectures supportees
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; Windows 10 version 1809 au minimum (WebView2, Direct3D 11.1)
 MinVersion=10.0.17763
-; L'application tient ce mutex tant qu'elle tourne : l'installeur demande de la fermer.
-AppMutex=Distalink.Instance,PSRemote.Instance
-CloseApplications=yes
 RestartApplications=no
 
 [Languages]
-; Le texte "a lire avant d'installer" est affiche dans la langue choisie.
+; Le texte "a lire avant d'installer" est affiche dans la langue choisie ; la page
+; des licences des technologies aussi, quand l'installeur en contient.
+#ifdef WithTechnologies
+Name: "french"; MessagesFile: "compiler:Languages\French.isl"; InfoBeforeFile: "AVANT_INSTALLATION.txt"; LicenseFile: "LICENCES_FR.txt"
+Name: "english"; MessagesFile: "compiler:Default.isl"; InfoBeforeFile: "BEFORE_INSTALLING.txt"; LicenseFile: "LICENSES_EN.txt"
+#else
 Name: "french"; MessagesFile: "compiler:Languages\French.isl"; InfoBeforeFile: "AVANT_INSTALLATION.txt"
 Name: "english"; MessagesFile: "compiler:Default.isl"; InfoBeforeFile: "BEFORE_INSTALLING.txt"
+#endif
 
 [CustomMessages]
 french.NetworkGroup=Réseau :
@@ -72,10 +100,44 @@ french.WebView2Missing=Distalink a besoin du composant Microsoft Edge WebView2 p
 english.WebView2Missing=Distalink needs the Microsoft Edge WebView2 component to show its interface, and it was not found on this PC.%n%nOpen Microsoft's download page?
 french.RemoveData=Supprimer aussi tes réglages, tes consoles appairées, ta connexion PlayStation Network et ton compte Microsoft (Xbox) ?%n%nChoisis Non pour les retrouver si tu réinstalles Distalink.
 english.RemoveData=Also delete your settings, paired consoles, PlayStation Network sign-in and Microsoft (Xbox) account?%n%nChoose No to find them again if you reinstall Distalink.
+french.TypeFull=Tout installer
+english.TypeFull=Install everything
+french.TypeCustom=Choisir les technologies
+english.TypeCustom=Choose the technologies
+french.ComponentMain=Distalink
+english.ComponentMain=Distalink
+french.ComponentNvidia=Technologies NVIDIA : DLSS, RTX Video Super Resolution, RTX Video HDR (cartes RTX)
+english.ComponentNvidia=NVIDIA technologies: DLSS, RTX Video Super Resolution, RTX Video HDR (RTX cards)
+french.ComponentFsr=AMD FSR (FSR 4 sur les Radeon qui l'ont, FSR 3.1 sur les autres cartes)
+english.ComponentFsr=AMD FSR (FSR 4 on the Radeon cards that have it, FSR 3.1 on other cards)
+french.ComponentXess=Intel XeSS (toutes les marques de cartes)
+english.ComponentXess=Intel XeSS (graphics cards of any make)
+
+#ifdef WithTechnologies
+[Types]
+Name: "full"; Description: "{cm:TypeFull}"
+Name: "custom"; Description: "{cm:TypeCustom}"; Flags: iscustom
+
+[Components]
+; Une mise a jour silencieuse garde le choix fait a l'installation ; celle d'une
+; version d'avant ces composants installe tout.
+Name: "main"; Description: "{cm:ComponentMain}"; Types: full custom; Flags: fixed
+#ifdef WithNvidia
+Name: "nvidia"; Description: "{cm:ComponentNvidia}"; Types: full
+#endif
+#ifdef WithFsr
+Name: "fsr"; Description: "{cm:ComponentFsr}"; Types: full
+#endif
+#ifdef WithXess
+Name: "xess"; Description: "{cm:ComponentXess}"; Types: full
+#endif
+#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: checkablealone
+#ifndef TestInstall
 Name: "firewall"; Description: "{cm:FirewallTask}"; GroupDescription: "{cm:NetworkGroup}"
+#endif
 
 [InstallDelete]
 ; L'interface et les licences sont remplacees en bloc : un fichier retire d'une
@@ -88,16 +150,55 @@ Type: filesandordirs; Name: "{app}\licenses"
 ; Jusqu'a la version 0.1, les bibliotheques NVIDIA etaient a cote du programme ;
 ; elles sont maintenant dans le dossier nvidia, avec le module qui s'en sert.
 Type: files; Name: "{app}\nvngx_*.dll"
+; Les technologies sont remplacees en bloc elles aussi, et retirees quand leur
+; composant est decoche (ou absent de cet installeur). Jusqu'a la version 0.6, les
+; technologies NVIDIA s'installaient a part, avec leur propre desinstalleur dans
+; le dossier nvidia : il part avec elles (son entree de desinstallation aussi, voir
+; [Registry]).
+Type: filesandordirs; Name: "{app}\nvidia"
+Type: filesandordirs; Name: "{app}\upscalers"
+#ifndef TestInstall
 ; L'installation de PSRemote (ancien nom, jusqu'a la version 0.2) : la meme
 ; application, que celle-ci remplace. Seulement si c'est bien elle.
 Type: filesandordirs; Name: "{autopf}\PSRemote"; Check: OldInstallPresent
 Type: files; Name: "{autodesktop}\PSRemote.lnk"
 Type: filesandordirs; Name: "{autoprograms}\PSRemote"
+#endif
+
+#ifndef TestInstall
+[Registry]
+; L'entree de desinstallation de l'ancien installeur a part des technologies NVIDIA
+; (jusqu'a la version 0.6) : elles font maintenant partie de cette installation.
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Uninstall\{{A4DE90FE-1750-4FFE-B284-AC9881AAE5CA}_is1"; Flags: deletekey dontcreatekey
+#endif
 
 [Files]
 ; Tout le contenu de dist\Distalink (copie dans "app" par creer_installeur.bat),
-; sans les symboles de debogage.
+; sans les symboles de debogage ni les dossiers des technologies, qui suivent.
+#ifdef WithTechnologies
+Source: "app\*"; DestDir: "{app}"; Excludes: "*.pdb,\nvidia,\nvidia\*,\upscalers,\upscalers\*"; Components: main; Flags: ignoreversion recursesubdirs createallsubdirs
+#else
 Source: "app\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
+#ifdef WithNvidia
+; NVIDIA : le module qui s'en sert, les bibliotheques de NVIDIA et leurs licences.
+Source: "app\nvidia\*"; DestDir: "{app}\nvidia"; Excludes: "*.pdb"; Components: nvidia; Flags: ignoreversion
+#endif
+#ifdef UpscalerComponents
+; Le module qui pilote FSR et XeSS, installe avec l'un ou l'autre.
+Source: "app\upscalers\distalink_upscalers.dll"; DestDir: "{app}\upscalers"; Components: {#UpscalerComponents}; Flags: ignoreversion
+Source: "app\upscalers\LICENSE.txt"; DestDir: "{app}\upscalers"; Components: {#UpscalerComponents}; Flags: ignoreversion
+#endif
+#ifdef WithFsr
+; AMD : ses bibliotheques signees, telles quelles, et sa licence.
+Source: "app\upscalers\amd_fidelityfx_*.dll"; DestDir: "{app}\upscalers"; Components: fsr; Flags: ignoreversion
+Source: "app\upscalers\AMD-FSR-LICENSE.txt"; DestDir: "{app}\upscalers"; Components: fsr; Flags: ignoreversion
+#endif
+#ifdef WithXess
+; Intel : sa bibliotheque signee, telle quelle, sa licence et ses notices.
+Source: "app\upscalers\libxess.dll"; DestDir: "{app}\upscalers"; Components: xess; Flags: ignoreversion
+Source: "app\upscalers\INTEL-XeSS-*.txt"; DestDir: "{app}\upscalers"; Components: xess; Flags: ignoreversion
+#endif
 
 [Icons]
 ; Raccourci menu Demarrer
@@ -107,6 +208,7 @@ Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 ; Raccourci bureau
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
+#ifndef TestInstall
 [Run]
 ; La regle de pare-feu de l'ancien nom pointait vers l'ancien dossier.
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""PSRemote"""; Flags: runhidden
@@ -119,15 +221,13 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""{
 ; Option pour lancer l'application apres installation, avec le compte de
 ; l'utilisateur (et non le jeton administrateur de l'installeur).
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
-; Mise a jour lancee par Distalink lui-meme (en silencieux) : le module NVIDIA
-; telecharge et verifie avec cette version (/MODULE=...) s'installe dans la foulee,
-; sans autre demande d'autorisation, puis Distalink redemarre si on le lui a
-; demande (/RELAUNCH=1), avec le compte de l'utilisateur.
-Filename: "{code:UpdateModule}"; Parameters: "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART"; Flags: waituntilterminated; Check: UpdateModuleGiven
+; Mise a jour lancee par Distalink lui-meme (en silencieux) : Distalink redemarre
+; si on le lui a demande (/RELAUNCH=1), avec le compte de l'utilisateur.
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: RelaunchAsked
 
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#MyFirewallRule}"""; Flags: runhidden; RunOnceId: "DistalinkFirewallRule"
+#endif
 
 [Code]
 const
@@ -155,27 +255,6 @@ end;
 function RelaunchAsked: Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
-end;
-
-// Le module NVIDIA telecharge avec la mise a jour. Seulement un installeur du
-// module, sous le nom que lui donne chaque version, et seulement s'il a encore
-// l'empreinte SHA-256 publiee avec lui (/MODULESHA256=...) : rien d'autre n'est
-// lance avec les droits de l'installation.
-function UpdateModule(Param: String): String;
-begin
-  Result := ExpandConstant('{param:MODULE|}');
-end;
-
-function UpdateModuleGiven: Boolean;
-var
-  Path, Name: String;
-begin
-  Path := ExpandConstant('{param:MODULE|}');
-  Name := Lowercase(ExtractFileName(Path));
-  Result := WizardSilent and (Path <> '') and FileExists(Path)
-    and (Pos('distalink-nvidia-', Name) = 1)
-    and (Copy(Name, Length(Name) - Length('-setup.exe') + 1, Length('-setup.exe')) = '-setup.exe')
-    and (Lowercase(GetSHA256OfFile(Path)) = Lowercase(ExpandConstant('{param:MODULESHA256|-}')));
 end;
 
 // PSRemote.exe dans {autopf}\PSRemote : l'installation de l'ancien nom.

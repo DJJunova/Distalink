@@ -33,8 +33,13 @@ const GUID kIntelVpeInterface = { 0xedd1d4b9, 0x8659, 0x4cbc, { 0xa4, 0xd6, 0x98
 
 constexpr int kVsrJudgeSamples = 90;
 constexpr double kVsrInactiveGpuMs = 0.8;
-/// GPU time of the upscaling stage above which DLSS drops to its lighter model.
-constexpr double kDlssSlowGpuMs = 9.0;
+/// GPU time of the upscaling stage above which DLSS, FSR or XeSS is given up for
+/// the stream (the enlargement before it stays): three quarters of a picture of
+/// a stream at 60 per second.
+constexpr double kTemporalSlowGpuMs = 12.5;
+/// How long the picture's size must have stayed the same before one of them is
+/// set up for it: a window being resized would have it rebuilt at every size.
+constexpr int64_t kTemporalSettleUs = 400000;
 /// Pictures over which the arrival cadence is averaged (about half a second).
 constexpr size_t kCadenceWindow = 33;
 constexpr int kMaxOutputWidth = 7680;
@@ -58,6 +63,10 @@ constexpr float kSdrWhiteNits = 203.0f;
 /// pacings. Whoever wants the AI upscalers with this pacing chooses them by name.
 std::string_view RequestedUpscaler(const RenderConfig &config)
 {
+	// (development aid, --debug-view d3d12copy: the picture through the Direct3D 12
+	// module and back, unchanged, to check the path FSR and XeSS take)
+	if(config.debugView == "d3d12copy")
+		return "d3d12copy";
 	if(config.upscaler == "auto" && config.pacing == "latency")
 		return "lanczos";
 	return config.upscaler;
@@ -102,6 +111,22 @@ const std::wstring &OracleDir()
 		return std::wstring(text);
 	}();
 	return folder;
+}
+
+/// GPU time of the upscaling stage above which DLSS, FSR or XeSS is given up for the
+/// stream. Development aid (DISTALINK_TEMPORAL_MS=<milliseconds>): another budget,
+/// to see that happen on a graphics card that is fast enough.
+double TemporalBudgetMs()
+{
+	static const double budget = [] {
+		wchar_t text[32];
+		size_t length = 0;
+		if(_wgetenv_s(&length, text, std::size(text), L"DISTALINK_TEMPORAL_MS") != 0 || length == 0)
+			return kTemporalSlowGpuMs;
+		const double asked = _wtof(text);
+		return asked > 0.0 ? asked : kTemporalSlowGpuMs;
+	}();
+	return budget;
 }
 
 /// A field of motion as a file: "PSRF", width, height, then pairs of floats.
@@ -245,6 +270,9 @@ bool Renderer::Start(HWND window, D3DDevice *device, std::wstring rtxDataDir)
 	rtxDataDir_ = std::move(rtxDataDir);
 	rtxPending_ = device_->Info().Nvidia() && RtxVideo::ModuleInstalled() && !rtxDataDir_.empty();
 	rtxRequested_ = false;
+	// (FSR and XeSS run on any graphics card: nothing here depends on its maker)
+	upscalersPending_ = Upscalers::ModuleInstalled();
+	upscalersRequested_ = false;
 	deviceLost_ = false;
 	// Started again after a device loss, it begins like a new one: nothing decided
 	// for the stream that was on screen still holds (the accurate timer among them,
@@ -268,6 +296,7 @@ bool Renderer::Start(HWND window, D3DDevice *device, std::wstring rtxDataDir)
 	displayFps_ = 0;
 	vsrFailed_ = vsrSdkFailed_ = vsrJudgedInactive_ = false;
 	dlssFailed_ = dlssInUse_ = false;
+	moduleFailed_ = moduleInUse_ = false;
 	lastDlssFrameUs_ = 0;
 	vsrSamples_ = 0;
 	vsrGpuMsSum_ = 0;
@@ -604,22 +633,42 @@ void Renderer::RequestScreenshot(std::filesystem::path file, bool source, std::f
 
 void Renderer::RequestRtxCapabilities()
 {
-	if(rtxPending_ && !rtxRequested_.exchange(true) && wakeEvent_)
+	bool asked = rtxPending_ && !rtxRequested_.exchange(true);
+	asked = (upscalersPending_ && !upscalersRequested_.exchange(true)) || asked;
+	if(asked && wakeEvent_)
 		SetEvent(wakeEvent_);
 }
 
-// Return true when this stream needs the optional SDK and its probe is pending.
+// Return true when this stream needs optional technologies that have not been looked for yet.
 bool Renderer::RequestStreamGraphics()
 {
-	if(!rtxPending_)
+	if(!rtxPending_ && !upscalersPending_)
 		return false;
-	std::lock_guard lock(stateMutex_);
-	const auto method = RequestedUpscaler(config_);
-	if(method != "auto" && method != "vsr_sdk" && method != "dlss"
-			&& !(config_.rtxHdr && config_.hdrOutput != "off" && (config_.displayHdr || config_.forceHdr)))
-		return false;
-	RequestRtxCapabilities();
-	return true;
+	bool module, nvidia;
+	{
+		std::lock_guard lock(stateMutex_);
+		const auto method = RequestedUpscaler(config_);
+		module = method == "fsr" || method == "xess" || method == "d3d12copy";
+		// (FSR and XeSS follow an enlargement that may be RTX Video Super Resolution's)
+		nvidia = module || method == "auto" || method == "vsr_sdk" || method == "dlss"
+				|| (config_.rtxHdr && config_.hdrOutput != "off" && (config_.displayHdr || config_.forceHdr));
+	}
+	// The module of FSR and XeSS brings a second graphics device and two large
+	// libraries: only for a stream that uses one of them.
+	bool waiting = false, asked = false;
+	if(nvidia && rtxPending_)
+	{
+		waiting = true;
+		asked = !rtxRequested_.exchange(true);
+	}
+	if(module && upscalersPending_)
+	{
+		waiting = true;
+		asked = !upscalersRequested_.exchange(true) || asked;
+	}
+	if(asked && wakeEvent_)
+		SetEvent(wakeEvent_);
+	return waiting;
 }
 
 void Renderer::PrepareStreamVsr()
@@ -663,6 +712,7 @@ void Renderer::ThreadMain()
 	// So the start is tried again every second, and a device lost meanwhile goes
 	// back to the owner, which rebuilds everything once more.
 	const bool rtxWanted = rtxPending_;
+	const bool upscalersWanted = upscalersPending_;
 	bool ready = false;
 	for(int attempt = 0;; attempt++)
 	{
@@ -671,9 +721,10 @@ void Renderer::ThreadMain()
 			if(!deviceLost_)
 				ready = (swapChain_ || CreateSwapChain()) && CreatePipeline();
 			rtxPending_ = ready && rtxWanted;
-			if(rtxPending_)
+			upscalersPending_ = ready && upscalersWanted;
+			if(rtxPending_ || upscalersPending_)
 			{
-				// NVIDIA's upscalers write their result into a texture opened for unordered access.
+				// These upscalers write their result into a texture opened for unordered access.
 				UINT support = 0;
 				const bool writable = SUCCEEDED(device_->Device()->CheckFormatSupport(DXGI_FORMAT_B8G8R8A8_UNORM, &support))
 						&& (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW) != 0;
@@ -684,7 +735,8 @@ void Renderer::ThreadMain()
 				if(!writable)
 				{
 					rtxPending_ = false;
-					LogInfo("render", "This graphics card cannot be used with NVIDIA's upscalers (no writable BGRA textures)");
+					upscalersPending_ = false;
+					LogInfo("render", "This graphics card cannot be used with the upscalers of NVIDIA, AMD and Intel (no writable BGRA textures)");
 				}
 			}
 		}
@@ -782,18 +834,40 @@ void Renderer::ThreadMain()
 		ApplyPendingResize();
 		// Loading NGX also loads the feature libraries. The home screen only needs
 		// the adapter and display. Do this once for a graphics page or an AI stream.
-		if(!deviceLost_ && rtxPending_ && rtxRequested_)
+		// The same for the module of FSR and XeSS, on its own: see RequestStreamGraphics.
+		const bool probeNvidia = rtxPending_ && rtxRequested_;
+		const bool probeUpscalers = upscalersPending_ && upscalersRequested_;
+		if(!deviceLost_ && (probeNvidia || probeUpscalers))
 		{
 			{
 				std::lock_guard d3d(device_->Lock());
-				if(rtx_.Init(device_->Device(), device_->Context(), rtxDataDir_))
+				if(probeNvidia && rtx_.Init(device_->Device(), device_->Context(), rtxDataDir_))
 				{
 					vsrSdkAvailable_ = rtx_.VsrAvailable();
 					dlssAvailable_ = rtx_.DlssAvailable();
 					rtxHdrAvailable_ = rtx_.HdrAvailable() && wideWritable_;
 				}
+				if(probeUpscalers && upscalers_.Init(device_->Device(), device_->Context()))
+				{
+					{
+						std::lock_guard lock(stateMutex_);
+						fsrName_ = upscalers_.Name(Upscalers::Fsr);
+						xessName_ = upscalers_.Name(Upscalers::Xess);
+					}
+					fsrAvailable_ = upscalers_.Available(Upscalers::Fsr);
+					xessAvailable_ = upscalers_.Available(Upscalers::Xess);
+					copyAvailable_ = upscalers_.Available(Upscalers::Copy);
+					// This was to know what the card can do. The module itself (a second
+					// graphics device and what the technologies hold: about 200 MB of memory
+					// and 150 MB of video memory, measured) is only kept while a stream uses
+					// FSR or XeSS: see RunModuleUpscaler. Starting it takes a tenth of a second.
+					upscalers_.Shutdown();
+				}
 			}
-			rtxPending_ = false;
+			if(probeNvidia)
+				rtxPending_ = false;
+			if(probeUpscalers)
+				upscalersPending_ = false;
 			if(capabilitiesChanged_)
 				MainThread::Post(capabilitiesChanged_);
 		}
@@ -876,6 +950,7 @@ void Renderer::ThreadMain()
 				device_->Context()->OMSetRenderTargets(0, nullptr, nullptr);
 				ReleaseVideoProcessor();
 				StopDlss();
+				StopModuleUpscaler();
 				frameGen_.Release();
 				motion_.Release();
 				// (the next stream starts with the fine motion field again)
@@ -889,9 +964,10 @@ void Renderer::ThreadMain()
 				wideRefused_ = false;
 				hdrRefused_ = false;
 				dlssFailed_ = false;
-				dlssAutoModel_ = 'L';
-				dlssStillLight_ = false;
-				dlssSlowFrames_ = 0;
+				moduleFailed_ = false;
+				temporalOff_ = false;
+				temporalSlowFrames_ = 0;
+				temporalSizeUs_ = 0;
 				vsrFailed_ = false;
 				vsrSdkFailed_ = false;
 				vsrJudgedInactive_ = false;
@@ -912,6 +988,7 @@ void Renderer::ThreadMain()
 		std::lock_guard d3d(device_->Lock());
 		ReleaseVideoProcessor();
 		StopDlss();
+		StopModuleUpscaler();
 		frameGen_.Release();
 		motion_.Release();
 		motion_.SetLight(false);
@@ -920,6 +997,14 @@ void Renderer::ThreadMain()
 		vsrSdkAvailable_ = false;
 		dlssAvailable_ = false;
 		rtxHdrAvailable_ = false;
+		moduleInUse_ = false;
+		upscalers_.Shutdown();
+		fsrAvailable_ = xessAvailable_ = copyAvailable_ = false;
+		{
+			std::lock_guard lock(stateMutex_);
+			fsrName_.clear();
+			xessName_.clear();
+		}
 		ReleasePipeline();
 		device_->Context()->ClearState();
 		windowTarget_.reset();
@@ -1077,7 +1162,6 @@ bool Renderer::CreatePipeline()
 		{ video::PSConvert, std::addressof(psConvert_) }, { video::PSBilinear, std::addressof(psBilinear_) },
 		{ video::PSNearest, std::addressof(psNearest_) }, { video::PSBicubic, std::addressof(psBicubic_) },
 		{ video::PSLanczos, std::addressof(psLanczos_) }, { video::PSFinal, std::addressof(psFinal_) },
-		{ video::PSHybrid, std::addressof(psHybrid_) },
 		{ video::PSLumaReduce, std::addressof(psLumaReduce_) }, { video::PSLumaChange, std::addressof(psLumaChange_) },
 	};
 	for(const auto &entry : shaders)
@@ -1134,6 +1218,8 @@ void Renderer::ReleaseSizeDependent()
 	shotReady_ = false;
 	shotSourceReady_ = false;
 	dlssOutput_ = {};
+	temporal_ = {};
+	temporalMotion_ = {};
 	dlssDepth_.reset();
 	dlssDepthWidth_ = dlssDepthHeight_ = 0;
 	fgPrevious_ = {};
@@ -1163,7 +1249,6 @@ void Renderer::ReleasePipeline()
 	psBicubic_.reset();
 	psLanczos_.reset();
 	psFinal_.reset();
-	psHybrid_.reset();
 	psLumaReduce_.reset();
 	psLumaChange_.reset();
 	samplerLinear_.reset();
@@ -2221,15 +2306,31 @@ std::string Renderer::EffectiveUpscaler(const RenderConfig &config, int sourceWi
 	const char *classic = enlarging ? "lanczos" : "bilinear";
 
 	std::string_view wanted = RequestedUpscaler(config);
+	// What takes over when DLSS, FSR or XeSS cannot be used: the best this card has,
+	// unless the user had the Lanczos filter enlarge before it.
+	const std::string_view withoutTechnology = config.enlargeBefore == "lanczos" ? "lanczos" : "auto";
 	if(wanted == "dlss")
 	{
 		// Same size (anti-aliasing only) or larger; never chosen by "auto": it is
 		// made for games that describe their own motion, not for video.
-		const bool dlss = dlssAvailable_ && dlssUsable_ && !dlssFailed_ && outWidth >= sourceWidth && outHeight >= sourceHeight
+		const bool dlss = dlssAvailable_ && dlssUsable_ && !dlssFailed_ && !temporalOff_ && outWidth >= sourceWidth && outHeight >= sourceHeight
 				&& sourceWidth >= 320 && sourceHeight >= 180;
 		if(dlss)
 			return "dlss";
-		wanted = "auto";
+		wanted = withoutTechnology;
+	}
+	if(wanted == "fsr" || wanted == "xess" || wanted == "d3d12copy")
+	{
+		// Up to three times larger each way, the most these are made for; like DLSS,
+		// never chosen by "auto". ("d3d12copy": a test of the path they share, at the
+		// picture's own size.)
+		const bool there = wanted == "fsr" ? fsrAvailable_.load() : wanted == "xess" ? xessAvailable_.load() : copyAvailable_.load();
+		const bool fits = wanted == "d3d12copy" ? outWidth == sourceWidth && outHeight == sourceHeight
+				: outWidth >= sourceWidth && outHeight >= sourceHeight && outWidth <= sourceWidth * 3 && outHeight <= sourceHeight * 3
+						&& sourceWidth >= 320 && sourceHeight >= 180;
+		if(there && dlssUsable_ && !moduleFailed_ && (!temporalOff_ || wanted == "d3d12copy") && fits)
+			return std::string(wanted);
+		wanted = withoutTechnology;
 	}
 
 	if(wanted == "auto")
@@ -2849,29 +2950,42 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	PollGpu(sharedMotionTimer_);
 	// (the upscaling time holds DLSS's motion estimate; the part of it made for
 	// frame generation is taken off: it says nothing about DLSS)
-	sharedMotionMs_ = method == "dlss" && motionBothSides_ ? std::min(sharedMotionTimer_.ms, upscaleGpuMs_) : 0.0;
-	if(method == "dlss")
+	sharedMotionMs_ = (method == "dlss" || method == "fsr" || method == "xess" || method == "d3d12copy") && motionBothSides_
+			? std::min(sharedMotionTimer_.ms, upscaleGpuMs_) : 0.0;
+	// DLSS, FSR and XeSS are made for games: pictures a game shifts by a fraction of
+	// a pixel every time, with their depth and their exact motion. A video stream
+	// has none of that, and on their own they give a less faithful picture than the
+	// Lanczos filter (measured: see the README). What they do bring is steadiness
+	// from one picture to the next. So the picture is enlarged first (RTX Video
+	// Super Resolution when it is there, the Lanczos filter otherwise) and the
+	// technology then runs at the picture's own size, over what was enlarged.
+	// config.enlargeBefore says what enlarges ("off": the technology, by itself).
+	const bool temporalMethod = method == "dlss" || method == "fsr" || method == "xess";
+	const bool enlargeFirst = temporalMethod && config.enlargeBefore != "off" && config.debugView.empty();
+	if(temporalMethod)
 	{
-		// Three seconds above the budget: this graphics card needs something
-		// lighter. First the fixed areas go back to the classic filter, then DLSS
-		// to its lighter model. Decided once per stream, and only for what was
-		// left on "automatic".
-		dlssSlowFrames_ = upscaleGpuMs_ - sharedMotionMs_ > kDlssSlowGpuMs ? dlssSlowFrames_ + 1 : 0;
-		if(dlssSlowFrames_ > 180)
+		// Three seconds above the budget: this graphics card is too slow for it.
+		// It is given up for the stream, and the application says so; what enlarges
+		// before it stays.
+		temporalSlowFrames_ = upscaleGpuMs_ - sharedMotionMs_ > TemporalBudgetMs() ? temporalSlowFrames_ + 1 : 0;
+		if(temporalSlowFrames_ > 180)
 		{
-			dlssSlowFrames_ = 0;
-			if(!dlssStillLight_ && config.dlssStill == "auto" && vsrSdkAvailable_)
-			{
-				dlssStillLight_ = true;
-				LogInfo("render", "DLSS with RTX VSR takes {:.1f} ms per frame on this graphics card: fixed areas use Lanczos", upscaleGpuMs_);
-			}
-			else if(dlssAutoModel_ == 'L' && config.dlssModel == "auto")
-			{
-				dlssAutoModel_ = 'M';
-				LogInfo("render", "DLSS model L takes {:.1f} ms per frame on this graphics card: using model M", upscaleGpuMs_);
-			}
+			temporalSlowFrames_ = 0;
+			temporalOff_ = true;
+			temporalSlowNotice_ = true;
+			LogWarn("render", "{} takes {:.1f} ms per picture on this graphics card: given up for this stream", method, upscaleGpuMs_ - sharedMotionMs_);
+			if(method == "dlss")
+				StopDlss();
+			else
+				StopModuleUpscaler();
+			method = EffectiveUpscaler(config, width, height, outWidth, outHeight);
+			if(method == "vsr_driver" && (!hardware || tenBit || sourceHdr_ || wide))
+				method = "lanczos";
+			effectiveUpscaler_ = method;
 		}
 	}
+	else
+		temporalSlowFrames_ = 0;
 
 	ShaderParams params{};
 	std::memcpy(params.yuvOffset, yuvOffset_, sizeof(params.yuvOffset));
@@ -2915,6 +3029,18 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 			lastMotionUs_ = 0;
 		}
 	}
+	// (decided again: the method may just have been given up above)
+	const bool temporalNow = method == "dlss" || method == "fsr" || method == "xess";
+	const bool moduleMethod = method == "fsr" || method == "xess" || method == "d3d12copy";
+	if(!moduleMethod && moduleInUse_)
+	{
+		StopModuleUpscaler();
+		if(fgFactor <= 1 && method != "dlss")
+		{
+			motion_.Release();
+			lastMotionUs_ = 0;
+		}
+	}
 	// The same for the driver's scaler: its views keep the decoder's surfaces alive
 	// (those of a decoder replaced since included, when decoding fell back to the
 	// CPU) and the picture it last wrote to.
@@ -2922,43 +3048,50 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		ReleaseVideoProcessor();
 	BeginGpuTimer();
 	bool upscaled = useNativeRgb;
-	// With DLSS, another method draws the picture first and DLSS is laid over it
-	// where it can be trusted (see MotionEstimator::Result::trust).
-	const bool wantHybrid = method == "dlss" && config.dlssStill != "off" && config.debugView.empty();
-	bool hybrid = false;
-	if(method == "dlss")
-	{
-		upscaled = RunDlss(config, width, height, outWidth, outHeight, wantHybrid);
-		if(!upscaled)
+	// One of the three technologies made for games: either it enlarges by itself,
+	// or (see above) another method does and it follows.
+	const bool follows = temporalNow && enlargeFirst;
+	const auto technologyFailed = [&] {
+		// Not again on every frame: the next best method takes over.
+		if(method == "dlss")
 		{
-			// Not again on every frame: the next best method takes over, starting
-			// with this very picture.
 			dlssFailed_ = true;
-			dlssFailedNotice_ = true;
 			StopDlss();
-			if(fgFactor <= 1)
-			{
-				motion_.Release(); // (nothing else works from it)
-				lastMotionUs_ = 0;
-			}
-			method = EffectiveUpscaler(config, width, height, outWidth, outHeight);
-			if(method == "vsr_driver")
-				method = "lanczos";
-			effectiveUpscaler_ = method;
-			LogWarn("render", "DLSS could not run; using {} instead", method);
 		}
 		else
-			hybrid = wantHybrid && dlssTrust_ != nullptr;
+		{
+			moduleFailed_ = true;
+			StopModuleUpscaler();
+		}
+		technologyFailedNotice_ = true;
+		if(fgFactor <= 1)
+		{
+			motion_.Release(); // (nothing else works from it)
+			lastMotionUs_ = 0;
+		}
+		const std::string asked = method;
+		method = EffectiveUpscaler(config, width, height, outWidth, outHeight);
+		if(method == "vsr_driver")
+			method = "lanczos";
+		effectiveUpscaler_ = method;
+		LogWarn("render", "{} could not run; using {} instead", asked, method);
+	};
+	if((temporalNow && !follows) || method == "d3d12copy")
+	{
+		upscaled = method == "dlss" ? RunDlss(config, width, height, outWidth, outHeight, frame->pts)
+				: RunModuleUpscaler(config, method, width, height, outWidth, outHeight, frame->pts);
+		if(!upscaled)
+			technologyFailed();
 	}
 
-	// What the stages below draw: the whole picture, or the one DLSS is laid over.
+	// What the stages below draw: the method itself, or what enlarges before the
+	// technology that follows.
 	std::string spatial = method;
-	if(hybrid)
+	if(follows)
 	{
-		upscaled = false;
 		const bool enlarging = outWidth > width || outHeight > height;
-		const bool vsr = config.dlssStill == "auto" && !dlssStillLight_ && vsrSdkAvailable_ && vsrUsable_ && !vsrSdkFailed_ && enlarging
-				&& outWidth <= 3840 && outHeight <= 2160;
+		const bool vsr = config.enlargeBefore == "auto" && vsrSdkAvailable_ && vsrUsable_ && !vsrSdkFailed_ && enlarging && outWidth <= 3840
+				&& outHeight <= 2160;
 		spatial = vsr ? "vsr_sdk" : enlarging ? "lanczos" : "bilinear";
 	}
 	if(spatial == "vsr_driver")
@@ -3024,26 +3157,27 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		else
 			RunPass(psBilinear_.get(), rgb_.resource.get(), nullptr, scaled_.view.get(), outWidth, outHeight, scale);
 	}
-	if(hybrid)
+	if(follows)
 	{
-		ShaderParams over{};
-		over.srcSize[0] = static_cast<float>(dlssTargetWidth_);
-		over.srcSize[1] = static_cast<float>(dlssTargetHeight_);
-		over.srcSize[2] = 1.0f / dlssTargetWidth_;
-		over.srcSize[3] = 1.0f / dlssTargetHeight_;
-		over.dstSize[0] = static_cast<float>(outWidth);
-		over.dstSize[1] = static_cast<float>(outHeight);
-		over.dstSize[2] = 1.0f / outWidth;
-		over.dstSize[3] = 1.0f / outHeight;
-		over.misc[2] = dlssTargetWidth_ == outWidth && dlssTargetHeight_ == outHeight ? 1.0f : 0.0f;
-		RunPass(psHybrid_.get(), dlssOutput_.resource.get(), dlssTrust_, scaled_.view.get(), outWidth, outHeight, over, nullptr, true);
-		upscalerStill_ = spatial;
+		// (a method that failed just above has already given way: `spatial` is what was drawn)
+		if(RunTemporalPass(config, method, width, height, outWidth, outHeight, frame->pts))
+			upscalerStill_ = spatial;
+		else
+		{
+			technologyFailed();
+			method = spatial;
+			effectiveUpscaler_ = method;
+			upscalerStill_.clear();
+		}
 	}
 	else
 	{
 		method = spatial;
 		effectiveUpscaler_ = method;
 		upscalerStill_.clear();
+		// (what the pass after the enlargement kept for itself)
+		temporal_ = {};
+		temporalMotion_ = {};
 	}
 
 	// ---- RTX Video HDR: the upscaled SDR picture becomes an HDR10 one
@@ -3458,7 +3592,7 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		// Switched off: give the memory back, the generator's surfaces included, and
 		// the motion estimator's unless DLSS still works from it.
 		frameGen_.Release();
-		if(!dlssInUse_)
+		if(!dlssInUse_ && !moduleInUse_)
 		{
 			motion_.Release();
 			lastMotionUs_ = 0;
@@ -3608,9 +3742,21 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	stats_.outputBits = wideOut ? 10 : 8;
 	stats_.rtxHdr = hdrMade;
 	stats_.upscaler = method;
-	stats_.upscalerModel = method == "dlss" ? upscalerModel_ : std::string();
-	stats_.upscalerStill = method == "dlss" ? upscalerStill_ : std::string();
+	stats_.upscalerModel = method == "dlss" || method == "fsr" || method == "xess" ? upscalerModel_ : std::string();
+	stats_.upscalerStill = method == "dlss" || method == "fsr" || method == "xess" ? upscalerStill_ : std::string();
 	stats_.upscalerActive = upscalerActive_;
+}
+
+std::string Renderer::FsrName() const
+{
+	std::lock_guard lock(stateMutex_);
+	return fsrName_;
+}
+
+std::string Renderer::XessName() const
+{
+	std::lock_guard lock(stateMutex_);
+	return xessName_;
 }
 
 // ---- DLSS
@@ -3621,7 +3767,6 @@ void Renderer::StopDlss()
 	motion_.Reset();
 	dlssInUse_ = false;
 	lastDlssFrameUs_ = 0;
-	dlssTrust_ = nullptr;
 	upscalerModel_.clear();
 	upscalerStill_.clear();
 }
@@ -3655,38 +3800,12 @@ bool Renderer::EnsureDlssDepth(int width, int height)
 	return true;
 }
 
-bool Renderer::RunDlss(const RenderConfig &config, int width, int height, int outWidth, int outHeight, bool separate)
+bool Renderer::RunDlss(const RenderConfig &config, int width, int height, int outWidth, int outHeight, int64_t picture)
 {
-	dlssTrust_ = nullptr;
-	if(!motion_.Ready() && !motion_.Init(device_->Device(), device_->Context()))
-		return false;
-
-	// After a pause, what arrives no longer follows from the last picture shown.
-	const int64_t now = NowUs();
-	float frameMs = 0.0f;
-	if(lastDlssFrameUs_ != 0)
-	{
-		frameMs = static_cast<float>(now - lastDlssFrameUs_) / 1000.0f;
-		if(frameMs > 250.0f)
-		{
-			motion_.Reset();
-			frameMs = 0.0f;
-		}
-	}
-	lastDlssFrameUs_ = now;
-
 	MotionEstimator::Result motion;
-	// (both sides of the motion when frame generation builds on this estimate too:
-	// four times the work, which is frame generation's, not DLSS's)
-	if(motionBothSides_)
-		BeginGpu(sharedMotionTimer_);
-	const bool estimated = motion_.Estimate(rgb_.resource.get(), width, height, motion, motionBothSides_);
-	if(motionBothSides_)
-		EndGpu(sharedMotionTimer_);
-	if(!estimated)
+	float frameMs = 0.0f;
+	if(!EstimateForUpscaler(width, height, picture, motion, frameMs))
 		return false;
-	motionThisFrame_ = true;
-	lastMotionUs_ = now;
 	if(motion.reset && config.motionStats)
 		LogInfo("motion", "new scene: the accumulated picture is dropped");
 
@@ -3744,7 +3863,7 @@ bool Renderer::RunDlss(const RenderConfig &config, int width, int height, int ou
 	}
 	const int targetWidth = Even(width * numerator / denominator);
 	const int targetHeight = Even(height * numerator / denominator);
-	const bool direct = !separate && targetWidth == outWidth && targetHeight == outHeight;
+	const bool direct = targetWidth == outWidth && targetHeight == outHeight;
 	if(!EnsureDlssDepth(width, height) || (!direct && !EnsureTarget(dlssOutput_, targetWidth, targetHeight, true, workFormat_)))
 		return false;
 
@@ -3752,9 +3871,8 @@ bool Renderer::RunDlss(const RenderConfig &config, int width, int height, int ou
 	// the "jitter" DLSS gets from a game, was tried: it helps a still picture a
 	// little and costs more than it brings as soon as something moves.)
 
-	// "auto": the model that forgives an imprecise motion best (L), unless this
-	// graphics card proved too slow for it during this stream.
-	char model = dlssAutoModel_;
+	// "auto": model M, the best picture for the least cost on a video (measured).
+	char model = 'M';
 	if(config.dlssModel == "k")
 		model = 'K';
 	else if(config.dlssModel == "l")
@@ -3778,11 +3896,8 @@ bool Renderer::RunDlss(const RenderConfig &config, int width, int height, int ou
 		return false;
 	dlssInUse_ = true;
 	upscalerModel_ = std::string(1, rtx_.DlssModel());
-	dlssTrust_ = motion.trust;
-	dlssTargetWidth_ = targetWidth;
-	dlssTargetHeight_ = targetHeight;
 
-	if(!direct && !separate)
+	if(!direct)
 	{
 		ShaderParams scale{};
 		scale.srcSize[0] = static_cast<float>(targetWidth);
@@ -3810,6 +3925,193 @@ bool Renderer::RunDlss(const RenderConfig &config, int width, int height, int ou
 		else
 			RunPass(psBicubic_.get(), dlssOutput_.resource.get(), nullptr, scaled_.view.get(), outWidth, outHeight, scale);
 	}
+	return true;
+}
+
+bool Renderer::EstimateForUpscaler(int width, int height, int64_t picture, MotionEstimator::Result &motion, float &frameMs)
+{
+	if(!motion_.Ready() && !motion_.Init(device_->Device(), device_->Context()))
+		return false;
+	// After a pause, what arrives no longer follows from the last picture shown.
+	const int64_t now = NowUs();
+	frameMs = 0.0f;
+	if(lastDlssFrameUs_ != 0)
+	{
+		frameMs = static_cast<float>(now - lastDlssFrameUs_) / 1000.0f;
+		if(frameMs > 250.0f)
+		{
+			motion_.Reset();
+			frameMs = 0.0f;
+		}
+	}
+	lastDlssFrameUs_ = now;
+	// (both sides of the motion when frame generation builds on this estimate too:
+	// four times the work, which is frame generation's, not the upscaler's)
+	if(motionBothSides_)
+		BeginGpu(sharedMotionTimer_);
+	const bool estimated = motion_.Estimate(rgb_.resource.get(), width, height, motion, motionBothSides_);
+	if(motionBothSides_)
+		EndGpu(sharedMotionTimer_);
+	if(!estimated)
+		return false;
+	motionThisFrame_ = true;
+	lastMotionUs_ = now;
+	// (development aid: the exact motion of a test scene instead of the estimate.
+	// When frame generation runs too, it does this itself and keeps the count.)
+	if(!OracleDir().empty() && picture >= 0 && !motionBothSides_)
+	{
+		LoadExactMotion(picture);
+		motion_.Refresh();
+		lastMotionPts_ = picture;
+	}
+	return true;
+}
+
+void Renderer::StopModuleUpscaler()
+{
+	// (the module goes with its upscaler: it is only kept while a stream uses it)
+	upscalers_.Shutdown();
+	if(!moduleInUse_)
+		return;
+	motion_.Reset();
+	moduleInUse_ = false;
+	lastDlssFrameUs_ = 0;
+	upscalerModel_.clear();
+}
+
+bool Renderer::StartModule()
+{
+	return upscalers_.Ready() || upscalers_.Init(device_->Device(), device_->Context());
+}
+
+bool Renderer::RunModuleUpscaler(const RenderConfig &config, const std::string &method, int width, int height, int outWidth, int outHeight,
+		int64_t picture)
+{
+	if(!StartModule())
+		return false;
+	MotionEstimator::Result motion;
+	float frameMs = 0.0f;
+	if(!EstimateForUpscaler(width, height, picture, motion, frameMs))
+		return false;
+	const Upscalers::Technology technology = method == "fsr" ? Upscalers::Fsr : method == "xess" ? Upscalers::Xess : Upscalers::Copy;
+	UpscalerFrame frame;
+	frame.technology = technology;
+	frame.color = rgb_.texture.get();
+	frame.motion = motion.texture;
+	frame.output = scaled_.texture.get();
+	frame.inWidth = width;
+	frame.inHeight = height;
+	frame.outWidth = outWidth;
+	frame.outHeight = outHeight;
+	frame.reset = motion.reset;
+	frame.frameMs = frameMs;
+	frame.generation = config.fsrVersion == "3" ? 3 : 0;
+	if(!upscalers_.Upscale(frame))
+		return false;
+	moduleInUse_ = true;
+	upscalerModel_ = upscalers_.Name(technology);
+	return true;
+}
+
+bool Renderer::RunTemporalPass(const RenderConfig &config, const std::string &method, int width, int height, int outWidth, int outHeight,
+		int64_t picture)
+{
+	// A window being resized: the technology would be rebuilt at every size it goes
+	// through (half a second each for some). It waits until the size has settled;
+	// the enlarged picture is shown as it is meanwhile.
+	const int64_t now = NowUs();
+	if(outWidth != temporalWidth_ || outHeight != temporalHeight_)
+	{
+		temporalWidth_ = outWidth;
+		temporalHeight_ = outHeight;
+		temporalSizeUs_ = now;
+	}
+	if(now - temporalSizeUs_ < kTemporalSettleUs)
+	{
+		temporalWaited_ = true;
+		// (the motion is not asked for meanwhile, and what it is estimated from may be
+		// shared with frame generation: it is not to be thrown away for this pause)
+		if(lastDlssFrameUs_ != 0)
+			lastDlssFrameUs_ = now;
+		return true;
+	}
+
+	MotionEstimator::Result motion;
+	float frameMs = 0.0f;
+	if(!EstimateForUpscaler(width, height, picture, motion, frameMs))
+		return false;
+	// The motion was estimated on the stream's picture: brought to the size of the
+	// enlarged one (its vectors keep their length: the technology is told the scale).
+	// (made like scaled_, which it changes places with below: neither is then made
+	// again for the next picture)
+	if(!EnsureTarget(temporal_, outWidth, outHeight, scaled_.unorderedAccess, workFormat_)
+			|| !EnsureTarget(temporalMotion_, outWidth, outHeight, false, DXGI_FORMAT_R16G16_FLOAT))
+		return false;
+	ShaderParams copy{};
+	copy.srcSize[0] = static_cast<float>(width);
+	copy.srcSize[1] = static_cast<float>(height);
+	copy.srcSize[2] = 1.0f / width;
+	copy.srcSize[3] = 1.0f / height;
+	copy.dstSize[0] = static_cast<float>(outWidth);
+	copy.dstSize[1] = static_cast<float>(outHeight);
+	copy.dstSize[2] = 1.0f / outWidth;
+	copy.dstSize[3] = 1.0f / outHeight;
+	RunPass(psBilinear_.get(), motion.view, nullptr, temporalMotion_.view.get(), outWidth, outHeight, copy);
+	const float scaleX = static_cast<float>(outWidth) / static_cast<float>(width);
+	const float scaleY = static_cast<float>(outHeight) / static_cast<float>(height);
+	// (what was shown while it waited is not what it remembers)
+	const bool reset = motion.reset || temporalWaited_;
+	temporalWaited_ = false;
+
+	if(method == "dlss")
+	{
+		if(!EnsureDlssDepth(outWidth, outHeight))
+			return false;
+		// "auto": model M, the best picture for the least cost on a video (measured).
+		char model = 'M';
+		if(config.dlssModel == "k")
+			model = 'K';
+		else if(config.dlssModel == "l")
+			model = 'L';
+		DlssFrame frame;
+		frame.color = scaled_.texture.get();
+		frame.motion = temporalMotion_.texture.get();
+		frame.depth = dlssDepth_.get();
+		frame.output = temporal_.texture.get();
+		frame.inWidth = frame.outWidth = outWidth;
+		frame.inHeight = frame.outHeight = outHeight;
+		frame.model = model;
+		frame.reset = reset;
+		frame.frameMs = frameMs;
+		frame.motionScaleX = scaleX;
+		frame.motionScaleY = scaleY;
+		if(!rtx_.Dlss(frame))
+			return false;
+		dlssInUse_ = true;
+		upscalerModel_ = std::string(1, rtx_.DlssModel());
+	}
+	else
+	{
+		const Upscalers::Technology technology = method == "fsr" ? Upscalers::Fsr : Upscalers::Xess;
+		UpscalerFrame frame;
+		frame.technology = technology;
+		frame.color = scaled_.texture.get();
+		frame.motion = temporalMotion_.texture.get();
+		frame.output = temporal_.texture.get();
+		frame.inWidth = frame.outWidth = outWidth;
+		frame.inHeight = frame.outHeight = outHeight;
+		frame.reset = reset;
+		frame.frameMs = frameMs;
+		frame.generation = config.fsrVersion == "3" ? 3 : 0;
+		frame.motionScaleX = scaleX;
+		frame.motionScaleY = scaleY;
+		if(!StartModule() || !upscalers_.Upscale(frame))
+			return false;
+		moduleInUse_ = true;
+		upscalerModel_ = upscalers_.Name(technology);
+	}
+	// What the technology wrote is the picture from here on.
+	std::swap(scaled_, temporal_);
 	return true;
 }
 

@@ -2,11 +2,12 @@
 setlocal EnableExtensions EnableDelayedExpansion
 set "PSR_CHECK="
 set "PSR_NO_PAUSE="
-set "PSR_NO_NVIDIA="
+set "PSR_NO_TECH="
 for %%A in (%*) do (
     if /I "%%~A"=="--check" set "PSR_CHECK=1"
     if /I "%%~A"=="--sans-pause" set "PSR_NO_PAUSE=1"
-    if /I "%%~A"=="--sans-nvidia" set "PSR_NO_NVIDIA=1"
+    if /I "%%~A"=="--sans-technos" set "PSR_NO_TECH=1"
+    if /I "%%~A"=="--sans-nvidia" set "PSR_NO_TECH=1"
 )
 if defined PSR_CHECK set "PSR_NO_PAUSE=1"
 REM Relance sous cmd /k si double-clic (evite la fermeture instantanee en cas d'erreur)
@@ -18,15 +19,20 @@ if not defined PSR_NO_PAUSE if not defined _PSR_BUILD_NESTED (
 )
 cd /d "%~dp0"
 chcp 65001 >nul
-REM Script pour creer l'installeur complet de Distalink
+REM Script pour creer l'installeur de Distalink : un seul fichier, avec le programme
+REM et, en composants facultatifs, les technologies de NVIDIA (DLSS, RTX Video),
+REM d'AMD (FSR) et d'Intel (XeSS) dont les kits sont dans third_party. Ces
+REM technologies ne font pas partie du code source : chacune reste sous la licence
+REM de son editeur, dans son propre dossier a cote du programme.
 REM Etape 1: Compile l'application (coeur protocole avec GCC, programme avec MSVC)
 REM Etape 2: Cree l'installeur avec Inno Setup
 REM
 REM Options:
-REM   --check        verifie les outils et les fichiers, sans rien compiler ni copier
-REM   --sans-pause   n'attend aucune touche et n'ouvre pas de dossier (automatisation)
-REM   --sans-nvidia  version sans aucun code NVIDIA, la seule qui puisse etre
-REM                  redistribuee : c'est ainsi que sont faites les versions publiees
+REM   --check         verifie les outils et les fichiers, sans rien compiler ni copier
+REM   --sans-pause    n'attend aucune touche et n'ouvre pas de dossier (automatisation)
+REM   --sans-technos  le programme seul, tel que le donne le code source : ni NVIDIA,
+REM                   ni FSR, ni XeSS, meme quand leurs kits sont la
+REM                   (--sans-nvidia, l'ancien nom de cette option, fait de meme)
 
 echo ======================================================================
 echo   CREATION DE L'INSTALLEUR DISTALINK
@@ -131,7 +137,7 @@ echo [OK] git trouve
 REM ======================================================================
 REM SOURCES ET DOSSIERS
 REM ======================================================================
-for %%F in (app\CMakeLists.txt core\CMakeLists.txt scripts\build.ps1 scripts\build-core.ps1 scripts\build-app.ps1 scripts\fetch-deps.ps1 installer\installer.iss installer\AVANT_INSTALLATION.txt installer\BEFORE_INSTALLING.txt installer\module_nvidia.iss installer\MODULE_AVANT_INSTALLATION.txt installer\MODULE_BEFORE_INSTALLING.txt nvidia\LICENSE.txt app\res\Distalink.ico ui\index.html ui\data\settings.schema.json LICENSE) do if not exist "%%F" (
+for %%F in (app\CMakeLists.txt core\CMakeLists.txt scripts\build.ps1 scripts\build-core.ps1 scripts\build-app.ps1 scripts\fetch-deps.ps1 scripts\stage-installer.ps1 installer\installer.iss installer\AVANT_INSTALLATION.txt installer\BEFORE_INSTALLING.txt installer\LICENCES_EN_TETE.txt installer\LICENSES_HEADER.txt nvidia\LICENSE.txt upscalers\LICENSE.txt app\res\Distalink.ico ui\index.html ui\data\settings.schema.json LICENSE) do if not exist "%%F" (
     echo ======================================================================
     echo   ERREUR: fichier du projet introuvable: %%F
     echo ======================================================================
@@ -207,8 +213,8 @@ echo Les suivantes prennent une a deux minutes.
 echo.
 >>"%LOG%" echo [%TIME%] Etape 1: compilation (scripts\build.ps1)
 set "PSR_BUILD_ARGS="
-if defined PSR_NO_NVIDIA set "PSR_BUILD_ARGS=-NoNvidia"
-if defined PSR_NO_NVIDIA >>"%LOG%" echo Option --sans-nvidia : version sans code NVIDIA
+if defined PSR_NO_TECH set "PSR_BUILD_ARGS=-NoNvidia -NoUpscalers"
+if defined PSR_NO_TECH >>"%LOG%" echo Option --sans-technos : le programme seul, sans NVIDIA, FSR ni XeSS
 
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\build.ps1" %PSR_BUILD_ARGS%
 if errorlevel 1 (
@@ -239,36 +245,49 @@ if defined MISSING (
     exit /b 1
 )
 REM Pas de bloc entre parentheses ici : une parenthese dans un message le fermerait.
-set "PSR_MODULE="
-if exist "%~dp0dist\Distalink\nvidia\distalink_nvidia.dll" set "PSR_MODULE=1"
-if not defined PSR_NO_NVIDIA goto :nvidia_check
-if defined PSR_MODULE goto :nvidia_leak
-if exist "%~dp0dist\Distalink\nvidia" goto :nvidia_leak
-if exist "%~dp0dist\Distalink\nvngx_*.dll" goto :nvidia_leak
-echo [OK] Version sans code NVIDIA : elle peut etre redistribuee.
->>"%LOG%" echo Version sans code NVIDIA : redistribuable
-goto :nvidia_done
-:nvidia_leak
->>"%LOG%" echo [%TIME%] ECHEC: composants NVIDIA presents malgre --sans-nvidia
+set "PSR_NVIDIA="
+set "PSR_UPSCALERS="
+if exist "%~dp0dist\Distalink\nvidia\distalink_nvidia.dll" set "PSR_NVIDIA=1"
+if exist "%~dp0dist\Distalink\upscalers\distalink_upscalers.dll" set "PSR_UPSCALERS=1"
+if not defined PSR_NO_TECH goto :tech_check
+if defined PSR_NVIDIA goto :tech_leak
+if defined PSR_UPSCALERS goto :tech_leak
+if exist "%~dp0dist\Distalink\nvidia" goto :tech_leak
+if exist "%~dp0dist\Distalink\upscalers" goto :tech_leak
+if exist "%~dp0dist\Distalink\nvngx_*.dll" goto :tech_leak
+echo [OK] Le programme seul : aucune technologie de NVIDIA, d'AMD ou d'Intel.
+>>"%LOG%" echo Le programme seul, sans NVIDIA, FSR ni XeSS
+goto :tech_done
+:tech_leak
+>>"%LOG%" echo [%TIME%] ECHEC: technologies presentes malgre --sans-technos
 echo ======================================================================
-echo   ERREUR: des composants NVIDIA sont dans dist\Distalink alors que
-echo   --sans-nvidia est demande. L'installeur n'est pas cree.
+echo   ERREUR: des composants de NVIDIA, d'AMD ou d'Intel sont dans
+echo   dist\Distalink alors que --sans-technos est demande.
+echo   L'installeur n'est pas cree.
 echo ======================================================================
 call :pause_if
 exit /b 1
-:nvidia_check
-if defined PSR_MODULE goto :nvidia_present
-echo [INFO] Module NVIDIA absent : RTX Video Super Resolution passera par
-echo        le pilote seulement, sans mode DLSS. Voir third_party\nvidia\LISEZMOI.txt
+:tech_check
+if defined PSR_NVIDIA goto :nvidia_present
+echo [INFO] Technologies NVIDIA absentes : RTX Video Super Resolution passera par
+echo        le pilote seulement, sans DLSS. Voir third_party\nvidia\LISEZMOI.txt
+>>"%LOG%" echo Technologies NVIDIA absentes
 goto :nvidia_done
 :nvidia_present
 if exist "%~dp0dist\Distalink\nvidia\nvngx_vsr.dll" echo [OK] RTX Video Super Resolution inclus : nvidia\nvngx_vsr.dll
 if exist "%~dp0dist\Distalink\nvidia\nvngx_truehdr.dll" echo [OK] RTX Video HDR inclus : nvidia\nvngx_truehdr.dll
 if exist "%~dp0dist\Distalink\nvidia\nvngx_dlss.dll" echo [OK] DLSS inclus : nvidia\nvngx_dlss.dll
-echo      Installeur complet pour usage personnel, a ne pas redistribuer tel quel.
-echo      Le module NVIDIA est aussi fabrique seul, pour etre publie a part.
->>"%LOG%" echo Module NVIDIA inclus : usage personnel. Module seul fabrique aussi.
+>>"%LOG%" echo Technologies NVIDIA incluses
 :nvidia_done
+if defined PSR_UPSCALERS goto :upscalers_present
+echo [INFO] FSR et XeSS absents. Voir third_party\upscalers\LISEZMOI.txt
+>>"%LOG%" echo FSR et XeSS absents
+goto :tech_done
+:upscalers_present
+if exist "%~dp0dist\Distalink\upscalers\amd_fidelityfx_upscaler_dx12.dll" echo [OK] AMD FSR inclus : upscalers\amd_fidelityfx_upscaler_dx12.dll
+if exist "%~dp0dist\Distalink\upscalers\libxess.dll" echo [OK] Intel XeSS inclus : upscalers\libxess.dll
+>>"%LOG%" echo FSR et / ou XeSS inclus
+:tech_done
 echo.
 
 REM ======================================================================
@@ -312,24 +331,21 @@ if !ERRORLEVEL! GEQ 8 (
     exit /b 1
 )
 
-REM Fichiers Inno Setup : recopies en UTF-8 avec marque d'ordre des octets, pour
-REM que les accents des textes arrivent intacts quel que soit l'editeur utilise.
-set "PSR_INSTALLER_SRC=%~dp0installer"
-set "PSR_INSTALLER_DST=%STAGE%"
-powershell.exe -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; $bom = New-Object System.Text.UTF8Encoding $true; foreach ($name in 'installer.iss','AVANT_INSTALLATION.txt','BEFORE_INSTALLING.txt') { $text = [IO.File]::ReadAllText((Join-Path $env:PSR_INSTALLER_SRC $name), [Text.Encoding]::UTF8); [IO.File]::WriteAllText((Join-Path $env:PSR_INSTALLER_DST $name), $text, $bom) }"
-if errorlevel 1 (
-    echo ERREUR: copie des fichiers Inno Setup impossible.
-    call :pause_if
-    exit /b 1
-)
+REM Le script Inno Setup, ses textes (en UTF-8 avec marque d'ordre des octets, pour
+REM que les accents arrivent intacts), la page des licences des technologies
+REM presentes et version.iss, qui dit lesquelles : scripts\stage-installer.ps1.
 copy /y "%~dp0app\res\Distalink.ico" "%STAGE%\" >nul
 if errorlevel 1 (
     echo ERREUR: copie de l'icone impossible.
     call :pause_if
     exit /b 1
 )
->"%STAGE%\version.iss" echo #define MyAppVersion "%APP_VERSION%"
->>"%STAGE%\version.iss" echo #define MyAppVersion4 "%APP_VERSION_4%"
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0scripts\stage-installer.ps1" -Stage "%STAGE%" -Version "%APP_VERSION%" -Version4 "%APP_VERSION_4%"
+if errorlevel 1 (
+    echo ERREUR: preparation des fichiers Inno Setup impossible.
+    call :pause_if
+    exit /b 1
+)
 
 REM Creer le dossier de sortie dans le dossier du projet
 if not exist "%~dp0installer_output" mkdir "%~dp0installer_output"
@@ -361,50 +377,6 @@ if errorlevel 1 (
 for %%S in ("%~dp0installer_output\Distalink_Setup.exe") do set "SETUP_SIZE=%%~zS"
 >>"%LOG%" echo [%TIME%] Installeur cree: installer_output\Distalink_Setup.exe (%SETUP_SIZE% octets)
 
-REM ======================================================================
-REM ETAPE 3: le module NVIDIA seul. Il contient du code NVIDIA, qui n'est pas
-REM libre : il se publie a part de Distalink, avec sa propre licence.
-REM ======================================================================
-set "MODULE_SIZE="
-if not defined PSR_MODULE goto :module_done
-echo.
-echo ======================================================================
-echo   ETAPE 3: Installeur du module NVIDIA, a publier a part
-echo ======================================================================
-echo.
->>"%LOG%" echo [%TIME%] Etape 3: installeur du module NVIDIA
-set "MSTAGE=%STAGE%\module"
-mkdir "%MSTAGE%\installer_output"
-if errorlevel 1 goto :module_failed
-robocopy "%~dp0dist\Distalink\nvidia" "%MSTAGE%\nvidia" /MIR /XF *.pdb /NFL /NDL /NJH /NJS /NP >nul
-if !ERRORLEVEL! GEQ 8 goto :module_failed
-REM Textes recopies en UTF-8 avec marque d'ordre des octets ; la page de licence
-REM reunit la licence du module et celle de NVIDIA.
-set "PSR_INSTALLER_DST=%MSTAGE%"
-set "PSR_MODULE_SRC=%~dp0dist\Distalink\nvidia"
-powershell.exe -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; $bom = New-Object System.Text.UTF8Encoding $true; foreach ($name in 'module_nvidia.iss','MODULE_AVANT_INSTALLATION.txt','MODULE_BEFORE_INSTALLING.txt') { $text = [IO.File]::ReadAllText((Join-Path $env:PSR_INSTALLER_SRC $name), [Text.Encoding]::UTF8); [IO.File]::WriteAllText((Join-Path $env:PSR_INSTALLER_DST $name), $text, $bom) }; $nl = [Environment]::NewLine; $license = [IO.File]::ReadAllText((Join-Path $env:PSR_MODULE_SRC 'LICENSE.txt'), [Text.Encoding]::UTF8); $nvidia = Join-Path $env:PSR_MODULE_SRC 'NVIDIA-RTX-SDKs-LICENSE.txt'; if (Test-Path $nvidia) { $license += $nl + $nl + ('=' * 70) + $nl + $nl + [IO.File]::ReadAllText($nvidia, [Text.Encoding]::UTF8) }; [IO.File]::WriteAllText((Join-Path $env:PSR_INSTALLER_DST 'MODULE_LICENSE.txt'), $license, $bom)"
-if errorlevel 1 goto :module_failed
-copy /y "%~dp0app\res\Distalink.ico" "%MSTAGE%\" >nul
-if errorlevel 1 goto :module_failed
-copy /y "%STAGE%\version.iss" "%MSTAGE%\" >nul
-if errorlevel 1 goto :module_failed
-echo Compilation de l'installeur du module avec Inno Setup...
-"%ISCC_PATH%" "%MSTAGE%\module_nvidia.iss"
-if errorlevel 1 goto :module_failed
-copy /y "%MSTAGE%\installer_output\Distalink_Module_NVIDIA_Setup.exe" "%~dp0installer_output\" >nul
-if errorlevel 1 goto :module_failed
-for %%S in ("%~dp0installer_output\Distalink_Module_NVIDIA_Setup.exe") do set "MODULE_SIZE=%%~zS"
->>"%LOG%" echo [%TIME%] Module NVIDIA cree: installer_output\Distalink_Module_NVIDIA_Setup.exe (%MODULE_SIZE% octets)
-goto :module_done
-:module_failed
->>"%LOG%" echo [%TIME%] ECHEC de l'installeur du module NVIDIA
-echo ======================================================================
-echo   ERREUR: l'installeur du module NVIDIA n'a pas pu etre cree
-echo ======================================================================
-call :pause_if
-exit /b 1
-:module_done
-
 echo.
 echo ======================================================================
 echo   SUCCES : INSTALLEUR CREE
@@ -413,7 +385,6 @@ echo.
 echo Votre installeur est pret:
 echo.
 echo   installer_output\Distalink_Setup.exe   (%SETUP_SIZE% octets, version %APP_VERSION%)
-if defined MODULE_SIZE echo   installer_output\Distalink_Module_NVIDIA_Setup.exe   (%MODULE_SIZE% octets, module seul, a publier a part)
 echo.
 echo Journal: build_logs\creer_installeur_%STAMP%.log
 echo.

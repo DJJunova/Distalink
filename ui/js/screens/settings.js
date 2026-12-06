@@ -111,7 +111,7 @@ export function Settings({ route }) {
 
   const tokens = fold(query).split(/\s+/).filter(Boolean);
   const searching = tokens.length > 0;
-  const inspectGraphics = system.gpu.rtxPending && (searching || section.id === 'image' ||
+  const inspectGraphics = (system.gpu.rtxPending || system.gpu.upscalersPending) && (searching || section.id === 'image' ||
     (overview && ['vsr_sdk', 'dlss'].includes(settings['image.upscaler'])));
   useEffect(() => {
     if (inspectGraphics) run('system.probeGraphics');

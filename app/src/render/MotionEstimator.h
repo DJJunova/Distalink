@@ -142,6 +142,9 @@ public:
 	/// Development aid: replaces the last result by the same motion everywhere
 	/// (to see what the upscaler does when handed the exact motion of a test clip).
 	void Overwrite(float x, float y);
+	/// Development aid: draws the result again from the field, after WriteField
+	/// replaced it (the exact motion of a test scene handed to the upscaler).
+	void Refresh();
 	/// Development aid: reads the last motion field back (slow, blocks the GPU).
 	bool Summarize(Summary &summary);
 	/// Development aids: the last field (see Field::flow) as pairs of floats, row

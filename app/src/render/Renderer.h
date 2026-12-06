@@ -4,6 +4,7 @@
 #include "render/FrameGen.h"
 #include "render/MotionEstimator.h"
 #include "render/RtxVideo.h"
+#include "render/Upscalers.h"
 
 #include <windows.h>
 
@@ -29,12 +30,14 @@ class D3DDevice;
 /// Everything about the picture that can change while a stream is running.
 struct RenderConfig
 {
-	std::string upscaler = "auto"; // auto, vsr_sdk, vsr_driver, dlss, sharp, lanczos, bicubic, bilinear, nearest
+	std::string upscaler = "auto"; // auto, vsr_sdk, vsr_driver, dlss, fsr, xess, sharp, lanczos, bicubic, bilinear, nearest
 	int vsrQuality = 4;            // RTX Video SDK: 1 (light) .. 4 (ultra)
 	std::string dlssModel = "auto"; // auto, k (DLSS 4), m, l (DLSS 4.5)
-	/// With DLSS, what is shown where nothing moves or where the motion is
-	/// unsure: auto (RTX VSR when possible, else Lanczos), lanczos, off (DLSS everywhere).
-	std::string dlssStill = "auto";
+	std::string fsrVersion = "auto"; // auto (what the card offers: FSR 4 on Radeon), 3 (FSR 3.1)
+	/// With DLSS, FSR or XeSS, what enlarges the picture before the technology
+	/// steadies it: auto (RTX VSR when possible, else Lanczos), lanczos, off (nothing:
+	/// the technology enlarges by itself).
+	std::string enlargeBefore = "auto";
 	int sharpen = 0;               // 0..100
 	std::string scaling = "fit";   // fit, fill, stretch
 	int brightness = 0;            // -50..50
@@ -176,15 +179,29 @@ public:
 	bool VsrDriverAvailable() const { return vsrDriverAvailable_; }
 	/// RTX Video Super Resolution through the RTX Video SDK (direct control).
 	bool VsrSdkAvailable() const { return vsrSdkAvailable_; }
+	/// NVIDIA's technologies / those of the Direct3D 12 module (FSR, XeSS) have not
+	/// been looked for yet: each set is loaded the first time something needs it.
 	bool RtxPending() const { return rtxPending_; }
+	bool UpscalersPending() const { return upscalersPending_; }
+	/// Looks for all of them (the settings show what this graphics card can do).
 	void RequestRtxCapabilities();
+	/// Looks for those the stream's settings call for. true: there was something to
+	/// look for, and the capabilities-changed callback follows.
 	bool RequestStreamGraphics();
 	/// Set once when "auto" gave up on the driver's VSR because it was not applied.
 	bool TakeVsrInactiveNotice() { return vsrInactiveNotice_.exchange(false); }
 	/// DLSS Super Resolution through the DLSS SDK, fed with estimated motion.
 	bool DlssAvailable() const { return dlssAvailable_; }
-	/// Set once when DLSS was asked for and could not run: another method took over.
-	bool TakeDlssFailedNotice() { return dlssFailedNotice_.exchange(false); }
+	/// AMD FSR and Intel XeSS, by the optional Direct3D 12 module (see UpscalersPending).
+	bool FsrAvailable() const { return fsrAvailable_; }
+	bool XessAvailable() const { return xessAvailable_; }
+	/// DLSS, FSR or XeSS could not run with this stream / proved too slow for this
+	/// graphics card: another method took over, and the user should be told once.
+	bool TakeTechnologyFailedNotice() { return technologyFailedNotice_.exchange(false); }
+	bool TakeTemporalSlowNotice() { return temporalSlowNotice_.exchange(false); }
+	/// "FSR 3.1.6", "XeSS 2.0.2": what the module's technologies are on this card ("" when absent).
+	std::string FsrName() const;
+	std::string XessName() const;
 	/// RTX Video HDR (SDR to HDR) through the RTX Video SDK.
 	bool RtxHdrAvailable() const { return rtxHdrAvailable_; }
 	/// Set once when HDR output was wanted and the display path refused it: the
@@ -336,9 +353,25 @@ private:
 	void ReleaseVideoProcessor();
 
 	// DLSS, with the motion between pictures estimated here.
-	/// separate: leave the DLSS picture in dlssOutput_ (it will be laid over
-	/// another one) instead of producing the final picture in scaled_.
-	bool RunDlss(const RenderConfig &config, int width, int height, int outWidth, int outHeight, bool separate);
+	/// DLSS enlarging the stream's picture by itself. picture: the number a test
+	/// playback gave this picture (-1: none), for the exact motion of a test scene
+	/// (see LoadExactMotion).
+	bool RunDlss(const RenderConfig &config, int width, int height, int outWidth, int outHeight, int64_t picture);
+	/// The motion between the last picture and this one, for an upscaler that gathers
+	/// pictures over time (DLSS, FSR, XeSS). picture: the number a test playback gave
+	/// this picture (-1: none), for the exact motion of a test scene. frameMs: time
+	/// since the last picture it was called for, 0 when unknown.
+	bool EstimateForUpscaler(int width, int height, int64_t picture, MotionEstimator::Result &motion, float &frameMs);
+	/// FSR or XeSS, by the optional module: rgb_ enlarged into scaled_.
+	bool RunModuleUpscaler(const RenderConfig &config, const std::string &method, int width, int height, int outWidth, int outHeight,
+			int64_t picture);
+	void StopModuleUpscaler();
+	/// The module of FSR and XeSS, started for the stream that uses it (it is not kept otherwise).
+	bool StartModule();
+	/// DLSS, FSR or XeSS at the picture's own size, over what another method has
+	/// just enlarged into scaled_ (which then holds the result).
+	bool RunTemporalPass(const RenderConfig &config, const std::string &method, int width, int height, int outWidth, int outHeight,
+			int64_t picture);
 	bool EnsureDlssDepth(int width, int height);
 	void StopDlss();
 
@@ -422,7 +455,6 @@ private:
 	wil::com_ptr<ID3D11PixelShader> psBicubic_;
 	wil::com_ptr<ID3D11PixelShader> psLanczos_;
 	wil::com_ptr<ID3D11PixelShader> psFinal_;
-	wil::com_ptr<ID3D11PixelShader> psHybrid_;
 	wil::com_ptr<ID3D11PixelShader> psLumaReduce_;
 	wil::com_ptr<ID3D11PixelShader> psLumaChange_;
 	wil::com_ptr<ID3D11SamplerState> samplerLinear_;
@@ -505,6 +537,19 @@ private:
 	double vsrGpuMsSum_ = 0;
 	std::atomic<bool> vsrInactiveNotice_{ false };
 
+	// The upscalers of the optional Direct3D 12 module (FSR, XeSS), on any graphics
+	// card: looked for the first time a stream or the settings need to know, then
+	// started only for the streams that use them.
+	Upscalers upscalers_;
+	std::atomic<bool> upscalersPending_{ false };
+	std::atomic<bool> upscalersRequested_{ false };
+	std::string fsrName_, xessName_; // (stateMutex_)
+	std::atomic<bool> fsrAvailable_{ false };
+	std::atomic<bool> xessAvailable_{ false };
+	std::atomic<bool> copyAvailable_{ false };
+	bool moduleFailed_ = false; // one of them failed during this stream: not tried again
+	bool moduleInUse_ = false;
+
 	// RTX Video SDK (NGX)
 	RtxVideo rtx_;
 	std::wstring rtxDataDir_;
@@ -516,18 +561,20 @@ private:
 	// DLSS
 	MotionEstimator motion_;
 	Target dlssOutput_; // when DLSS works at another size than the output
-	char dlssAutoModel_ = 'L'; // what "auto" stands for during this stream
-	bool dlssStillLight_ = false; // this card is too slow for RTX VSR on top of DLSS
-	int dlssSlowFrames_ = 0;
-	ID3D11ShaderResourceView *dlssTrust_ = nullptr; // this frame's, owned by motion_
-	int dlssTargetWidth_ = 0;
-	int dlssTargetHeight_ = 0;
+	Target temporal_;       // what DLSS, FSR or XeSS writes when it follows the enlargement (then swapped with scaled_)
+	Target temporalMotion_; // the motion at the size of the enlarged picture
+	bool temporalOff_ = false; // too slow on this card during this stream: given up
+	int temporalSlowFrames_ = 0;
+	int temporalWidth_ = 0, temporalHeight_ = 0; // the size it last saw, and since when
+	int64_t temporalSizeUs_ = 0;
+	bool temporalWaited_ = false; // it sat a size change out: what it remembers is stale
 	std::string upscalerStill_;
 	wil::com_ptr<ID3D11Texture2D> dlssDepth_;
 	int dlssDepthWidth_ = 0;
 	int dlssDepthHeight_ = 0;
 	std::atomic<bool> dlssAvailable_{ false };
-	std::atomic<bool> dlssFailedNotice_{ false };
+	std::atomic<bool> technologyFailedNotice_{ false };
+	std::atomic<bool> temporalSlowNotice_{ false };
 	bool dlssFailed_ = false;
 	bool dlssInUse_ = false;
 	int64_t lastDlssFrameUs_ = 0;

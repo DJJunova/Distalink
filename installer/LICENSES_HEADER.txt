@@ -1,0 +1,7 @@
+Licences of the technologies of NVIDIA, AMD and Intel
+
+Distalink itself is free software, distributed under the GNU Affero General Public License version 3: its text is installed with it (LICENSE.txt) and its source code is published at https://github.com/DJJunova/Distalink.
+
+This installer also contains optional components that are not free software: NVIDIA's DLSS, RTX Video Super Resolution and RTX Video HDR, AMD's FSR, Intel's XeSS. They are works separate from Distalink. Each stays under its maker's licence, reproduced below, is installed in its own folder ("nvidia", "upscalers") and can be unticked on the next step: Distalink works without them. Distalink's source code does not contain them.
+
+By going on, you accept these licences for the components you install. In particular, these components may not be decompiled, disassembled, modified, or redistributed on their own.

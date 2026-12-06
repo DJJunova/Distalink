@@ -88,9 +88,10 @@ export function missingCapability(system, needs) {
   return null;
 }
 
-/** NVIDIA SDK capabilities arrive after the native probe completes. */
+/** The capabilities of NVIDIA's SDKs, and those of FSR and XeSS, arrive after the native probe completes. */
 export function capabilityPending(system, path) {
-  return system?.gpu?.rtxPending === true && ['gpu.vsrSdk', 'gpu.dlss', 'gpu.rtxHdr'].includes(path);
+  if (system?.gpu?.rtxPending === true && ['gpu.vsrSdk', 'gpu.dlss', 'gpu.rtxHdr'].includes(path)) return true;
+  return system?.gpu?.upscalersPending === true && ['gpu.fsr', 'gpu.xess'].includes(path);
 }
 
 /** The entries of a `requires` (of an item or of an option) the current values do not meet. */

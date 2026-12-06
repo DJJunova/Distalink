@@ -10,12 +10,13 @@ function at(daysAgo, hour, minute) {
 }
 
 export const GPU_PRESETS = {
-  // An RTX card without the NVIDIA module (the published installer alone): the driver's super resolution only.
-  nvidia: { name: 'NVIDIA GeForce RTX 4070', vendor: 'nvidia', vsrDriver: true, vsrSdk: false, rtxHdr: false, dlss: false, nvidiaModule: 'missing', hevc: true, hevc10: true },
-  // With the NVIDIA module: RTX VSR driven directly, RTX Video HDR, DLSS.
-  'nvidia-sdk': { name: 'NVIDIA GeForce RTX 5080', vendor: 'nvidia', vsrDriver: true, vsrSdk: true, rtxHdr: true, dlss: true, nvidiaModule: 'installed', hevc: true, hevc10: true },
-  amd: { name: 'AMD Radeon RX 7800 XT', vendor: 'amd', vsrDriver: false, vsrSdk: false, rtxHdr: false, dlss: false, nvidiaModule: 'missing', hevc: true, hevc10: true },
-  intel: { name: 'Intel UHD Graphics 770', vendor: 'intel', vsrDriver: false, vsrSdk: false, rtxHdr: false, dlss: false, nvidiaModule: 'missing', hevc: true, hevc10: false },
+  // An RTX card with a copy that has none of the technologies (built from the sources without
+  // their kits): the driver's super resolution only.
+  nvidia: { name: 'NVIDIA GeForce RTX 4070', vendor: 'nvidia', vsrDriver: true, vsrSdk: false, rtxHdr: false, dlss: false, nvidiaModule: 'missing', fsr: false, xess: false, upscalersModule: 'missing', hevc: true, hevc10: true },
+  // The published application: RTX VSR driven directly, RTX Video HDR, DLSS, FSR, XeSS.
+  'nvidia-sdk': { name: 'NVIDIA GeForce RTX 5080', vendor: 'nvidia', vsrDriver: true, vsrSdk: true, rtxHdr: true, dlss: true, nvidiaModule: 'installed', fsr: true, xess: true, fsrName: 'FSR 3.1.6', xessName: 'XeSS 2.0.2', upscalersModule: 'installed', hevc: true, hevc10: true },
+  amd: { name: 'AMD Radeon RX 7800 XT', vendor: 'amd', vsrDriver: false, vsrSdk: false, rtxHdr: false, dlss: false, nvidiaModule: 'missing', fsr: true, xess: true, fsrName: 'FSR 4.1.2', xessName: 'XeSS 2.0.2', upscalersModule: 'installed', hevc: true, hevc10: true },
+  intel: { name: 'Intel UHD Graphics 770', vendor: 'intel', vsrDriver: false, vsrSdk: false, rtxHdr: false, dlss: false, nvidiaModule: 'missing', fsr: true, xess: true, fsrName: 'FSR 3.1.6', xessName: 'XeSS 2.0.2', upscalersModule: 'installed', hevc: true, hevc10: false },
 };
 
 export function seedSystem(gpu = 'nvidia') {
