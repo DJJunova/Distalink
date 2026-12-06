@@ -74,7 +74,21 @@ Requirements: 64-bit Windows 10 (1809 or later) or Windows 11, the Microsoft Edg
 
 ## About 4K
 
-Neither a PlayStation nor an Xbox sends more than 1080p over remote play, whatever the application. Distalink asks for 1080p at the highest bitrate and enlarges it on your PC; it always shows the resolution it really receives. What each method costs per picture, from 1080p to 4K on an RTX 5080: Lanczos 0.11 ms, DLSS (model L) 2.5 to 3.5 ms, RTX Video Super Resolution (quality 4) 3.4 ms. Measurements and their limits, method by method, are in the [French README](README.fr.md#à-propos-de-la-4k).
+Neither a PlayStation nor an Xbox sends more than 1080p over remote play, whatever the application. Distalink asks for 1080p at the highest bitrate and enlarges it on your PC; it always shows the resolution it really receives.
+
+DLSS, FSR and XeSS are made for games: they assemble pictures a game shifts by a fraction of a pixel every time, with their exact motion and depth. A video stream has none of that, so Distalink enlarges the picture first (RTX Video Super Resolution when it is there, the Lanczos filter otherwise), then hands it to the chosen technology at its own size, to steady it from one picture to the next. Measured on a game-like test scene whose exact picture is known at every instant (960 x 540, HEVC at 8 Mb/s, enlarged to 1080p; RTX 5080, DLSS 4.5, FSR 3.1.6, XeSS 2.0.2):
+
+| Method | Fidelity (PSNR) | Share of the picture visibly wrong | Detail kept | Cost from 1080p to 4K |
+| --- | --- | --- | --- | --- |
+| RTX Video Super Resolution (quality 4) | 31.7 dB | 1.9 % | 0.90 | 3.7 ms |
+| RTX VSR then DLSS 4.5 (model M) | 31.2 dB | 2.4 % | 0.74 | 8.8 ms |
+| RTX VSR then FSR 3.1.6 | 31.2 dB | 2.4 % | 0.78 | 5.5 ms |
+| RTX VSR then XeSS 2.0.2 | 31.2 dB | 2.7 % | 0.60 | 5.8 ms |
+| Lanczos | 30.0 dB | 4.9 % | 0.51 | 0.13 ms |
+| Lanczos then FSR 3.1.6 | 29.8 dB | 5.1 % | 0.52 | 2.7 ms |
+| Lanczos then XeSS 2.0.2 | 29.5 dB | 6.2 % | 0.42 | 3.0 ms |
+
+RTX Video Super Resolution alone stays the most faithful, and Automatic chooses it. After it, the three technologies are level in fidelity and halve the flicker of a still picture (the change from one picture to the next goes from 1.0 level with RTX VSR alone to 0.43 to 0.53), for some detail and 2 to 5 ms of graphics card. Without RTX VSR, none of them does better than the Lanczos filter alone on this scene; enlarging by themselves, as in a game, all three are below it. DLSS 5 is not there because NVIDIA has not published its SDK; AMD's AFMF is a driver feature an application cannot drive; XeSS Frame Generation needs what only a game engine has. More measurements, and their limits, are in the [French README](README.fr.md#à-propos-de-la-4k).
 
 ## The technologies of NVIDIA, AMD and Intel
 
