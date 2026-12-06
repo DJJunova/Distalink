@@ -28,6 +28,13 @@ public:
 	/// Before Start: hook runs on the playback thread just before the picture
 	/// with this number (counted from the start, across loops) is decoded.
 	void SetPictureHook(uint64_t picture, std::function<void()> hook);
+	/// Before Start: one picture in `every` is handed over `ms` milliseconds late,
+	/// the following ones at their time (what a network does to a stream).
+	void SetLate(int ms, int every)
+	{
+		lateMs_ = ms;
+		lateEvery_ = every;
+	}
 	bool Start(const std::filesystem::path &file, bool hardware, int fps = 60);
 	void Stop();
 	VideoStreamInfo Info() const { return decoder_.Info(); }
@@ -46,6 +53,8 @@ private:
 	std::atomic<bool> running_{ false };
 	uint64_t hookPicture_ = 0;
 	std::function<void()> hook_;
+	int lateMs_ = 0;
+	int lateEvery_ = 0;
 };
 
 } // namespace psr

@@ -294,6 +294,7 @@ bool App::Init(int showCommand)
 					});
 				});
 			}
+			devPlayback_->SetLate(options_.playLateMs, options_.playLateEvery);
 			if(!devPlayback_->Start(options_.playFile, settings_.GetString("decoder.mode") != "software", options_.playFps > 0 ? options_.playFps : 60))
 				LogError("dev", "Cannot play {}", Narrow(options_.playFile));
 			else if(!options_.noUi)

@@ -147,6 +147,9 @@ void DevPlayback::Run(int fps)
 	{
 		if(hook_ && fed == hookPicture_)
 			hook_();
+		// (a picture held back: the schedule does not move, the next one is on time)
+		if(lateMs_ > 0 && lateEvery_ > 0 && fed % static_cast<uint64_t>(lateEvery_) == static_cast<uint64_t>(lateEvery_) - 1)
+			std::this_thread::sleep_for(std::chrono::milliseconds(lateMs_));
 		fed++;
 		const auto &[offset, size] = units_[index];
 		// The decoder reads a little past the end of its input: give it zeros.

@@ -2671,6 +2671,7 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		std::lock_guard lock(stateMutex_);
 		config = config_;
 	}
+	const int64_t entered = NowUs(); // (this turn begins: its whole length judges the graphics card, see below)
 
 	std::unique_lock d3d(device_->Lock());
 	// (the time spent drawing: not the wait for the display above, nor the one for
@@ -3309,25 +3310,15 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	bool shotsTaken = false;
 	bool rushed = false; // the interval was cut short: the next picture of the stream was already there
 	bool rushedLate = false; // ...and it had not come early: the generated pictures were late
-	// When the k-th presentation of the interval after the first is expected, for
-	// the card to be judged (see below): its slot, or, when the display sets the
-	// pace, the first picture's own time and a refresh for each one. Counted from
-	// the time this picture of the stream was due when that is known, so that an
-	// interval begun late because the one before overran is late too.
-	const int64_t paceOrigin = dueUs != 0 ? dueUs + 400 : cycleStart;
-	const auto expectedAt = [&](int k) {
-		double after = static_cast<double>(headUs) + k * slotUs;
-		if(displayPaced)
-			after = std::max(after, firstUs + k * refreshUs);
-		return paceOrigin + static_cast<int64_t>(after);
-	};
 	// An interval is cut short after its k-th generated picture because the next
 	// picture of the stream is there (due at `next`). That picture came early (two
 	// at once from the network, a game that changes its cadence), or it came at its
 	// time and the generated pictures were late: only then is the card too slow.
+	// (When those times are not known: was the next generated picture already well
+	// past its slot?)
 	const auto cutShortLate = [&](int k, int64_t next) {
 		if(dueUs == 0 || next == 0)
-			return NowUs() - expectedAt(k) > static_cast<int64_t>(slotUs * 0.75);
+			return NowUs() - (cycleStart + headUs + static_cast<int64_t>(k * slotUs)) > static_cast<int64_t>(slotUs * 0.75);
 		return static_cast<double>(next - dueUs) > intervalUs * cadenceRatio_ * 0.75;
 	};
 	// Pictures shown for this one this time: one fewer when the display sets the
@@ -3353,7 +3344,8 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		WaitForRoom(true);
 		const int64_t room = NowUs();
 		d3d.lock();
-		waitedUs += room - handed;
+		// (the wait for the decoder to let go of the device is no drawing time either)
+		waitedUs += NowUs() - handed;
 		// (how long after the first picture could have been ready the display has room for it)
 		const double spare = dueUs != 0 ? static_cast<double>(room - dueUs) - firstUs - 400.0 : 0.0;
 		if(fgCatchUpHold_ > 0)
@@ -3490,13 +3482,30 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		// an interval cut short although the next picture of the stream came at its
 		// time (counted as on time, a card too slow to reach the end of an interval
 		// would never be given fewer pictures to make), one that had to give a
-		// picture up to stay with the display, or one whose last picture can only be
-		// presented well after its time (told once the display has room for it: see
-		// expectedAt).
+		// picture up to stay with the display, a turn that lasts longer, from its
+		// beginning to the moment the display has room for its last presentation,
+		// than the stream gives it (the turn's own length, not the time since its
+		// picture was due: a picture of the stream that came late, or the wait behind
+		// the interval before, is not the card's doing), or work that takes the card
+		// nearly as long as the stream gives it.
 		const int64_t lastSlot = rushed ? NowUs() : cycleStart + headUs + static_cast<int64_t>((pictures - 1) * slotUs);
 		WaitUntil(lastSlot);
 		WaitForRoom(config.vsync);
-		const bool late = rushed ? rushedLate : pictures < perPicture || NowUs() - expectedAt(pictures - 1) > static_cast<int64_t>(slotUs * 0.75);
+		// (Against the stream's own rate when it is known: pictures that come more
+		// slowly because the decoder waits for this very thread must not hide it.)
+		const double streamUs = config.streamFps > 0 ? std::min(intervalUs, 1.0e6 / config.streamFps) : intervalUs;
+		const double turnUs = static_cast<double>(NowUs() - entered);
+		// And the card's own account of its work for one picture of the stream, this
+		// picture's upscaling included: nearly all the time the stream gives it, and
+		// it cannot keep up, whatever this thread sees of it (presentations are
+		// accepted before the card has finished; what backs up is the decoder, whose
+		// pictures then come more slowly).
+		const double cardUs = (upscaleGpuMs_ + (fgMotionTimer_.ms + (perPicture - 1) * fgPictureTimer_.ms) / cadenceRatio_) * 1000.0;
+		const bool late = cardUs > streamUs * 0.92
+				|| (rushed ? rushedLate : pictures < perPicture || turnUs > streamUs * cadenceRatio_ + std::min(1000.0, streamUs / fgFactor * 0.25));
+		if(TraceOn())
+			LogInfo("render", "Pace: this turn lasted {:.2f} ms of the {:.2f} ms the stream gives it, the card's work {:.2f} ms per picture of the stream{}",
+					turnUs / 1000.0, streamUs * cadenceRatio_ / 1000.0, cardUs / 1000.0, late ? " (late)" : "");
 		fgLateCycles_ = late ? fgLateCycles_ + 1 : std::max(0, fgLateCycles_ - 2);
 		if(fgLateCycles_ > 90)
 		{

@@ -39,6 +39,8 @@ namespace {
 ///                           a file --play reads, to look at a defect again without the console
 ///   --display-hz <n>        treat the display as showing n pictures per second (frame generation)
 ///   --play-fps <n>          play the file at n pictures per second instead of 60
+///   --play-late <ms>:<n>    one picture in n of the file comes that many milliseconds late (the
+///                           following ones on time), as on a network
 ///   --force-hdr             treat the display as an HDR one, to check the HDR path without it
 ///                           (a --shot file named *.raw then holds the values sent to the display)
 ///   --set <key>=<value>     override any setting for this run (repeatable)
@@ -111,6 +113,13 @@ psr::LaunchOptions ParseArguments()
 			options.displayHz = _wtoi(args[++i].c_str());
 		else if(arg == L"--play-fps" && hasValue)
 			options.playFps = _wtoi(args[++i].c_str());
+		else if(arg == L"--play-late" && hasValue)
+		{
+			const std::wstring value = args[++i];
+			const size_t colon = value.find(L':');
+			options.playLateMs = _wtoi(value.c_str());
+			options.playLateEvery = colon == std::wstring::npos ? 0 : _wtoi(value.c_str() + colon + 1);
+		}
 		else if(arg == L"--set" && hasValue)
 			options.overrides.push_back(psr::Narrow(args[++i]));
 		else if(arg == L"--dev-console" && hasValue)

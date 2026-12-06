@@ -82,6 +82,9 @@ struct LaunchOptions
 	int displayHz = 0;
 	/// Pictures per second of the test playback (60 when not given).
 	int playFps = 0;
+	/// Test playback: one picture in playLateEvery comes playLateMs late.
+	int playLateMs = 0;
+	int playLateEvery = 0;
 	/// "key=value" settings applied for this run (the value is JSON, or plain text).
 	std::vector<std::string> overrides;
 	/// Adds a pretend paired console at this address (see tools/mock_console.py).
