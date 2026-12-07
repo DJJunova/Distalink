@@ -27,6 +27,7 @@ Version 0.7, en cours de développement.
 | DLSS 4.5 (modèles M et L) et DLSS 4 (modèle K), AMD FSR (FSR 4 sur les Radeon qui l'ont, FSR 3.1 ailleurs), Intel XeSS, au choix dans un sélecteur : l'image est agrandie d'abord (RTX VSR, sinon Lanczos), puis la technologie la stabilise d'une image à l'autre, avec le mouvement estimé par l'application | fait, mesuré avec DLSS 4.5, FSR 3.1.6 et XeSS 2.0.2 sur une scène d'essai dont chaque image exacte est connue (voir « À propos de la 4K ») |
 | Génération d'images x2 à x6 : images intermédiaires calculées par l'application à partir du mouvement, cadencées à la fréquence de l'écran | refaite en 0.7 après un essai sur une vraie PS5 (trop d'artefacts avec la première version) ; mesurée sur une scène d'essai façon jeu dont chaque instant est connu exactement (voir « Génération d'images ») |
 | Génération d'images calée sur le jeu : un jeu à 30 (ou 20) images par seconde dans un flux à 60 est reconnu, et les images calculées sont réparties entre deux vraies images du jeu | fait ; cadence d'un jeu à 30 images par seconde reconnue sur une vraie PS5 (copies strictement identiques) ; depuis la 0.7 elle est gardée quand le jeu a un écart de rythme (vérifié par un test permanent) |
+| Rythme régulier à l'écran : avec la synchronisation verticale, chaque image est remise pour un rafraîchissement de l'écran choisi d'après le rythme du flux, au lieu de partir à l'un ou au suivant selon sa chance | fait en 0.7.1 ; mesuré sur l'écran lui-même avec chaque agrandissement et avec la génération d'images x2 (voir « Un rythme régulier à l'écran ») |
 | Vigie : pendant que tu fais autre chose, une alerte Windows quand la manette vibre, quand l'écran change ou quand le son reprend | fait ; vibration et son vérifiés contre une Xbox simulée, écran sur une séquence de test (fenêtre réduite comprise) |
 | Vibrations à l'écran : la vibration demandée par le jeu dessinée en halo sur les bords de l'image, pour jouer au clavier ou avec une manette sans moteurs | fait, vérifié avec une vibration simulée |
 | Visée à la souris par le gyroscope (expérimental) : la souris envoyée comme le mouvement de la manette | fait, l'angle transmis est vérifié par un programme de contrôle |
@@ -273,6 +274,44 @@ Quand les paquets arrivent espacés comme sur un câble à 1 Gb/s et que le fil 
 
 Ce même essai montre une limite du protocole que Distalink ne change pas : quand un paquet manque, la bibliothèque attend 16 ms qu'il arrive avant de laisser passer la suite, même si l'image pourrait déjà être réparée. Sur un réseau sans pertes (un câble Ethernet), cela n'arrive pas.
 
+### Un rythme régulier à l'écran
+
+Un écran ne montre une nouvelle image qu'à ses rafraîchissements : toutes les 4,2 ms à 240 Hz, toutes les 16,7 ms à 60 Hz. Quelque temps avant chacun, Windows arrête ce qu'il montrera : ce que les programmes lui ont remis et que la carte graphique a fini à ce moment-là. Une image remise « dès qu'elle est prête » part donc à un rafraîchissement ou au suivant pour quelques dixièmes de milliseconde. Or le flux d'une console (59,94 images par seconde) et l'écran ne vont jamais exactement du même pas : les images passent régulièrement près de cette limite, et celles qui devraient rester quatre rafraîchissements à l'écran en restent trois, puis cinq, puis quatre. Aucune image n'est perdue, les moyennes sont parfaites (60 images par seconde, rien d'abandonné), et pourtant l'œil voit des saccades, d'autant plus que le travail fait sur chaque image est long : l'instant où il finit est moins régulier.
+
+Depuis la 0.7.1, avec la synchronisation verticale, chaque image est remise pour un rafraîchissement choisi, d'après le rythme du flux et non d'après la chance de l'image :
+
+- la carte graphique dit elle-même quand elle a fini une image ; l'application n'a pas à l'estimer ni à la surveiller ;
+- le rythme du flux est la droite qui passe au mieux par les instants où les dernières images étaient prêtes. La marge qu'on lui ajoute est celle qu'il faut à neuf images sur dix, pas à la plus tardive : de temps en temps un autre programme occupe la carte graphique une milliseconde ou deux, et toutes les images paieraient pour une sur cinquante. Sur un lien irrégulier (sans fil), les images en retard font partie du rythme ; seule une image loin de ce que cette irrégularité explique (un à-coup du réseau, une image perdue avant elle) est laissée hors de la droite ;
+- l'image va au premier rafraîchissement que cette droite atteint à temps, et elle est remise à Windows dès que le rafraîchissement précédent est passé : elle ne peut alors faire partie que du sien, et Windows a le plus de temps possible pour composer l'écran ;
+- quand la droite passe d'un rafraîchissement au suivant, elle le fait une seule fois. Pour une console sur un écran 240 Hz, cela arrive toutes les quatre secondes : une image sur 250 doit rester cinq rafraîchissements au lieu de quatre, et celle-là est dans la nature des choses ;
+- l'heure des rafraîchissements vient de Windows, et elle n'est pas toujours juste : quand le bureau est chargé, une heure sur vingt est en retard de 0,3 à 1,3 ms, et le compteur de rafraîchissements en saute (un sur quatre par moments). Distalink ne se fie donc qu'aux instants, et à beaucoup d'entre eux : la grille des rafraîchissements est là où se trouvent la plupart, et sa période est mesurée (Windows appelle « 59 Hz » un écran à 59,94) ;
+- après coup, les statistiques d'affichage de Windows disent à quel rafraîchissement chaque image a réellement été montrée. Windows montre les images d'une fenêtre de deux façons, et passe de l'une à l'autre de lui-même quand le bureau est chargé : directement à l'écran, ou composées avec le bureau, un rafraîchissement plus tard et arrêtées jusqu'à une milliseconde et demie plus tôt. Chaque façon a donc sa limite, qui suit ce qui est constaté (deux images montrées trop tard, pas une seule) et revient d'elle-même quand le bureau se calme. Un changement de façon décale tout d'un rafraîchissement : une image inégale, que rien n'évite ;
+- si même les images remises au tout début de leur temps arrivent tantôt à un rafraîchissement, tantôt à un autre (un écran à fréquence variable, ou un bureau trop chargé pour tenir son propre rythme), le procédé est mis de côté, les images repartent dès qu'elles sont prêtes, et il est réessayé quelques minutes plus tard.
+
+La génération d'images suit la même règle quand ce n'est pas déjà l'écran qui donne le rythme et que le travail d'un intervalle tient dans les rafraîchissements qu'il dure (quatre pour un flux à 60 images par seconde sur un écran 240 Hz, deux sur un écran 165 Hz) : la première image de l'intervalle reçoit son rafraîchissement du rythme du flux, les autres la suivent d'un nombre entier de rafraîchissements. Un seul fil calcule et montre ces images : il n'attend jamais un rafraîchissement au-delà du moment où l'image suivante du flux a besoin de lui, et quand son propre retard a coûté un rafraîchissement aux images, il le regagne en en montrant une un rafraîchissement plus tôt, une fois. Quand le travail est trop long (RTX VSR puis DLSS en x2 dans une fenêtre 4K : la première image calculée n'est prête qu'au bout de 11 ms), l'ancienne façon de faire est gardée, avec ses images inégales ; x4, où l'écran donne le rythme, convient mieux à ce cas.
+
+Mesuré en demandant à Windows l'instant où chaque image arrive réellement à l'écran (RTX 5080, écran 240 Hz, fenêtre de 3132 × 1760, flux d'essai 1080p à 59,94 images par seconde dont chaque image arrive avec jusqu'à 0,5 ms d'irrégularité, 1 560 images du flux par case) : la part des images qui ne restent pas à l'écran le même nombre de rafraîchissements que les autres, et le délai entre l'arrivée d'une image du flux et son affichage. Le minimum possible ici est 0,4 % (0,2 % avec la génération d'images x2). Ces chiffres bougent d'une mesure à l'autre avec ce que fait le bureau ; les deux versions ont été mesurées en alternance.
+
+| Agrandissement | Images inégales, 0.7.0 | 0.7.1 | Délai, 0.7.0 | 0.7.1 |
+| --- | --- | --- | --- | --- |
+| Lanczos | 6,1 % | 0,6 % | 4,0 ms | 4,9 ms |
+| RTX Video Super Resolution | 4,4 % | 1,2 % | 7,2 ms | 8,2 ms |
+| DLSS 4.5 seul | 4,6 % | 1,0 % | 6,7 ms | 7,4 ms |
+| RTX VSR puis DLSS 4.5 | 7,7 % | 1,7 % | 10,6 ms | 11,6 ms |
+| FSR 3.1.6 seul | 4,9 % | 1,4 % | 5,0 ms | 5,8 ms |
+| XeSS 2.0.2 seul | 4,1 % | 1,4 % | 5,7 ms | 6,8 ms |
+| Génération d'images x2, Lanczos | 11,5 % | 0,9 % | 15,7 ms | 17,2 ms |
+| Génération d'images x2, DLSS 4.5 seul | 44,3 % | 0,7 % | 15,9 ms | 19,1 ms |
+| Génération d'images x2, RTX VSR | 51,9 % | 1,3 % | 15,1 ms | 20,4 ms |
+
+Le prix est un délai : 0,6 à 1,1 ms de plus sans génération d'images. Avec la génération d'images x2 il est plus élevé : 1,5 ms avec Lanczos, 3,2 ms avec DLSS, 5,3 ms avec RTX VSR. Pour que l'image calculée et l'image du flux restent deux rafraîchissements chacune, l'image du flux doit suivre l'image calculée de deux rafraîchissements, et celle-ci ne peut pas être montrée avant d'être faite ; avant, l'image calculée arrivait en retard et ne restait qu'un rafraîchissement, l'image du flux trois.
+
+Les essais simulés livrés avec les sources (`tests/logic_check.cpp`) couvrent ce qui ne se mesure pas sur cette machine : un écran 144 Hz, où 60 images par seconde font 2,4 rafraîchissements par image (deux et trois en alternance, jamais deux longues de suite), des écrans 165, 120 et 60 Hz, un flux plus rapide que l'écran, un lien sans fil dont les images arrivent avec jusqu'à 6 ms d'irrégularité (46 % d'images inégales sans le procédé, 14 % avec la cadence d'affichage « Latence minimale », 1,6 % avec « Fluide », qui lui laisse la marge qu'il faut), des images perdues, des à-coups du réseau, une carte graphique occupée par moments, un bureau chargé un moment ou pour de bon, les deux façons qu'a Windows de montrer une fenêtre et des heures de rafraîchissement en retard. Chaque règle du procédé a été retirée tour à tour pour vérifier qu'un essai le remarque.
+
+Sans la synchronisation verticale, rien ne change : l'image part à l'écran dès qu'elle est prête, au milieu d'un rafraîchissement s'il le faut. Mesuré de la même façon : 1,8 ms au lieu de 4,9 entre l'arrivée et l'affichage avec Lanczos, 3,9 au lieu de 7,4 avec DLSS. L'image peut se déchirer, et son rythme dépend de ce que fait Windows : de 0 à 9 % d'images inégales d'une mesure à l'autre, selon qu'il envoie l'image directement à l'écran ou qu'il compose le bureau à ce moment-là.
+
+Une fois par minute et à la fin de chaque flux, le journal dit combien de rafraîchissements les images sont restées à l'écran (« Display rhythm ») : c'est la première ligne à regarder si l'image saccade.
+
 ### Latence et ressources
 
 Ce que l'application fait pour que rien n'attende inutilement, et ce que cela coûte, mesuré sur un Ryzen 9 9950X et une RTX 5080 :
@@ -282,7 +321,7 @@ Ce que l'application fait pour que rien n'attende inutilement, et ce que cela co
 - **En arrière-plan.** Le clavier et la souris bruts ne sont demandés à Windows que pendant que la fenêtre est active : avant, chaque mouvement de souris réveillait l'application tant qu'elle était ouverte, même réduite. Pendant un flux, le journal n'est plus envoyé ligne par ligne à la page, qui ne l'affiche pas à ce moment-là (elle demande les dernières lignes quand on ouvre le journal).
 - **Coût pendant un flux.** Lecture d'un flux de test 1080p60 HEVC à 100 Mb/s agrandi par DLSS (modèle L) dans une fenêtre de 3154 × 1772, HUD masqué : 4,6 % d'un cœur pour l'application, 0,3 % pour l'interface, 60 images par seconde sans image perdue. Au repos sur l'accueil : 0,3 % d'un cœur et 60 Mo pour l'application, environ 340 Mo pour les processus de l'interface.
 
-Le temps entre la présentation d'une image et son affichage réel par Windows (composition du bureau) n'est pas compris dans ces chiffres : il se mesure avec un outil de trace lancé en administrateur.
+Le temps entre la présentation d'une image et son affichage réel par Windows (composition du bureau) n'est pas compris dans ces chiffres ; il est mesuré à part, voir [Un rythme régulier à l'écran](#un-rythme-régulier-à-lécran).
 
 ### La fenêtre pendant le flux
 

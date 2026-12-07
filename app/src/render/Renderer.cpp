@@ -84,6 +84,32 @@ bool TraceOn()
 	return on;
 }
 
+/// Development aid (DISTALINK_PACE="name=value;name=value"): another tuning of the
+/// display pacing for a test run.
+double PaceOption(std::string_view name, double fallback)
+{
+	static const std::string text = [] {
+		char buffer[256];
+		size_t length = 0;
+		if(getenv_s(&length, buffer, sizeof(buffer), "DISTALINK_PACE") != 0 || length == 0)
+			return std::string();
+		return std::string(buffer);
+	}();
+	size_t at = 0;
+	while(at < text.size())
+	{
+		size_t end = text.find(';', at);
+		if(end == std::string::npos)
+			end = text.size();
+		const std::string_view item(text.data() + at, end - at);
+		const size_t equals = item.find('=');
+		if(equals != std::string_view::npos && item.substr(0, equals) == name)
+			return std::atof(std::string(item.substr(equals + 1)).c_str());
+		at = end + 1;
+	}
+	return fallback;
+}
+
 /// Windows 11 no longer honours a request for accurate timers from a program
 /// whose window is covered or minimised and that makes no sound: its waits go
 /// back to steps of 15.6 ms, and whatever is paced with them comes in fits and
@@ -160,16 +186,34 @@ void SaveMotionFile(const std::filesystem::path &file, const std::vector<float> 
 	std::fclose(out);
 }
 
-int64_t NowUs()
+/// A reading of the system's performance counter, in microseconds.
+int64_t CounterToUs(int64_t counter)
 {
 	static LARGE_INTEGER frequency = [] {
 		LARGE_INTEGER value;
 		QueryPerformanceFrequency(&value);
 		return value;
 	}();
+	return (counter / frequency.QuadPart) * 1000000 + (counter % frequency.QuadPart) * 1000000 / frequency.QuadPart;
+}
+
+int64_t NowUs()
+{
 	LARGE_INTEGER counter;
 	QueryPerformanceCounter(&counter);
-	return static_cast<int64_t>((counter.QuadPart / frequency.QuadPart) * 1000000 + (counter.QuadPart % frequency.QuadPart) * 1000000 / frequency.QuadPart);
+	return CounterToUs(counter.QuadPart);
+}
+
+/// The same reading with its fraction of a microsecond (the refreshes of a display
+/// are told apart over hundreds of them).
+double CounterToExactUs(int64_t counter)
+{
+	static const double perTick = [] {
+		LARGE_INTEGER value;
+		QueryPerformanceFrequency(&value);
+		return 1.0e6 / static_cast<double>(value.QuadPart);
+	}();
+	return static_cast<double>(counter) * perTick;
 }
 
 int Even(int value)
@@ -820,6 +864,25 @@ void Renderer::ThreadMain()
 			fgCatchUpHold_ = 0;
 			dropped_ = 0;
 			cadenceDropped_ = 0;
+			// (nothing is known yet of this stream's rhythm, nor of the display's)
+			{
+				DisplayPacer::Tuning tuning;
+				tuning.guardUs = PaceOption("guard", 0.0);
+				tuning.afterUs = PaceOption("after", 0.0);
+				tuning.keepUs = PaceOption("keep", 0.0);
+				tuning.stickUs = PaceOption("stick", 0.0);
+				pacer_.SetTuning(tuning);
+			}
+			RestartPacer(0, true);
+			paceRetryUs_ = 0;
+			paceGaveUps_ = 0;
+			refreshClock_.Reset(0.0);
+			clockMissing_ = 0;
+			// (a fence that did not answer during the last stream is asked again)
+			if(doneFence_)
+				doneFailed_ = false;
+			doneTimeouts_ = 0;
+			rhythmReportUs_ = NowUs();
 			{
 				std::lock_guard lock(stateMutex_);
 				stats_ = RenderStats{};
@@ -959,6 +1022,10 @@ void Renderer::ThreadMain()
 					timerPeriodSet_ = false;
 				}
 				KeepTimerResolution(false);
+				// (how evenly this stream's last pictures were shown, for the log)
+				if(paceMode_ != 0)
+					ReportDisplayRhythm();
+				RestartPacer(0);
 				// A disconnected console must not retain its decoder surfaces,
 				// full-resolution working textures or inference networks.
 				std::lock_guard d3d(device_->Lock());
@@ -1035,6 +1102,11 @@ void Renderer::ThreadMain()
 	{
 		CloseHandle(paceTimer_);
 		paceTimer_ = nullptr;
+	}
+	if(doneEvent_)
+	{
+		CloseHandle(doneEvent_);
+		doneEvent_ = nullptr;
 	}
 	if(timerPeriodSet_)
 	{
@@ -1274,6 +1346,9 @@ void Renderer::ReleasePipeline()
 	paramsBuffer_.reset();
 	for(auto &query : gpuQueries_)
 		query = {};
+	doneFence_.reset();
+	context4_.reset();
+	doneFailed_ = false; // (another device may have what this one lacked)
 	gpuQueryIndex_ = 0;
 	gpuTimerOpen_ = false;
 	upscaleGpuMs_ = 0;
@@ -1364,6 +1439,7 @@ void Renderer::Present()
 	}
 	const bool tearing = !vsync && (swapChainFlags_ & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
 	const int64_t asked = NowUs();
+	lastPresentAskedUs_ = asked;
 	HRESULT hr = swapChain_->Present(vsync ? 1 : 0, tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
 	lastPresentUs_ = NowUs();
 	presentedSinceWait_ = true;
@@ -1393,6 +1469,195 @@ void Renderer::Present()
 	}
 }
 
+/// What tells when the graphics card has finished a picture: a fence it signals
+/// (Direct3D 11.4, Windows 10 version 1703). false: not on this system; pictures
+/// are then shown as soon as they are ready, as they always were.
+bool Renderer::EnsureDoneFence()
+{
+	if(doneFailed_)
+		return false;
+	if(doneFence_ && context4_ && doneEvent_)
+		return true;
+	wil::com_ptr<ID3D11Device5> device5;
+	if(!doneEvent_)
+		doneEvent_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+	if(!doneEvent_ || FAILED(device_->Device()->QueryInterface(IID_PPV_ARGS(&device5)))
+			|| FAILED(device_->Context()->QueryInterface(IID_PPV_ARGS(&context4_)))
+			|| FAILED(device5->CreateFence(0, D3D11_FENCE_FLAG_NONE, IID_PPV_ARGS(&doneFence_))))
+	{
+		doneFence_.reset();
+		context4_.reset();
+		doneFailed_ = true;
+		LogInfo("render", "This system cannot tell when the graphics card has finished a picture: pictures are shown as soon as they are ready");
+		return false;
+	}
+	doneValue_ = 0;
+	doneTimeouts_ = 0;
+	return true;
+}
+
+/// The display's refreshes, by the swap chain's statistics: a steady grid drawn
+/// through the times they give (see RefreshClock: those times are not all good,
+/// and the count that comes with them is not used at all). The same statistics
+/// tell at which refresh the last presentation was shown: handed to the pacer on
+/// the way.
+DisplayPacer::Clock Renderer::ReadDisplayClock(int64_t nowUs, int displayHz)
+{
+	DisplayPacer::Clock clock;
+	const double nominalUs = displayHz > 0 ? 1.0e6 / displayHz : 0.0;
+	// (another display, another mode: what was measured is of what was before)
+	if(nominalUs != refreshClock_.NominalUs())
+		refreshClock_.Reset(nominalUs);
+	DXGI_FRAME_STATISTICS statistics{};
+	if(FAILED(swapChain_->GetFrameStatistics(&statistics)) || statistics.SyncQPCTime.QuadPart == 0)
+	{
+		// (the window went to another display, the swap chain's buffers were made
+		// anew: the statistics start again, and so does what is drawn from them)
+		refreshClock_.Reset(nominalUs);
+		clockMissing_++;
+		return clock;
+	}
+	const double syncUs = CounterToExactUs(statistics.SyncQPCTime.QuadPart);
+	// (development aid: the readings as they are, for the trace)
+	traceSyncCount_ = statistics.SyncRefreshCount;
+	tracePresentCount_ = statistics.PresentCount;
+	tracePresentRefresh_ = statistics.PresentRefreshCount;
+	traceSyncUs_ = syncUs;
+	refreshClock_.Read(syncUs);
+	const double periodUs = refreshClock_.PeriodUs();
+	// (a reading that is old says nothing of the refreshes to come: a window that was hidden)
+	if(!refreshClock_.Valid() || periodUs < 1000.0 || periodUs > 50000.0 || static_cast<double>(nowUs) - syncUs > 500000.0 || syncUs - static_cast<double>(nowUs) > 100000.0)
+	{
+		clockMissing_++;
+		return clock;
+	}
+	clockMissing_ = 0;
+	clock.refreshUs = refreshClock_.RefreshUs();
+	clock.periodUs = periodUs;
+	clock.valid = true;
+	// The time given is that of the refresh at which the presentation they tell of
+	// was shown (the two counts are then the same). When it is of a later refresh,
+	// the counts would have to tell how many later, and they are not to be relied
+	// on: that presentation is left untold. And a time that is not on the grid is
+	// either a late reading or a picture that Windows put on screen outside the
+	// display's refreshes (it does, a few pictures in a row, now and then): told
+	// as it is, for the count of how long pictures stayed, and as saying nothing of
+	// the pacer's limits.
+	if(statistics.PresentRefreshCount == statistics.SyncRefreshCount)
+	{
+		// (after the grid: a late reading of that refresh, measured to come with
+		// presentations that landed where the others did. Before it: a picture put on
+		// screen where no refresh is, told as it is.)
+		const double off = refreshClock_.OffGrid(syncUs);
+		pacer_.Shown(statistics.PresentCount, off >= -kOnGridUs ? refreshClock_.Snap(syncUs) : syncUs, periodUs, std::fabs(off) <= kOnGridUs);
+	}
+	return clock;
+}
+
+/// For the log: how evenly the pictures were shown since the last time it was told.
+void Renderer::ReportDisplayRhythm()
+{
+	const DisplayPacer::Figures now = pacer_.GetFigures();
+	const DisplayPacer::Figures &before = rhythmReported_;
+	rhythmReportUs_ = NowUs();
+	if(now.pictures <= before.pictures)
+	{
+		rhythmReported_ = now;
+		return;
+	}
+	// How long the pictures stayed on screen: the usual count of refreshes, and the others.
+	uint64_t stayed[13];
+	uint64_t all = 0;
+	int usual = 0;
+	for(int k = 0; k < 13; k++)
+	{
+		stayed[k] = now.stayed[k] - before.stayed[k];
+		all += stayed[k];
+		if(stayed[k] > stayed[usual])
+			usual = k;
+	}
+	std::string others;
+	for(int k = 0; k < 13; k++)
+	{
+		if(k != usual && stayed[k] > 0)
+			others += std::format("{}{} for {}{}", others.empty() ? "" : ", ", stayed[k], k, k == 12 ? " or more" : "");
+	}
+	LogInfo("render",
+			"Display rhythm: {} pictures, {} kept back for their refresh, {} late, {} not waited for; of those the display told of, {} of {} stayed {} refreshes "
+			"on screen{}; {} of {} checked were shown at another refresh than meant; room {:.2f} ms, limits {:.2f} and {:.2f} ms, rhythm taken anew {} times",
+			now.pictures - before.pictures, now.held - before.held, now.late - before.late, now.cut - before.cut, stayed[usual], all, usual,
+			others.empty() ? std::string() : " (" + others + ")", (now.missed - before.missed) + (now.early - before.early), now.checked - before.checked,
+			now.roomUs / 1000.0, now.guardUs / 1000.0, now.afterUs / 1000.0, now.anew - before.anew);
+	rhythmReported_ = now;
+}
+
+/// What the pacer followed is over. mode: what it follows from now on. anew: a
+/// stream begins, and nothing is kept; otherwise the pictures are only shown
+/// another way (frame generation switched on or off, a pause, a new try after
+/// giving the display up), and what was learnt of the display holds.
+void Renderer::RestartPacer(int mode, bool anew)
+{
+	if(anew)
+	{
+		pacer_.Reset();
+		// (its figures start from nothing too: none of the old ones to take away)
+		rhythmReported_ = DisplayPacer::Figures{};
+	}
+	else
+		pacer_.Restart();
+	paceMode_ = mode;
+}
+
+/// The pacer found that the display does not show pictures by the clock it gives:
+/// they are shown as soon as they are ready, as without it. For a while only (two
+/// minutes, then twice as long each time, half an hour at most): what looked like
+/// it may have been a desktop in disorder for a few seconds, and a stream lasts
+/// for hours.
+void Renderer::PacerGaveUp()
+{
+	const int64_t minutes = std::min<int64_t>(int64_t{ 2 } << std::min(paceGaveUps_, 4), 30);
+	paceGaveUps_++;
+	paceRetryUs_ = NowUs() + minutes * 60000000;
+	LogInfo("render",
+			"The display shows pictures now at one refresh, now at another, whenever they are handed over (a variable refresh rate, or a desktop too busy to keep "
+			"its own time): they are shown as soon as they are ready for the next {} minutes",
+			minutes);
+}
+
+/// Waits until the graphics card has done the work last marked with the fence.
+/// false: it did not say so in time.
+bool Renderer::WaitDone()
+{
+	const int64_t until = NowUs() + 50000;
+	for(;;)
+	{
+		// (asked of the fence itself: a signal left over from the picture before must not end this wait)
+		if(doneFence_->GetCompletedValue() >= doneValue_)
+		{
+			doneTimeouts_ = 0;
+			return true;
+		}
+		const int64_t left = until - NowUs();
+		if(left <= 0)
+			break;
+		WaitForSingleObject(doneEvent_, static_cast<DWORD>(left / 1000 + 1));
+	}
+	// A fence that never answers would cost every picture this wait: after a few in
+	// a row it is no longer asked, and pictures are shown as soon as they are ready.
+	// One that answers late is something else (the card kept busy for a moment by
+	// another program, a model being loaded): as long as it moves on, it is asked.
+	const uint64_t reached = doneFence_->GetCompletedValue();
+	if(reached != doneReached_)
+		doneTimeouts_ = 0;
+	doneReached_ = reached;
+	if(++doneTimeouts_ >= 3)
+	{
+		doneFailed_ = true;
+		LogWarn("render", "The graphics card does not say when it has finished a picture: pictures are shown as soon as they are ready");
+	}
+	return false;
+}
+
 void Renderer::WaitForRoom(bool vsync)
 {
 	// In step with the display, one presentation waits at a time: the next is made
@@ -1415,6 +1680,26 @@ int64_t Renderer::NextDueUs()
 {
 	std::lock_guard lock(queueMutex_);
 	return queue_.empty() ? 0 : queue_.front().dueUs;
+}
+
+/// Sleeps until about that instant: the timer alone, which is a few tenths of a
+/// millisecond late at most (and takes no processor time, unlike WaitUntil).
+void Renderer::WaitAbout(int64_t whenUs)
+{
+	for(int turn = 0; turn < 4; turn++)
+	{
+		const int64_t left = whenUs - NowUs();
+		if(left <= 50)
+			return;
+		LARGE_INTEGER due;
+		due.QuadPart = -left * 10; // relative, in units of 100 ns
+		if(!paceTimer_ || !SetWaitableTimer(paceTimer_, &due, 0, nullptr, nullptr, FALSE))
+		{
+			WaitUntil(whenUs);
+			return;
+		}
+		WaitForSingleObject(paceTimer_, 100);
+	}
 }
 
 void Renderer::WaitUntil(int64_t whenUs)
@@ -3492,9 +3777,163 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		headRoomUs = refreshUs > 0.0 ? std::max(0.0, slotUs - refreshUs) : 0.0;
 	// (what the first picture of the interval takes the graphics card)
 	const double firstUs = (upscaleGpuMs_ + fgMotionTimer_.ms + fgPictureTimer_.ms) * 1000.0;
-	const int64_t headUs = generating ? static_cast<int64_t>(std::min(firstUs, headRoomUs)) : 0;
 	// (the display sets the pace: the pictures asked for leave it less than a quarter of a refresh to spare per interval)
 	const bool displayPaced = generating && config.vsync && frameLatencyWaitable_ && refreshUs > 0.0 && perPicture * (slotUs - refreshUs) < refreshUs * 0.25;
+	// Every picture shown, generated or not, at a refresh chosen for it (see
+	// DisplayPacer). Left to their slots alone, pictures that should each stay two
+	// refreshes on a 240 Hz display stay one, then three (measured: one in ten, and
+	// nearly one in two when the upscaling is long). The first picture of an
+	// interval gets its refresh from the stream's rhythm, like a picture of the
+	// stream shown without generation; the others follow it by the refreshes their
+	// slots make, whatever their own luck. Each is handed over once the graphics
+	// card has made it and the refresh before its own has gone by: a refresh ahead,
+	// so that an interval whose work is long (the first picture made after more
+	// than a slot) still shows evenly, a little later, where its slots alone would
+	// have bunched the pictures. Not when the display sets the pace itself: each
+	// presentation then waits for the one before to be taken, which already is a
+	// refresh each.
+	//
+	// It only works out when the interval's work leaves the time for it: the first
+	// picture made, then its refresh waited for, then the last picture handed over a
+	// refresh before its own, all before the next picture of the stream is there.
+	// Past that (a long upscaling with a small factor: RTX Video Super Resolution
+	// then DLSS at x2), every interval would run into the next and pictures of the
+	// stream would be lost: the slots are kept there, uneven as they are. (Measured
+	// on what the card last took, with some slack between the two answers so that
+	// they do not alternate.)
+	const double paceCapUs = config.pacing == "latency" ? 2000.0 : config.pacing == "smooth" ? intervalUs * 0.5 : std::max(2000.0, intervalUs * 0.25);
+	// The refreshes from the first picture of an interval to its last one: what the
+	// slots make, rounded once and for all (the cadence is measured, and a slot of
+	// exactly a refresh and a half must not count for one refresh now and two then).
+	const auto refreshesAfterFirst = [&](int k, double periodUs) { return std::floor(k * slotUs / periodUs + 0.45); };
+	if(generating && refreshUs > 0.0)
+	{
+		// (in whole refreshes, and with the limits the pacer has in use right now: see
+		// DisplayPacer::WorkThatFits)
+		const double fitsUs = pacer_.WorkThatFits(intervalUs * cadenceRatio_, refreshUs, refreshesAfterFirst(perPicture - 1, refreshUs));
+		if(firstUs < fitsUs - 500.0)
+			fgPaceFits_ = true;
+		else if(firstUs > fitsUs + 500.0)
+			fgPaceFits_ = false;
+	}
+	// When this thread is needed for the next picture of the stream: no picture is
+	// kept back for a refresh beyond that (see DisplayPacer::Schedule). Nearly a
+	// refresh after that picture is due, in fact: a turn that ends late by less
+	// costs nothing, the next one has that much to spare when the work fits at all
+	// (the rule with frame generation and a long upscaling: see WorkThatFits). A
+	// whole refresh behind is one to win back: a picture is then shown a refresh
+	// sooner, once, instead of every picture after it a refresh later.
+	// (and how long after it could have this turn began: the thread was still busy with the pictures before)
+	const double turnLateUs = dueUs != 0 ? static_cast<double>(std::max<int64_t>(0, entered - dueUs)) : 0.0;
+	const int64_t turnLimitUs = (dueUs != 0 ? dueUs : entered)
+			+ static_cast<int64_t>(intervalUs * (generating ? cadenceRatio_ : 1) + DisplayPacer::Slack(refreshUs));
+	// (a display the pacer gave up is given another try after a while)
+	if(pacer_.Off() && paceRetryUs_ != 0 && NowUs() >= paceRetryUs_)
+	{
+		paceRetryUs_ = 0;
+		RestartPacer(0);
+	}
+	// (not once the pacer has given this display up: pictures then go exactly as
+	// they did without it; nor without the display's clock, nor without the fence)
+	const bool paceWanted = config.vsync && frameLatencyWaitable_ != nullptr && PaceOption("lock", 1.0) > 0.0 && !pacer_.Off();
+	// (a clock that is missing for a few pictures, as happens when the statistics
+	// start again, is not another way of showing pictures: those go as soon as they
+	// are ready, and what the pacer knows is kept. Missing for two seconds, it is.)
+	DisplayPacer::Clock shownClock;
+	const bool shownWanted = generating && !displayPaced && fgPaceFits_ && paceWanted;
+	if(shownWanted)
+		shownClock = ReadDisplayClock(NowUs(), config.displayHz);
+	const bool pacedShown = shownWanted && (shownClock.valid || clockMissing_ < kClockMissingMost) && EnsureDoneFence();
+	int64_t heldUs = 0; // time pictures were kept back for their refresh: not the graphics card's doing
+	// (what the pacer knew of the stream's pictures shown as they are is of another rhythm)
+	if(pacedShown && paceMode_ != 2)
+		RestartPacer(2);
+	const int64_t headUs = generating ? static_cast<int64_t>(std::min(firstUs, headRoomUs)) : 0;
+	// In step with the display, a picture is handed over once the graphics card has
+	// made it (it says so itself: see EnsureDoneFence), never on the strength of how
+	// long that usually takes. Called with the picture drawn and the device held;
+	// the caller then sends the work to the card.
+	bool doneArmed = false;
+	const auto armDone = [&] {
+		doneArmed = pacedShown && EnsureDoneFence();
+		if(!doneArmed)
+			return;
+		ResetEvent(doneEvent_);
+		context4_->Signal(doneFence_.get(), ++doneValue_);
+		if(FAILED(doneFence_->SetEventOnCompletion(doneValue_, doneEvent_)))
+			SetEvent(doneEvent_);
+	};
+	// (the same once the picture's work has been sent to the card, the device let go)
+	const auto waitDone = [&] {
+		if(doneArmed)
+			WaitDone();
+		doneArmed = false;
+	};
+	// Waits until the k-th picture shown for this one (0: the first) is to be handed
+	// over: its slot, or, in step with the display, the instant that makes its refresh.
+	double firstLatchUs = 0.0; // the refresh of the interval's first picture (0: none was chosen)
+	double lastLatchUs = 0.0;  // ...and of the one last handed over
+	// atOnce: the interval was cut short, this picture is shown as soon as can be.
+	const auto waitForRefresh = [&](int k, bool atOnce = false) {
+		const int64_t slotAtUs = atOnce ? NowUs() : cycleStart + headUs + static_cast<int64_t>(k * slotUs);
+		if(!pacedShown)
+		{
+			WaitUntil(slotAtUs);
+			return;
+		}
+		waitDone();
+		DisplayPacer::Plan shownPlan;
+		if(k > 0)
+		{
+			// (the statistics are read before each presentation: they tell of one
+			// presentation at a time, and every picture shown is to be told of)
+			const DisplayPacer::Clock again = ReadDisplayClock(NowUs(), config.displayHz);
+			if(again.valid)
+				shownClock = again;
+		}
+		const int64_t ready = NowUs();
+		if(k == 0)
+		{
+			// (the stream's own cadence, the game's when it is followed: one such picture per picture of the game)
+			shownPlan = pacer_.Schedule(ready, intervalUs * cadenceRatio_, shownClock, paceCapUs, turnLimitUs, turnLateUs);
+			if(pacer_.TakeGaveUp())
+				PacerGaveUp();
+			firstLatchUs = shownPlan.latchUs;
+			// (no refresh chosen, a picture that strays: its slot, as without the pacer)
+			if(shownPlan.latchUs <= 0.0 && !shownPlan.cut)
+				WaitUntil(slotAtUs);
+		}
+		else if(firstLatchUs > 0.0 && lastLatchUs > 0.0 && shownClock.valid)
+		{
+			// The refresh its slot makes after the first one's, and at least one after
+			// the last one's (that very one when the interval was cut short).
+			const double wanted = atOnce ? 0.0 : firstLatchUs + refreshesAfterFirst(k, shownClock.periodUs) * shownClock.periodUs;
+			const double least = lastLatchUs + shownClock.periodUs;
+			shownPlan = pacer_.Follow(std::max(wanted, least), ready, shownClock, turnLimitUs, least);
+		}
+		else
+		{
+			// (its slot, and no later than this thread can wait)
+			WaitUntil(std::min(slotAtUs, std::max(turnLimitUs, ready)));
+			shownPlan = pacer_.Follow(0.0, NowUs(), shownClock);
+		}
+		if(shownPlan.latestUs - shownPlan.presentAtUs >= 800)
+			WaitAbout(shownPlan.presentAtUs);
+		else
+			WaitUntil(shownPlan.presentAtUs);
+		// (kept back for its refresh: that wait is the display's rhythm, not the card's work)
+		if(shownPlan.latchUs > 0.0)
+		{
+			lastLatchUs = shownPlan.latchUs;
+			heldUs += std::max<int64_t>(0, NowUs() - ready);
+		}
+	};
+	// (the pacer is told of each presentation: the statistics later say where it went)
+	const auto tellPacer = [&] {
+		UINT number = 0;
+		if(SUCCEEDED(swapChain_->GetLastPresentCount(&number)))
+			pacer_.Presented(number, lastPresentAskedUs_);
+	};
 	int64_t waitedUs = 0; // time spent outside the drawing itself (waiting for a slot, presenting)
 	int picturesShown = 0;
 	bool shotsTaken = false;
@@ -3574,14 +4013,17 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 			const int64_t unlocked = NowUs();
 			// (the graphics card starts on it now, not when it is presented; handing
 			// the work over is counted with the presentation, as it always was)
+			armDone();
 			context->Flush();
 			d3d.unlock();
 			// The first one as soon as it can be ready, the others one slot after the
 			// other; in step with the display, once it has taken the one before (the
 			// graphics card is at work on this one meanwhile).
-			WaitUntil(cycleStart + headUs + static_cast<int64_t>((j - 1) * slotUs));
+			waitForRefresh(j - 1);
 			WaitForRoom(config.vsync);
 			Present();
+			if(pacedShown)
+				tellPacer();
 			picturesShown++;
 			shownPictures_++;
 			if(deviceLost_ || !running_)
@@ -3661,6 +4103,31 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		fgHavePrevious_ = false;
 	}
 	const int64_t drawEnd = NowUs();
+	// In step with the display, each picture is shown at a refresh chosen for it
+	// (see DisplayPacer): the graphics card starts on it now, and will say when it
+	// has finished. (With frame generation the pictures of an interval got theirs
+	// above, one after the other.)
+	DisplayPacer::Clock clock;
+	const bool streamWanted = fgFactor <= 1 && paceWanted;
+	if(streamWanted)
+		clock = ReadDisplayClock(NowUs(), config.displayHz);
+	const bool paced = streamWanted && (clock.valid || clockMissing_ < kClockMissingMost) && EnsureDoneFence();
+	if(paced)
+	{
+		ResetEvent(doneEvent_);
+		context4_->Signal(doneFence_.get(), ++doneValue_);
+		context->Flush();
+		if(FAILED(doneFence_->SetEventOnCompletion(doneValue_, doneEvent_)))
+			SetEvent(doneEvent_);
+	}
+	// (what the pacer knew is of another way of showing pictures; one that has given
+	// this display up stays so until it is given another try: see PacerGaveUp)
+	if(paced && paceMode_ != 1)
+		RestartPacer(1);
+	else if(!paced && !pacedShown && paceMode_ != 0 && !pacer_.Off())
+		RestartPacer(0);
+	if(pacedShown)
+		armDone();
 	if(generating)
 		context->Flush();
 	d3d.unlock();
@@ -3678,13 +4145,15 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		// picture was due: a picture of the stream that came late, or the wait behind
 		// the interval before, is not the card's doing), or work that takes the card
 		// nearly as long as the stream gives it.
-		const int64_t lastSlot = rushed ? NowUs() : cycleStart + headUs + static_cast<int64_t>((pictures - 1) * slotUs);
-		WaitUntil(lastSlot);
+		// (cut short: this picture at once, whatever its slot)
+		waitForRefresh(pictures - 1, rushed);
 		WaitForRoom(config.vsync);
 		// (Against the stream's own rate when it is known: pictures that come more
 		// slowly because the decoder waits for this very thread must not hide it.)
 		const double streamUs = config.streamFps > 0 ? std::min(intervalUs, 1.0e6 / config.streamFps) : intervalUs;
-		const double turnUs = static_cast<double>(NowUs() - entered);
+		// (without the time its pictures were kept back for their refresh: that is the
+		// display's rhythm, not work the card was late with)
+		const double turnUs = static_cast<double>(NowUs() - entered - heldUs);
 		// And the card's own account of its work for one picture of the stream, this
 		// picture's upscaling included: nearly all the time the stream gives it, and
 		// it cannot keep up, whatever this thread sees of it (presentations are
@@ -3738,9 +4207,65 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	}
 	else if(!generating)
 		fgMeasuredDelayMs_ = 0.0;
+
+	// ---- in step with the display: this picture's refresh, and when to hand it over
+	DisplayPacer::Plan plan;
+	int64_t doneUs = 0;
+	if(paced)
+	{
+		// (the graphics card tells when it has finished: an event, not a loop that asks)
+		WaitDone();
+		doneUs = NowUs();
+		// The room the stream's irregularity may take: the least with the pacing
+		// made for the shortest delay, more with the others (which already wait).
+		plan = pacer_.Schedule(std::max(doneUs, dueUs), intervalUs, clock, paceCapUs, turnLimitUs, turnLateUs);
+		if(pacer_.TakeGaveUp())
+			PacerGaveUp();
+		// (to the timer's own accuracy, a few tenths of a millisecond, when the picture
+		// goes to the same refresh for a while yet: no need to watch the clock for it)
+		if(plan.latestUs - plan.presentAtUs >= 800)
+			WaitAbout(plan.presentAtUs);
+		else
+			WaitUntil(plan.presentAtUs);
+		if(!running_)
+			return;
+	}
 	Present();
 	picturesShown++;
 	shownPictures_++;
+	if(paced || pacedShown)
+	{
+		tellPacer();
+		if(lastPresentUs_ - rhythmReportUs_ > 60000000)
+			ReportDisplayRhythm();
+	}
+	// (development aid: when this picture came in, when the graphics card had done
+	// with it, when it was handed to Windows and for which refresh: the times a tool
+	// compares with what the screen showed. With frame generation: the same for the
+	// stream's own picture, the last one shown of its interval.)
+	if(TraceOn())
+	{
+		UINT number = 0;
+		swapChain_->GetLastPresentCount(&number);
+		// (without the pacer, the display's readings are taken here, for the trace alone)
+		if(!paced)
+		{
+			DXGI_FRAME_STATISTICS statistics{};
+			if(SUCCEEDED(swapChain_->GetFrameStatistics(&statistics)))
+			{
+				traceSyncUs_ = CounterToExactUs(statistics.SyncQPCTime.QuadPart);
+				traceSyncCount_ = statistics.SyncRefreshCount;
+				tracePresentCount_ = statistics.PresentCount;
+				tracePresentRefresh_ = statistics.PresentRefreshCount;
+			}
+		}
+		LogInfo("render",
+				"Shown: arrived {} entered {} done {} asked {} returned {} held {} latch {:.0f} vblank {:.0f} period {:.2f} gpu {:.2f} room {:.0f} interval {:.1f} "
+				"number {} sync {:.0f} synccount {} told {} toldrefresh {} guard {:.0f} after {:.0f}",
+				lastTakenUs_, entered, doneUs, lastPresentAskedUs_, lastPresentUs_, plan.held ? plan.presentAtUs - std::max(doneUs, dueUs) : 0, plan.latchUs,
+				clock.refreshUs, clock.periodUs, upscaleGpuMs_, pacer_.GetFigures().roomUs, intervalUs, number, traceSyncUs_, traceSyncCount_, tracePresentCount_,
+				tracePresentRefresh_, pacer_.GetFigures().guardUs, pacer_.GetFigures().afterUs);
+	}
 
 	// ---- statistics
 	const int64_t now = NowUs();

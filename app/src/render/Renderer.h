@@ -1,6 +1,8 @@
 #pragma once
 
 #include "render/Cadence.h"
+#include "render/DisplayPacer.h"
+#include "render/RefreshClock.h"
 #include "render/FrameGen.h"
 #include "render/MotionEstimator.h"
 #include "render/RtxVideo.h"
@@ -274,8 +276,15 @@ private:
 	void Present();
 	/// In step with the display: waits until it has taken the last presentation.
 	void WaitForRoom(bool vsync);
+	bool EnsureDoneFence();
+	bool WaitDone();
+	void RestartPacer(int mode, bool anew = false);
+	void PacerGaveUp();
+	DisplayPacer::Clock ReadDisplayClock(int64_t nowUs, int displayHz);
+	void ReportDisplayRhythm();
 	/// Sleeps, then spins for the last fraction of a millisecond, until that instant.
 	void WaitUntil(int64_t whenUs);
+	void WaitAbout(int64_t whenUs);
 	/// The next picture of the stream is waiting and its time has come.
 	bool NextPictureDue();
 	/// When the picture that waits is to be shown (0: none waits).
@@ -701,6 +710,40 @@ private:
 	int64_t cadenceLateSum_ = 0;
 	bool cadenceInLoop_ = false; // (for the development trace)
 	int64_t lastPresentUs_ = 0; // when the last presentation returned
+	int64_t lastPresentAskedUs_ = 0; // ...and when it was asked for
+
+	// In step with the display: each picture at a refresh chosen for it (see DisplayPacer)
+	DisplayPacer pacer_;
+	/// What the pacer is following: nothing (0), the stream's own pictures (1), or every
+	/// picture shown with frame generation at factor n (1 + n).
+	int paceMode_ = 0;
+	/// The pacer gave this display up (it does not show pictures by its clock): when
+	/// it is given another try, and how many times that happened in this stream.
+	int64_t paceRetryUs_ = 0;
+	int paceGaveUps_ = 0;
+	/// Frame generation: the work of an interval leaves the time to show its pictures
+	/// at refreshes chosen for them (see DrawFrame).
+	bool fgPaceFits_ = true;
+	wil::com_ptr<ID3D11DeviceContext4> context4_;
+	wil::com_ptr<ID3D11Fence> doneFence_; // signalled by the graphics card when it has finished a picture
+	HANDLE doneEvent_ = nullptr;
+	uint64_t doneValue_ = 0;
+	bool doneFailed_ = false; // no such fence on this system
+	int doneTimeouts_ = 0;    // waits for it in a row that ended without its answer
+	uint64_t doneReached_ = 0; // ...and how far it had got at the last of them
+	// The display's refreshes, drawn from the swap chain's statistics
+	RefreshClock refreshClock_;
+	int clockMissing_ = 0; // readings in a row that gave no clock
+	static constexpr int kClockMissingMost = 120;
+	/// A time given for a refresh is on the grid within this (microseconds).
+	static constexpr double kOnGridUs = 200.0;
+	int64_t rhythmReportUs_ = 0;
+	DisplayPacer::Figures rhythmReported_;
+	// (development aid: the display's readings as they came, for the trace)
+	UINT traceSyncCount_ = 0;
+	UINT tracePresentCount_ = 0;
+	UINT tracePresentRefresh_ = 0;
+	double traceSyncUs_ = 0;
 	int64_t lastTakenUs_ = 0;   // when the picture last taken from the queue had come in
 	int64_t lastTakenDueUs_ = 0; // and when it was to be shown
 	uint64_t cadenceDropped_ = 0; // the queue's count of pictures given up, when the last picture was judged

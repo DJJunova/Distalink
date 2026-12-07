@@ -35,13 +35,19 @@ public:
 		lateMs_ = ms;
 		lateEvery_ = every;
 	}
-	bool Start(const std::filesystem::path &file, bool hardware, int fps = 60);
+	/// Before Start: the pictures are handed over at their exact time (to a tenth of
+	/// a millisecond, not to the system timer's millisecond), each one late by
+	/// something between nothing and `ms`: the irregularity of a network, chosen.
+	/// Negative (the default): the system timer's own, about a millisecond.
+	void SetJitter(double ms) { jitterMs_ = ms; }
+	/// fps: pictures per second, a fraction allowed (59.94: what a console sends).
+	bool Start(const std::filesystem::path &file, bool hardware, double fps = 60.0);
 	void Stop();
 	VideoStreamInfo Info() const { return decoder_.Info(); }
 	double DecodeMs() const { return decoder_.AverageDecodeMs(); }
 
 private:
-	void Run(int fps);
+	void Run(double fps);
 
 	D3DDevice *device_;
 	Renderer *renderer_;
@@ -55,6 +61,7 @@ private:
 	std::function<void()> hook_;
 	int lateMs_ = 0;
 	int lateEvery_ = 0;
+	double jitterMs_ = -1.0;
 };
 
 } // namespace psr

@@ -1,7 +1,7 @@
 # Distalink.exe -- native host: window, WebView2 interface, Direct3D 11 video
 # pipeline, audio, controllers. Built with MSVC; dependencies come from vcpkg.
 cmake_minimum_required(VERSION 3.24)
-project(Distalink VERSION 0.7.0 LANGUAGES CXX)
+project(Distalink VERSION 0.7.1 LANGUAGES CXX)
 
 if(NOT MSVC)
 	message(FATAL_ERROR "Distalink.exe is built with MSVC. Use scripts/build.ps1.")
@@ -289,9 +289,11 @@ target_link_libraries(psr_input_check PRIVATE SDL3::SDL3 WIL::WIL nlohmann_json:
 	"${PSR_CORE_DIR}/distalink_core.lib" crypt32)
 
 # The parts that are plain logic, on made-up figures: the detector of the game's
-# cadence (frame generation) and the lookout. tests/logic_check.cpp.
+# cadence (frame generation), the lookout, the display pacer and the clock it goes
+# by. tests/logic_check.cpp.
 add_executable(psr_logic_check EXCLUDE_FROM_ALL
-	../tests/logic_check.cpp src/app/StreamWatch.cpp src/render/Cadence.cpp src/util/Log.cpp src/util/Strings.cpp)
+	../tests/logic_check.cpp src/app/StreamWatch.cpp src/render/Cadence.cpp src/render/DisplayPacer.cpp src/render/RefreshClock.cpp src/util/Log.cpp
+	src/util/Strings.cpp)
 target_include_directories(psr_logic_check PRIVATE src)
 target_compile_definitions(psr_logic_check PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 target_compile_options(psr_logic_check PRIVATE /utf-8 /EHsc /W4)

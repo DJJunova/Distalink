@@ -299,7 +299,8 @@ bool App::Init(int showCommand)
 				});
 			}
 			devPlayback_->SetLate(options_.playLateMs, options_.playLateEvery);
-			if(!devPlayback_->Start(options_.playFile, settings_.GetString("decoder.mode") != "software", options_.playFps > 0 ? options_.playFps : 60))
+			devPlayback_->SetJitter(options_.playJitterMs);
+			if(!devPlayback_->Start(options_.playFile, settings_.GetString("decoder.mode") != "software", options_.playFps > 0 ? options_.playFps : 60.0))
 				LogError("dev", "Cannot play {}", Narrow(options_.playFile));
 			else if(!options_.noUi)
 				EnterStreamWindow();
@@ -1120,7 +1121,7 @@ void App::OnGraphicsLost()
 		resumeAtMs_ = SteadyMs() + 1500;
 	}
 	else if(devPlayback_)
-		devPlayback_->Start(options_.playFile, settings_.GetString("decoder.mode") != "software", options_.playFps > 0 ? options_.playFps : 60);
+		devPlayback_->Start(options_.playFile, settings_.GetString("decoder.mode") != "software", options_.playFps > 0 ? options_.playFps : 60.0);
 	PushState({ "system", "stream" });
 }
 
@@ -1513,7 +1514,7 @@ void App::ApplyRenderConfig()
 	config.displaySdrWhiteNits = display.sdrWhiteNits;
 	config.displayHz = options_.displayHz > 0 ? options_.displayHz : display.refreshHz;
 	if(devPlayback_)
-		config.streamFps = options_.playFps > 0 ? options_.playFps : 60;
+		config.streamFps = options_.playFps > 0 ? static_cast<int>(std::lround(options_.playFps)) : 60;
 	else if(stream_ && stream_->Active())
 		config.streamFps = stream_->Request().fps;
 	config.forceHdr = options_.forceHdr;

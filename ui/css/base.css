@@ -49,16 +49,27 @@ input[type="range"], input[type="checkbox"], input[type="radio"], input[type="co
 
 ::selection { background: var(--accent); color: var(--on-accent); }
 
-/* Scrollbars: a fixed 10px gutter so the layout can align with it (--sbw). */
-::-webkit-scrollbar { width: 10px; height: 10px; }
+/* Scrollbars: a gutter of fixed width so the layout can align with it (--sbw:
+   14px at 100 % interface scale, 12px with the compact density, whose gaps are
+   that narrow; it follows the scale like everything else).
+   What the pointer grabs is the thumb's whole box, as wide as the gutter and never
+   shorter than a row; what is drawn is a bar inside it (the border is see-through),
+   narrow at rest so that it stays out of the way, wider and darker under the
+   pointer. The bar already darkens when the pointer is anywhere over what it
+   scrolls: it is found before it is aimed at. */
+::-webkit-scrollbar { width: var(--sbw); height: var(--sbw); }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in oklab, var(--ink-3) 55%, transparent);
+  background-color: color-mix(in oklab, var(--ink-3) 55%, transparent);
   background-clip: content-box;
-  border: 3px solid transparent;
-  border-radius: 5px;
+  border: var(--sb-edge) solid transparent;
+  border-radius: calc(var(--sbw) / 2);
 }
-::-webkit-scrollbar-thumb:hover { background: var(--ink-3); background-clip: content-box; border-width: 2px; }
+::-webkit-scrollbar-thumb:vertical { min-height: 4.8rem; }
+::-webkit-scrollbar-thumb:horizontal { min-width: 4.8rem; }
+:hover::-webkit-scrollbar-thumb { background-color: color-mix(in oklab, var(--ink-3) 80%, transparent); }
+::-webkit-scrollbar-thumb:hover { background-color: var(--ink-3); border-width: 0.2rem; }
+::-webkit-scrollbar-thumb:active { background-color: var(--ink-2); border-width: 0.2rem; }
 ::-webkit-scrollbar-corner { background: transparent; }
 
 /* ---- type helpers ---- */

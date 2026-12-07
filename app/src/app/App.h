@@ -81,7 +81,10 @@ struct LaunchOptions
 	/// generation never goes above what the display shows). 0: the real figure.
 	int displayHz = 0;
 	/// Pictures per second of the test playback (60 when not given).
-	int playFps = 0;
+	double playFps = 0;
+	/// Test playback: pictures handed over at their exact time, each late by up to this
+	/// many milliseconds (negative: the system timer's own irregularity).
+	double playJitterMs = -1.0;
 	/// Test playback: one picture in playLateEvery comes playLateMs late.
 	int playLateMs = 0;
 	int playLateEvery = 0;

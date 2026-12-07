@@ -38,7 +38,9 @@ namespace {
 ///                           captures folder (flux-<date>-<time>.h265, 1 GB at most per connection):
 ///                           a file --play reads, to look at a defect again without the console
 ///   --display-hz <n>        treat the display as showing n pictures per second (frame generation)
-///   --play-fps <n>          play the file at n pictures per second instead of 60
+///   --play-fps <n>          play the file at n pictures per second instead of 60 (59.94: what a console sends)
+///   --play-jitter <ms>      hand the pictures over at their exact time, each late by up to that many
+///                           milliseconds (without it: the system timer's own irregularity, about one)
 ///   --play-late <ms>:<n>    one picture in n of the file comes that many milliseconds late (the
 ///                           following ones on time), as on a network
 ///   --force-hdr             treat the display as an HDR one, to check the HDR path without it
@@ -112,7 +114,9 @@ psr::LaunchOptions ParseArguments()
 		else if(arg == L"--display-hz" && hasValue)
 			options.displayHz = _wtoi(args[++i].c_str());
 		else if(arg == L"--play-fps" && hasValue)
-			options.playFps = _wtoi(args[++i].c_str());
+			options.playFps = _wtof(args[++i].c_str());
+		else if(arg == L"--play-jitter" && hasValue)
+			options.playJitterMs = _wtof(args[++i].c_str());
 		else if(arg == L"--play-late" && hasValue)
 		{
 			const std::wstring value = args[++i];

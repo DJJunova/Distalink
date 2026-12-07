@@ -57,7 +57,7 @@ void DevPlayback::SetPictureHook(uint64_t picture, std::function<void()> hook)
 	hook_ = std::move(hook);
 }
 
-bool DevPlayback::Start(const std::filesystem::path &file, bool hardware, int fps)
+bool DevPlayback::Start(const std::filesystem::path &file, bool hardware, double fps)
 {
 	Stop();
 	std::ifstream input(file, std::ios::binary);
@@ -132,19 +132,68 @@ void DevPlayback::Stop()
 	decoder_.Close();
 }
 
-void DevPlayback::Run(int fps)
+void DevPlayback::Run(double fps)
 {
 	SetThreadDescription(GetCurrentThread(), L"Distalink dev playback");
 	using clock = std::chrono::steady_clock;
-	const auto interval = std::chrono::nanoseconds(1000000000LL / (fps > 0 ? fps : 60));
+	const double intervalNs = 1.0e9 / (fps > 0.0 ? fps : 60.0);
+	const auto interval = std::chrono::nanoseconds(static_cast<long long>(intervalNs));
 	auto next = clock::now();
 	std::vector<uint8_t> scratch;
 	size_t index = 0;
 	uint64_t failures = 0;
 	uint64_t fed = 0;
 
+	// With a chosen irregularity: each picture at its exact time (counted from the
+	// start, so that a rate with a fraction does not drift), plus something between
+	// nothing and that irregularity. The timer for most of the wait, the clock for
+	// the end of it.
+	const bool exact = jitterMs_ >= 0.0;
+	HANDLE timer = exact ? CreateWaitableTimerExW(nullptr, nullptr, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS) : nullptr;
+	const auto start = clock::now();
+	uint64_t slot = 0;
+	uint32_t random = 2463534242u;
+	const auto waitExactly = [&](clock::time_point when) {
+		for(;;)
+		{
+			const auto left = std::chrono::duration_cast<std::chrono::microseconds>(when - clock::now()).count();
+			if(left <= 0)
+				return;
+			if(left > 700 && timer)
+			{
+				LARGE_INTEGER due;
+				due.QuadPart = -(left - 400) * 10;
+				if(SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE))
+				{
+					WaitForSingleObject(timer, 100);
+					continue;
+				}
+			}
+			if(left > 3000)
+				Sleep(1);
+			else
+				YieldProcessor();
+		}
+	};
+
 	while(running_)
 	{
+		if(exact)
+		{
+			random ^= random << 13;
+			random ^= random >> 17;
+			random ^= random << 5;
+			const double lateNs = jitterMs_ * 1.0e6 * (static_cast<double>(random >> 8) / 16777216.0);
+			auto when = start + std::chrono::nanoseconds(static_cast<long long>(static_cast<double>(slot) * intervalNs + lateNs));
+			// (fell far behind: a debugger, a computer that slept)
+			if(when < clock::now() - std::chrono::milliseconds(200))
+			{
+				slot += static_cast<uint64_t>(std::chrono::duration<double, std::nano>(clock::now() - when).count() / intervalNs);
+				when = clock::now();
+			}
+			waitExactly(when);
+			slot++;
+		}
 		if(hook_ && fed == hookPicture_)
 			hook_();
 		// (a picture held back: the schedule does not move, the next one is on time)
@@ -160,6 +209,8 @@ void DevPlayback::Run(int fps)
 		decoder_.TakeKeyframeRequest();
 		index = (index + 1) % units_.size();
 
+		if(exact)
+			continue;
 		next += interval;
 		const auto now = clock::now();
 		if(next < now - std::chrono::milliseconds(200))
@@ -167,6 +218,8 @@ void DevPlayback::Run(int fps)
 		else
 			std::this_thread::sleep_until(next);
 	}
+	if(timer)
+		CloseHandle(timer);
 }
 
 } // namespace psr

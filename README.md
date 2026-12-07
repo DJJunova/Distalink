@@ -42,6 +42,7 @@ Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps yo
 - **Lookout**: stuck in a queue, on a loading screen or waiting for a download? Set the lookout from the quick menu and do something else on your PC: Windows notifies you when the controller rumbles, when the screen changes or when sound comes back.
 - **HDR10 output** for HDR streams, **RTX Video HDR** for SDR ones, and a 10-bit colour path.
 - **Controllers, keyboard and mouse**: DualSense (touchpad, gyroscope, rumble, adaptive triggers), DualShock 4 and other controllers, remappable keys and buttons, controller shortcuts; on an Xbox, your controller acts as an Xbox controller. Without a controller that rumbles, the game's **rumble is drawn on screen**, as a glow on the edges of the picture; and the mouse can aim **through the gyroscope** (experimental): it is sent as the controller's motion, for PlayStation games with gyro aiming.
+- **Even motion**: with V-Sync, every picture is shown at a display refresh chosen for it, so that pictures stay on screen the same time each instead of landing on one refresh or the next by luck (see [Even motion on the display](#even-motion-on-the-display)).
 - **Low latency**: priority threads, "latest frame" pacing, an on-screen HUD with latency, bitrate and losses, and a network diagnostic.
 - **A modern interface** in English and French: simple settings with an "Advanced settings" switch, each setting in a single place, stream profiles, screenshots, shortcuts, themes.
 - **Automatic updates** from the releases published here: checked at start-up and every 12 hours (or with **About > Check for updates**), downloaded outside streams, verified against GitHub's SHA-256, installed when you close Distalink (Windows asks for consent).
@@ -89,6 +90,28 @@ DLSS, FSR and XeSS are made for games: they assemble pictures a game shifts by a
 | Lanczos then XeSS 2.0.2 | 29.5 dB | 6.2 % | 0.42 | 3.0 ms |
 
 RTX Video Super Resolution alone stays the most faithful, and Automatic chooses it. After it, the three technologies are level in fidelity and halve the flicker of a still picture (the change from one picture to the next goes from 1.0 level with RTX VSR alone to 0.43 to 0.53), for some detail and 2 to 5 ms of graphics card. Without RTX VSR, none of them does better than the Lanczos filter alone on this scene; enlarging by themselves, as in a game, all three are below it. DLSS 5 is not there because NVIDIA has not published its SDK; AMD's AFMF is a driver feature an application cannot drive; XeSS Frame Generation needs what only a game engine has. More measurements, and their limits, are in the [French README](README.fr.md#à-propos-de-la-4k).
+
+## Even motion on the display
+
+A display only shows a new picture when it refreshes: every 4.2 ms at 240 Hz, every 16.7 ms at 60 Hz. Some time before each refresh, Windows settles what it will show: what the programs have handed over and the graphics card has finished by then. A picture presented "as soon as it is ready" therefore goes to one refresh or to the next for a few tenths of a millisecond. A console's stream (59.94 pictures per second) and the display never run at exactly the same pace, so pictures keep passing near that limit: instead of four refreshes each, they stay three, then five, then four. No picture is lost and every average is perfect, yet the eye sees stutter, all the more so as the work done on each picture is long.
+
+Since 0.7.1, with V-Sync on, each picture is handed over for a refresh chosen for it from the stream's rhythm: the graphics card says when it has finished the picture, the rhythm is the straight line that best fits when the last pictures were ready (with the room nine pictures in ten need), and the picture is handed to Windows as soon as the refresh before its own has gone by. The display's refreshes are a grid drawn through the times Windows gives for them, and through many of them: on a busy desktop one such time in twenty is late, and Windows' count of refreshes skips some. Windows' display statistics then tell at which refresh each picture was really shown. Windows shows a window's pictures either straight to the display or composed with the desktop (a refresh later), and changes from one to the other by itself; each way has its own limit, which follows what is seen. Frame generation follows the same rule when an interval's work fits in the refreshes it lasts.
+
+Measured by asking Windows when each picture really reaches the screen (RTX 5080, 240 Hz display, 3132 x 1760 window, 1080p test stream at 59.94 pictures per second, each arriving up to 0.5 ms late, 1 560 stream pictures per cell): the share of pictures that do not stay on screen as many refreshes as the others, and the delay from a stream picture's arrival to its display. The least possible here is 0.4 % (0.2 % with frame generation x2). These figures move from one measurement to the next with what the desktop is doing; the two versions were measured in turn.
+
+| Upscaling | Uneven pictures, 0.7.0 | 0.7.1 | Delay, 0.7.0 | 0.7.1 |
+| --- | --- | --- | --- | --- |
+| Lanczos | 6.1 % | 0.6 % | 4.0 ms | 4.9 ms |
+| RTX Video Super Resolution | 4.4 % | 1.2 % | 7.2 ms | 8.2 ms |
+| DLSS 4.5 by itself | 4.6 % | 1.0 % | 6.7 ms | 7.4 ms |
+| RTX VSR then DLSS 4.5 | 7.7 % | 1.7 % | 10.6 ms | 11.6 ms |
+| FSR 3.1.6 by itself | 4.9 % | 1.4 % | 5.0 ms | 5.8 ms |
+| XeSS 2.0.2 by itself | 4.1 % | 1.4 % | 5.7 ms | 6.8 ms |
+| Frame generation x2, Lanczos | 11.5 % | 0.9 % | 15.7 ms | 17.2 ms |
+| Frame generation x2, DLSS 4.5 by itself | 44.3 % | 0.7 % | 15.9 ms | 19.1 ms |
+| Frame generation x2, RTX VSR | 51.9 % | 1.3 % | 15.1 ms | 20.4 ms |
+
+The price is delay: 0.6 to 1.1 ms more without frame generation. With frame generation x2 it is higher, 1.5 ms with Lanczos, 3.2 ms with DLSS and 5.3 ms with RTX VSR: for the computed picture and the stream's own to stay two refreshes each, the stream's picture has to follow the computed one by two refreshes, and that one cannot be shown before it is made. With V-Sync off nothing changes: a picture goes to the screen as soon as it is ready, about 3 ms sooner, in the middle of a refresh if need be. It may tear, and its rhythm depends on what Windows does at that moment (0 % to 9 % of uneven pictures from one measurement to the next). More in the [French README](README.fr.md#un-rythme-régulier-à-lécran), including what the simulated tests shipped with the sources cover (other refresh rates, an irregular wireless link, lost pictures, a busy desktop).
 
 ## The technologies of NVIDIA, AMD and Intel
 

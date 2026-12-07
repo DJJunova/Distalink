@@ -103,7 +103,8 @@
   --bg-image: none;
   --bg-dim: 0;
 
-  --sbw: 10px;                           /* scrollbar width, see base.css */
+  --sbw: 1.4rem;                         /* scrollbar width, see base.css */
+  --sb-edge: 0.4rem;                     /* ...and what is left see-through on each side of its bar at rest */
 }
 
 /* ---- palette "carbone": neutral graphite, hairline borders ---- */
@@ -151,6 +152,10 @@
   --fs: 1.3rem;
   --fs-sm: 1.2rem;
   --fs-xs: 1.1rem;
+  /* (the scrollbar's gutter is never wider than the gap it stands in: the page
+     stays aligned with the top bar; its bar is as wide as elsewhere) */
+  --sbw: 1.2rem;
+  --sb-edge: 0.3rem;
 }
 :root[data-density="airy"] {
   --gap: 2rem;
