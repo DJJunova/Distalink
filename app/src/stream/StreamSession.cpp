@@ -351,9 +351,13 @@ void StreamSession::Start(StreamRequest request)
 	// on its way does no harm)
 	wakeInFlight_ = false;
 
-	LogInfo("session", "Starting a stream to '{}' ({}): {}x{} at {} fps, {} kb/s, codec {}{}{}{}", request_.console.name, request_.console.host,
-			request_.width, request_.height, request_.fps, request_.bitrateKbps, request_.codec, request_.internet ? ", through PSN" : "",
-			request_.disableVideo ? ", without picture" : "", request_.disableAudio ? ", without sound" : "");
+	LogInfo("session", "Starting a stream to '{}' ({}): {}x{} at {} fps, {} kb/s, codec {}{}{}{}{}{}{}", request_.console.name, request_.console.host,
+			request_.width, request_.height, request_.fps, request_.bitrateKbps, request_.codec,
+			request_.tenBitSdr ? " (for its 10 bits, shown as SDR)" : "",
+			request_.dynamicRange == PSR_RANGE_SDR ? ", range asked: SDR" : request_.dynamicRange == PSR_RANGE_HDR ? ", range asked: HDR" : "",
+			request_.streamingType != 0 ? ", streaming type " + std::to_string(request_.streamingType) : std::string(),
+			request_.internet ? ", through PSN" : "", request_.disableVideo ? ", without picture" : "",
+			request_.disableAudio ? ", without sound" : "");
 
 	if(request_.internet || request_.knownReady)
 	{
@@ -812,6 +816,8 @@ void StreamSession::BeginAttempt()
 		config.max_fps = static_cast<uint32_t>(request.fps);
 		config.bitrate_kbps = static_cast<uint32_t>(request.bitrateKbps);
 		config.codec = request.codec;
+		config.dynamic_range = request.dynamicRange;
+		config.streaming_type = request.streamingType;
 		config.enable_dualsense = request.dualsense ? 1 : 0;
 		config.enable_idr_on_fec_failure = request.idrOnFecFailure ? 1 : 0;
 		config.packet_loss_max = request.packetLossMax;
@@ -1457,7 +1463,16 @@ void StreamSession::TickStreaming(int64_t now)
 		if(!pushedHaveVideo_ || info.width != pushedVideo_.width || info.height != pushedVideo_.height)
 		{
 			LogInfo("session", "Receiving {}x{} {}{} ({} decoding)", info.width, info.height, info.hevc ? "HEVC" : "H.264",
-					info.hdr ? " HDR" : "", info.hardware ? "GPU" : "CPU");
+					info.tenBit ? (info.hdr ? " HDR, 10-bit" : " 10-bit") : "", info.hardware ? "GPU" : "CPU");
+			if(!pushedHaveVideo_ && request_.tenBitSdr && !info.tenBit && callbacks_.toast)
+			{
+				// A PS5 sends 10 bits inside its HDR10 picture, which needs its HDR on:
+				// one that sends 8 bits all the same is told about.
+				callbacks_.toast("info", Tr("La PS5 envoie son image en 8 bits : pour le 10 bits, vérifie que le HDR est activé sur la console "
+											"(Paramètres > Écran et vidéo > Sortie vidéo > HDR).",
+											"The PS5 is sending 8-bit pictures: for 10 bits, check that HDR is turned on on the console "
+											"(Settings > Screen and Video > Video Output > HDR)."));
+			}
 			if(info.height < request_.height && callbacks_.toast)
 			{
 				callbacks_.toast("info", std::string(Tr("La console envoie du ", "The console is sending ")) + std::to_string(info.height)

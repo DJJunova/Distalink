@@ -129,6 +129,40 @@ float3 HdrToSdr(float3 pq, float whiteNits)
 	return pow(saturate(r709), 1.0 / 2.2);
 }
 
+// The light of an HDR10 colour (PQ, BT.2020 primaries) in BT.709 primaries,
+// 1.0 being whiteNits.
+float3 HdrToLinear709(float3 pq, float whiteNits)
+{
+	float3 lin = PQToLinear(saturate(pq)) * (10000.0 / whiteNits);
+	return max(float3(
+		dot(float3(1.6605, -0.5876, -0.0728), lin),
+		dot(float3(-0.1246, 1.1329, -0.0083), lin),
+		dot(float3(-0.0182, -0.1006, 1.1187), lin)), 0.0);
+}
+
+// An HDR10 colour of a PS5 stream back to the SDR picture the console would have
+// sent. Inside its HDR10 picture a PS5 gives every SDR level V the light
+// whiteNits * V^2.2, BT.709 primaries kept (measured; 247 nits for white): up to
+// that white this is the exact inverse. Above it lie the highlights of a game made
+// for HDR: a shoulder from `knee` (in SDR whites, below 1) brings the brightest
+// light of the picture (`peak`, in SDR whites, measured on the pictures) to white,
+// hues kept. knee >= 1: no shoulder (the picture has nothing above white).
+float3 HdrStreamToSdr(float3 pq, float whiteNits, float knee, float peak)
+{
+	float3 c = HdrToLinear709(pq, whiteNits);
+	float m = max(c.r, max(c.g, c.b));
+	if(knee < 1.0 && m > knee)
+	{
+		// From the knee on, an extended Reinhard curve: slope 1 where it starts,
+		// white reached at the peak and never before, always rising.
+		float x = (m - knee) / (1.0 - knee);
+		float top = max((peak - knee) / (1.0 - knee), 1.0);
+		float y = min(x * (1.0 + x / (top * top)) / (1.0 + x), 1.0);
+		c *= (knee + (1.0 - knee) * y) / m;
+	}
+	return pow(saturate(c), 1.0 / 2.2);
+}
+
 // An SDR colour (gamma 2.2, BT.709) placed in an HDR10 picture, its white at whiteNits.
 float3 SdrToHdr(float3 sdr, float whiteNits)
 {
@@ -154,11 +188,12 @@ float4 PSConvert(VSOut i) : SV_Target
 	float3 yuv = float3(y, c) - yuvOffset.xyz;
 	float3 rgb = float3(dot(yuvRow0.xyz, yuv), dot(yuvRow1.xyz, yuv), dot(yuvRow2.xyz, yuv));
 
-	// misc.w: 0 = an SDR stream; 1 = an HDR10 stream shown on an SDR output
-	// (converted here); 2 = an HDR10 stream on an HDR output: its values go
-	// through as they are, PQ and BT.2020, all the way to the display.
+	// misc.w: 0 = an SDR stream; 1 = an HDR10 stream shown as SDR (converted
+	// here: extra.y the light of SDR white in nits, extra.z the knee and extra.w
+	// the peak of HdrStreamToSdr); 2 = an HDR10 stream on an HDR output: its
+	// values go through as they are, PQ and BT.2020, all the way to the display.
 	if(misc.w > 0.5 && misc.w < 1.5)
-		rgb = HdrToSdr(rgb, extra.y);
+		rgb = HdrStreamToSdr(rgb, extra.y, extra.z, extra.w);
 	return float4(saturate(rgb), 1);
 }
 
@@ -339,6 +374,34 @@ float4 PSLumaReduce(VSOut i) : SV_Target
 			sum += tex0.SampleLevel(sampLinear, (origin + float2(x, y) * 2.0 + 1.0) * srcSize.zw, 0).r;
 	}
 	return float4(sum / 16.0, 0, 0, 1);
+}
+
+// tex0, tex1: the planes of an HDR10 picture (srcSize: its size; yuvOffset and
+// yuvRow*: its conversion to PQ R'G'B'); dstSize: a coarse grid laid over it.
+// For each cell, the brightest of 8 x 8 points spread over it: the largest of
+// R, G and B in BT.709, in SDR whites (extra.y: the light of SDR white, in nits).
+// Each point is one chroma sample with the 2 x 2 pixels it was made from (their
+// average: one bilinear fetch where the four meet). One pixel alone would not
+// do: where a sharp edge of text meets the softer colour, R, G or B overshoot,
+// which an SDR picture clips but which PQ turns into hundreds of nits.
+float4 PSPeak(VSOut i) : SV_Target
+{
+	float2 cell = floor(i.uv * dstSize.xy);
+	float2 chromaSize = srcSize.xy * 0.5;
+	float peak = 0;
+	[unroll] for(int y = 0; y < 8; y++)
+	{
+		[unroll] for(int x = 0; x < 8; x++)
+		{
+			float2 uv = (cell + (float2(x, y) + 0.5) / 8.0) * dstSize.zw;
+			float2 chromaUv = (floor(uv * chromaSize) + 0.5) / chromaSize;
+			float3 yuv = float3(tex0.SampleLevel(sampLinear, chromaUv, 0).r, tex1.SampleLevel(sampPoint, chromaUv, 0).rg) - yuvOffset.xyz;
+			float3 pq = float3(dot(yuvRow0.xyz, yuv), dot(yuvRow1.xyz, yuv), dot(yuvRow2.xyz, yuv));
+			float3 c = HdrToLinear709(pq, extra.y);
+			peak = max(peak, max(c.r, max(c.g, c.b)));
+		}
+	}
+	return float4(peak, 0, 0, 1);
 }
 
 // tex0, tex1: two reduced lumas of the same size (srcSize); dstSize: the size of

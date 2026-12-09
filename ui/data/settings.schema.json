@@ -45,7 +45,7 @@
               ] },
             { "key": "video.codec", "scope": "profile", "type": "enum", "default": "hevc", "advanced": true,
               "label": { "fr": "Codec vidéo", "en": "Video codec" },
-              "help": { "fr": "La façon dont l'image est compressée. HEVC donne une image plus propre à débit égal ; HEVC HDR demande un écran HDR activé dans Windows ; H.264 est le seul que la PS4 et la Xbox envoient.", "en": "How the picture is compressed. HEVC gives a cleaner picture at the same bitrate; HEVC HDR needs an HDR display enabled in Windows; H.264 is the only one the PS4 and the Xbox send." },
+              "help": { "fr": "La façon dont l'image est compressée. HEVC donne une image plus propre à débit égal ; HEVC HDR demande un écran HDR activé dans Windows (pour du 10 bits sans HDR : Précision des couleurs, dans Image et 4K) ; H.264 est le seul que la PS4 et la Xbox envoient.", "en": "How the picture is compressed. HEVC gives a cleaner picture at the same bitrate; HEVC HDR needs an HDR display enabled in Windows (for 10 bits without HDR: Colour precision, in Picture and 4K); H.264 is the only one the PS4 and the Xbox send." },
               "options": [
                 { "value": "h264", "label": { "fr": "H.264", "en": "H.264" } },
                 { "value": "hevc", "label": { "fr": "HEVC", "en": "HEVC" } },
@@ -181,7 +181,7 @@
               ] },
             { "key": "image.outputDepth", "type": "enum", "default": "8", "live": true, "advanced": true,
               "label": { "fr": "Précision des couleurs", "en": "Colour precision" },
-              "help": { "fr": "En 10 bits, l'image garde des dégradés quatre fois plus fins de la conversion à l'écran, sans coût supplémentaire. La console n'envoie du 10 bits qu'en HDR : pour un flux SDR, cela évite seulement d'arrondir après chaque étape. Un flux HDR est toujours traité en 10 bits.", "en": "In 10 bits the picture keeps gradients four times finer from the conversion to the display, at no extra cost. The console only sends 10 bits with HDR: for an SDR stream this merely avoids rounding after each stage. An HDR stream is always handled in 10 bits." },
+              "help": { "fr": "En 10 bits, une PS5 envoie aussi son image en 10 bits, sans HDR sur ton écran : Distalink lui demande son image HDR10 et la ramène exactement en SDR (seuls les reflets plus clairs que le blanc, dans les jeux HDR, sont adoucis). Les ombres et les dégradés sombres gagnent trois à neuf fois plus de nuances, et l'image reste en 10 bits jusqu'à l'écran. Le flux change à la session suivante ; il faut le codec HEVC et le HDR activé sur la PS5.", "en": "In 10 bits a PS5 also sends its picture in 10 bits, without HDR on your display: Distalink asks for its HDR10 picture and brings it back exactly to SDR (only highlights brighter than white, in HDR games, are softened). Shadows and dark gradients get three to nine times more shades, and the picture stays in 10 bits all the way to the display. The stream changes at the next session; it needs the HEVC codec and HDR turned on on the PS5." },
               "options": [
                 { "value": "8", "label": { "fr": "8 bits", "en": "8 bits" } },
                 { "value": "auto", "label": { "fr": "Automatique (10 bits si l'écran les affiche)", "en": "Automatic (10 bits when the display shows them)" } },

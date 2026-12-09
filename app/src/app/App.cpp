@@ -844,11 +844,13 @@ void App::OnSlowTick(int64_t now)
 		}
 	}
 
-	if(options_.devConnect && options_.devXbox.empty() && !devConnectDone_ && discoveryStartedMs_ != 0 && now - discoveryStartedMs_ > 2000)
+	if((options_.devConnect || !options_.devConnectTo.empty()) && options_.devXbox.empty() && !devConnectDone_ && discoveryStartedMs_ != 0
+			&& now - discoveryStartedMs_ > 2000)
 	{
 		devConnectDone_ = true;
 		std::string code, message;
-		if(!StartStream("aabbccddeeff", "", "lan", code, message))
+		const std::string target = options_.devConnectTo.empty() ? "aabbccddeeff" : options_.devConnectTo;
+		if(!StartStream(target, "", "lan", code, message))
 			LogError("dev", "Cannot start the test stream: {} ({})", message, code);
 	}
 
@@ -890,6 +892,19 @@ void App::OnSlowTick(int64_t now)
 		if(!devExitRequested_ && static_cast<double>(now - devStartedMs_) / 1000.0 >= options_.exitAfterSec)
 		{
 			devExitRequested_ = true;
+			// (a run against a real console told to leave it in rest mode: the order
+			// goes out first, as when the user ends a session)
+			if(!devPlayback_ && stream_ && stream_->Active() && settings_.GetString("session.onDisconnect") == "sleep")
+			{
+				stream_->Stop(true);
+				devFinishAtMs_ = now + 1500;
+			}
+			else
+				FinishAutomatedRun();
+		}
+		if(devFinishAtMs_ != 0 && now >= devFinishAtMs_)
+		{
+			devFinishAtMs_ = 0;
 			FinishAutomatedRun();
 		}
 	}
@@ -1357,11 +1372,14 @@ json App::StreamJson()
 		stream["reconnect"] = nullptr;
 	if(snapshot.haveVideo)
 	{
+		const bool tenBitSdr = DevStreamShown() ? options_.keepSdr : (stream_ && stream_->Request().tenBitSdr);
 		stream["video"] = { { "width", snapshot.video.width },
 			{ "height", snapshot.video.height },
 			{ "fps", snapshot.fps },
 			{ "codec", snapshot.video.hevc ? "hevc" : "h264" },
-			{ "hdr", snapshot.video.hdr } };
+			// (an HDR10 stream asked for its 10 bits alone is shown as SDR: "HEVC 10 bits")
+			{ "hdr", snapshot.video.hdr && !tenBitSdr },
+			{ "bits", snapshot.video.tenBit ? 10 : 8 } };
 	}
 	else
 		stream["video"] = nullptr;
@@ -1502,6 +1520,7 @@ void App::ApplyRenderConfig()
 	config.zoom = settings_.GetInt("image.zoom");
 	config.hdrOutput = settings_.GetString("image.hdrOutput");
 	config.outputDepth = settings_.GetString("image.outputDepth");
+	config.keepSdr = devPlayback_ ? options_.keepSdr : (stream_ && stream_->Active() && stream_->Request().tenBitSdr);
 	config.rtxHdr = settings_.GetBool("image.rtxHdr");
 	config.rtxHdrContrast = settings_.GetInt("image.rtxHdrContrast");
 	config.rtxHdrSaturation = settings_.GetInt("image.rtxHdrSaturation");

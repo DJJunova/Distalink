@@ -279,6 +279,31 @@ bool App::StartStream(const std::string &consoleId, const std::string &profileId
 		}
 	}
 
+	// Colour precision in 10 bits carries the stream in 10 bits too. A PS5 sends 10
+	// bits only inside its HDR10 picture: asked for SDR it sends 8-bit BT.709 whatever
+	// the streaming type (tried on 2026-12-09), asked for HDR a 10-bit PQ BT.2020 one.
+	// That picture is asked for and shown as SDR: the renderer brings its levels back
+	// to those of the SDR stream (see Renderer, kPs5SdrWhiteNits).
+	if(console->ps5 && request.codec == PSR_CODEC_H265 && request.hardwareDecode && device_.CanDecodeHevc10())
+	{
+		const std::string depth = settings_.GetString("image.outputDepth");
+		const DisplayState &display = display_.State();
+		if(depth == "10" || (depth == "auto" && (display.bitsPerColor >= 10 || display.hdr)))
+		{
+			request.codec = PSR_CODEC_H265_HDR;
+			request.tenBitSdr = true;
+		}
+	}
+
+	// (test runs against a real PS5: what the console sends for each request)
+	if(console->ps5 && request.codec != PSR_CODEC_H264)
+	{
+		if(options_.devRange == "sdr" || options_.devRange == "hdr")
+			request.dynamicRange = options_.devRange == "hdr" ? PSR_RANGE_HDR : PSR_RANGE_SDR;
+		if(options_.devStreamingType >= 1 && options_.devStreamingType <= 3)
+			request.streamingType = options_.devStreamingType;
+	}
+
 	request.dualsense = value("stream.dualsense").get<bool>() && console->ps5;
 	request.idrOnFecFailure = value("stream.idrOnFecFailure").get<bool>();
 	request.packetLossMax = value("stream.packetLossMax").get<double>();

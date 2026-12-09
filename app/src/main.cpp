@@ -45,10 +45,16 @@ namespace {
 ///                           following ones on time), as on a network
 ///   --force-hdr             treat the display as an HDR one, to check the HDR path without it
 ///                           (a --shot file named *.raw then holds the values sent to the display)
+///   --keep-sdr              with --play: show an HDR10 file as SDR, as a PS5 stream asked for
+///                           its 10 bits alone ("image.outputDepth") is
 ///   --set <key>=<value>     override any setting for this run (repeatable)
 ///   --size <width>x<height> window size
 ///   --dev-console <host>    add a pretend paired console at this address (tools/mock_console.py)
 ///   --dev-connect           start a stream to the pretend console after launch
+///   --dev-connect-to <id>   start a stream to this paired console after launch (a real one)
+///   --dev-range sdr|hdr     PS5: ask for this dynamic range whatever the codec
+///   --dev-streaming-type <n>  PS5: send this streaming type (1 H.264, 2 HEVC, 3 HEVC HDR)
+///                           in place of the codec's
 ///   --bridge-test           run every interface command through the real bridge, log the results, exit
 ///   --ui-route <route>      open the interface on this screen ("settings/image", "about"...)
 ///   --dev-watch <seconds>   set the lookout that long after the picture arrived
@@ -94,6 +100,8 @@ psr::LaunchOptions ParseArguments()
 			options.motionStats = true;
 		else if(arg == L"--force-hdr")
 			options.forceHdr = true;
+		else if(arg == L"--keep-sdr")
+			options.keepSdr = true;
 		else if(arg == L"--shot-phase" && hasValue)
 			options.shotPhase = _wtoi(args[++i].c_str());
 		else if(arg == L"--shot-series" && hasValue)
@@ -130,6 +138,12 @@ psr::LaunchOptions ParseArguments()
 			options.devConsoleHost = psr::Narrow(args[++i]);
 		else if(arg == L"--dev-connect")
 			options.devConnect = true;
+		else if(arg == L"--dev-connect-to" && hasValue)
+			options.devConnectTo = psr::Narrow(args[++i]);
+		else if(arg == L"--dev-range" && hasValue)
+			options.devRange = psr::Narrow(args[++i]);
+		else if(arg == L"--dev-streaming-type" && hasValue)
+			options.devStreamingType = _wtoi(args[++i].c_str());
 		else if(arg == L"--bridge-test")
 			options.bridgeTest = true;
 		else if(arg == L"--check-update")

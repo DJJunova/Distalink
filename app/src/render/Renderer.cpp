@@ -54,6 +54,19 @@ constexpr DXGI_FORMAT kWideFormat = DXGI_FORMAT_R10G10B10A2_UNORM;
 /// reference level of BT.2408), also the HDR level shown as white when an HDR
 /// picture is converted to SDR.
 constexpr float kSdrWhiteNits = 203.0f;
+/// Light a PS5 gives SDR white inside its HDR10 picture. Measured on 2026-12-09 by
+/// receiving the same screen of a PS5 as SDR (8 bits) and as HDR10: every SDR level
+/// V came as 247 * V^2.2 nits (1.3 % apart on average over the grey levels), and the
+/// HDR10 picture brought back that way matched the SDR one at 36.7 dB (32.0 with
+/// BT.2408's 203 nits, 30.7 with the tone curve used here before).
+constexpr float kPs5SdrWhiteNits = 247.0f;
+/// The highlights of an HDR10 stream shown as SDR: the brightest light of a picture
+/// is the level only 2 % of the cells of its grid exceed (a lone spark does not dim
+/// the rest), followed quickly upwards and slowly back down.
+constexpr int kPeakGridWidth = 64;
+constexpr int kPeakGridHeight = 36;
+constexpr double kPeakRiseSec = 0.15;
+constexpr double kPeakFallSec = 1.0;
 
 /// "Automatic" with the lowest-latency pacing: the filter that gives a sharp
 /// picture for next to nothing. Measured from 1080p to 4K on an RTX 5080, per
@@ -1250,6 +1263,7 @@ bool Renderer::CreatePipeline()
 		{ video::PSNearest, std::addressof(psNearest_) }, { video::PSBicubic, std::addressof(psBicubic_) },
 		{ video::PSLanczos, std::addressof(psLanczos_) }, { video::PSFinal, std::addressof(psFinal_) },
 		{ video::PSLumaReduce, std::addressof(psLumaReduce_) }, { video::PSLumaChange, std::addressof(psLumaChange_) },
+		{ video::PSPeak, std::addressof(psPeak_) },
 	};
 	for(const auto &entry : shaders)
 	{
@@ -1324,6 +1338,10 @@ void Renderer::ReleaseSizeDependent()
 	for(ProbeRead &read : probeReads_)
 		read = {};
 	lastProbeUs_ = 0;
+	peakGrid_ = {};
+	for(ProbeRead &read : peakReads_)
+		read = {};
+	ResetPeak();
 	StopCadence();
 }
 
@@ -1338,6 +1356,7 @@ void Renderer::ReleasePipeline()
 	psFinal_.reset();
 	psLumaReduce_.reset();
 	psLumaChange_.reset();
+	psPeak_.reset();
 	samplerLinear_.reset();
 	samplerPoint_.reset();
 	rasterizer_.reset();
@@ -1999,7 +2018,9 @@ void Renderer::RunProbe(AVFrame *frame, int width, int height, bool tenBit)
 	convert.misc[3] = sourceHdr_ ? 1.0f : 0.0f;
 	convert.dir[3] = static_cast<float>(width / 2);
 	convert.extra[0] = static_cast<float>(height / 2);
-	convert.extra[1] = kSdrWhiteNits;
+	convert.extra[1] = kPs5SdrWhiteNits;
+	convert.extra[2] = toneKnee_;
+	convert.extra[3] = tonePeak_;
 	RunPass(psConvert_.get(), sourceLuma_.get(), sourceChroma_.get(), probeMid_.view.get(), kMidWidth, kMidHeight, convert);
 	ShaderParams reduce{};
 	reduce.srcSize[0] = static_cast<float>(kMidWidth);
@@ -2014,6 +2035,116 @@ void Renderer::RunProbe(AVFrame *frame, int width, int height, bool tenBit)
 	context->CopyResource(read.staging.get(), probeSmall_.texture.get());
 	read.pending = true;
 	probeNext_ ^= 1;
+}
+
+void Renderer::ResetPeak()
+{
+	for(ProbeRead &read : peakReads_)
+		read.pending = false;
+	peakNext_ = 0;
+	peakFollowed_ = 1.0;
+	peakFollowedUs_ = 0;
+	toneKnee_ = tonePeak_ = 1.0f;
+	toneLoggedUs_ = 0;
+	toneLoggedKnee_ = 1.0f;
+}
+
+void Renderer::MeasurePeak(int width, int height)
+{
+	ID3D11DeviceContext *context = device_->Context();
+	const int64_t now = NowUs();
+	constexpr int kReads = static_cast<int>(std::size(peakReads_));
+
+	// ---- what the graphics card has measured of the pictures before, oldest first
+	for(int n = 0; n < kReads; n++)
+	{
+		ProbeRead &read = peakReads_[(peakNext_ + n) % kReads];
+		if(!read.pending)
+			continue;
+		D3D11_MAPPED_SUBRESOURCE mapped{};
+		// Never a wait for the graphics card: what is not ready is read at the next picture.
+		const HRESULT hr = context->Map(read.staging.get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+		if(hr == DXGI_ERROR_WAS_STILL_DRAWING)
+			break;
+		read.pending = false;
+		if(FAILED(hr))
+			continue;
+		peakCells_.resize(static_cast<size_t>(kPeakGridWidth) * kPeakGridHeight);
+		for(int y = 0; y < kPeakGridHeight; y++)
+		{
+			const float *row = reinterpret_cast<const float *>(static_cast<const uint8_t *>(mapped.pData) + static_cast<size_t>(y) * mapped.RowPitch);
+			std::copy(row, row + kPeakGridWidth, peakCells_.begin() + static_cast<ptrdiff_t>(y) * kPeakGridWidth);
+		}
+		context->Unmap(read.staging.get(), 0);
+		// The level only 2 % of the cells exceed.
+		const auto at = peakCells_.begin() + static_cast<ptrdiff_t>(peakCells_.size() * 98 / 100);
+		std::nth_element(peakCells_.begin(), at, peakCells_.end());
+		const double measured = std::isfinite(*at) ? std::clamp(static_cast<double>(*at), 1.0, 10000.0 / kPs5SdrWhiteNits) : 1.0;
+		// Followed in steps of light (as the eye goes): quickly up, slowly down.
+		if(peakFollowedUs_ == 0)
+			peakFollowed_ = measured;
+		else
+		{
+			const double seconds = std::max(0.0, static_cast<double>(now - peakFollowedUs_) / 1.0e6);
+			const double tau = measured > peakFollowed_ ? kPeakRiseSec : kPeakFallSec;
+			const double share = 1.0 - std::exp(-seconds / tau);
+			peakFollowed_ = std::exp2(std::log2(peakFollowed_) + (std::log2(measured) - std::log2(peakFollowed_)) * share);
+		}
+		peakFollowedUs_ = now;
+	}
+	// Up to 4 % above white is what compression leaves around an SDR picture's
+	// whites: nothing to make room for. Beyond, the shoulder starts lower the
+	// brighter the picture (1000 nits: from 70 % of white, which then shows at 85 %).
+	if(peakFollowed_ <= 1.04)
+		toneKnee_ = tonePeak_ = 1.0f;
+	else
+	{
+		toneKnee_ = static_cast<float>(std::clamp(1.0 - 0.15 * std::log2(peakFollowed_), 0.6, 1.0));
+		tonePeak_ = static_cast<float>(peakFollowed_);
+	}
+	if(std::abs(toneKnee_ - toneLoggedKnee_) > 0.05f && now - toneLoggedUs_ > 5000000)
+	{
+		toneLoggedKnee_ = toneKnee_;
+		toneLoggedUs_ = now;
+		if(toneKnee_ >= 1.0f)
+			LogInfo("render", "HDR10 shown as SDR: nothing above SDR white ({:.0f} nits), converted exactly", kPs5SdrWhiteNits);
+		else
+			LogInfo("render", "HDR10 shown as SDR: highlights up to {:.0f} nits, softened from {:.0f} nits on", tonePeak_ * kPs5SdrWhiteNits,
+					toneKnee_ * kPs5SdrWhiteNits);
+	}
+
+	// ---- this picture's
+	ProbeRead &read = peakReads_[peakNext_];
+	if(read.pending || !psPeak_ || !EnsureTarget(peakGrid_, kPeakGridWidth, kPeakGridHeight, false, DXGI_FORMAT_R32_FLOAT))
+		return;
+	if(!read.staging)
+	{
+		D3D11_TEXTURE2D_DESC desc{};
+		peakGrid_.texture->GetDesc(&desc);
+		desc.Usage = D3D11_USAGE_STAGING;
+		desc.BindFlags = 0;
+		desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		if(FAILED(device_->Device()->CreateTexture2D(&desc, nullptr, &read.staging)))
+			return;
+	}
+	ShaderParams params{};
+	std::memcpy(params.yuvOffset, yuvOffset_, sizeof(params.yuvOffset));
+	std::memcpy(params.yuvRow0, yuvRows_[0], sizeof(params.yuvRow0));
+	std::memcpy(params.yuvRow1, yuvRows_[1], sizeof(params.yuvRow1));
+	std::memcpy(params.yuvRow2, yuvRows_[2], sizeof(params.yuvRow2));
+	params.srcSize[0] = static_cast<float>(width);
+	params.srcSize[1] = static_cast<float>(height);
+	params.srcSize[2] = 1.0f / width;
+	params.srcSize[3] = 1.0f / height;
+	params.dstSize[0] = static_cast<float>(kPeakGridWidth);
+	params.dstSize[1] = static_cast<float>(kPeakGridHeight);
+	params.dstSize[2] = 1.0f / kPeakGridWidth;
+	params.dstSize[3] = 1.0f / kPeakGridHeight;
+	params.extra[1] = kPs5SdrWhiteNits;
+	RunPass(psPeak_.get(), sourceLuma_.get(), sourceChroma_.get(), peakGrid_.view.get(), kPeakGridWidth, kPeakGridHeight, params);
+	context->CopyResource(read.staging.get(), peakGrid_.texture.get());
+	read.pending = true;
+	peakNext_ = (peakNext_ + 1) % kReads;
 }
 
 void Renderer::ProbeHidden(AVFrame *frame)
@@ -3180,9 +3311,11 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	// SDR at the first stage, as before. An SDR stream stays SDR, unless RTX
 	// Video HDR turns it into HDR after the upscaling. Whatever the case the
 	// picture can be carried in 10 bits per colour instead of 8.
+	// An HDR10 stream asked for its 10 bits alone (keepSdr) goes the SDR way,
+	// whatever the display: converted at the first stage, then as an SDR stream.
 	const bool hdrDisplay = (config.displayHdr || config.forceHdr) && config.hdrOutput != "off" && !hdrRefused_;
-	bool hdrPass = sourceHdr_ && hdrDisplay;
-	bool hdrMade = !sourceHdr_ && hdrDisplay && config.rtxHdr && rtxHdrAvailable_ && !rtxHdrFailed_;
+	bool hdrPass = sourceHdr_ && !config.keepSdr && hdrDisplay;
+	bool hdrMade = (!sourceHdr_ || config.keepSdr) && hdrDisplay && config.rtxHdr && rtxHdrAvailable_ && !rtxHdrFailed_;
 	const bool wantWide = !wideRefused_
 			&& (config.outputDepth == "10" || (config.outputDepth == "auto" && (config.displayBits >= 10 || config.displayHdr)));
 	bool wide = hdrPass || wantWide; // precision of the stages before the final pass
@@ -3335,11 +3468,18 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		convert.dstSize[3] = 1.0f / height;
 		// 4:2:0 chroma is sited on the left luma column: shift by half a luma texel.
 		convert.misc[2] = frame->chroma_location == AVCHROMA_LOC_CENTER ? 0.0f : 0.5f / width;
-		// An HDR10 stream: kept as it is for an HDR display, converted to SDR otherwise.
+		// An HDR10 stream: kept as it is for an HDR display, converted to SDR otherwise
+		// (its highlights by what was measured of the pictures before this one).
 		convert.misc[3] = !sourceHdr_ ? 0.0f : hdrPass ? 2.0f : 1.0f;
+		if(sourceHdr_ && !hdrPass)
+			MeasurePeak(width, height);
+		else if(peakFollowedUs_ != 0)
+			ResetPeak();
 		convert.dir[3] = static_cast<float>(width / 2);
 		convert.extra[0] = static_cast<float>(height / 2);
-		convert.extra[1] = kSdrWhiteNits;
+		convert.extra[1] = kPs5SdrWhiteNits;
+		convert.extra[2] = toneKnee_;
+		convert.extra[3] = tonePeak_;
 		RunPass(psConvert_.get(), sourceLuma_.get(), sourceChroma_.get(), rgb_.view.get(), width, height, convert);
 	}
 

@@ -39,6 +39,13 @@ struct StreamRequest
 	int fps = 60;
 	int bitrateKbps = 15000;
 	int codec = PSR_CODEC_H265;
+	/// PS5: what is asked apart from the codec (PSR_RANGE_*, 0 = what the codec
+	/// says), and the streaming type sent in place of the codec's (0 = the codec's).
+	int dynamicRange = PSR_RANGE_FROM_CODEC;
+	int streamingType = 0;
+	/// The HDR10 picture is asked for its 10 bits per colour alone ("image.outputDepth"):
+	/// a PS5 sends 10 bits only inside it. It is shown as SDR, as the SDR stream would be.
+	bool tenBitSdr = false;
 	bool dualsense = true;
 	bool idrOnFecFailure = true;
 	double packetLossMax = 0.05;

@@ -859,6 +859,13 @@ PSR_API psr_session *PSR_CALL psr_session_create(const psr_session_config *confi
 	info.video_profile.bitrate = config->bitrate_kbps;
 	/* PS4 only streams H.264. */
 	info.video_profile.codec = s->ps5 ? (ChiakiCodec)config->codec : CHIAKI_CODEC_H264;
+	if(s->ps5)
+	{
+		info.video_profile.dynamic_range = config->dynamic_range == PSR_RANGE_SDR || config->dynamic_range == PSR_RANGE_HDR
+				? (unsigned int)config->dynamic_range : 0;
+		info.video_profile.streaming_type = config->streaming_type > 0 && config->streaming_type <= 3
+				? (unsigned int)config->streaming_type : 0;
+	}
 	info.video_profile_auto_downgrade = true;
 	/* When set, the console leaves text entry to this side: it announces each text
 	 * field instead of showing its own keyboard (see PSR_EVENT_KEYBOARD_*). */

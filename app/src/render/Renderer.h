@@ -56,6 +56,10 @@ struct RenderConfig
 	/// Precision of the picture from the conversion to the display: "8" bits,
 	/// "10" bits, or "auto" (10 when the display shows them).
 	std::string outputDepth = "8";
+	/// The stream is HDR10 only to carry 10 bits per colour: it is shown as SDR,
+	/// exactly as an SDR stream would be (its levels brought back to SDR), whatever
+	/// the display.
+	bool keepSdr = false;
 	/// RTX Video HDR: an SDR stream turned into HDR by the graphics card (HDR display only).
 	bool rtxHdr = false;
 	int rtxHdrContrast = 100;   // 0..200
@@ -312,6 +316,11 @@ private:
 	/// The probe (see SetPictureProbe): hands over the copies that are ready, and
 	/// makes a new one of this picture when its time has come.
 	void RunProbe(AVFrame *frame, int width, int height, bool tenBit);
+	/// An HDR10 stream shown as SDR, its planes loaded: reads what the graphics card
+	/// has measured of the brightest light of the pictures before, follows it over
+	/// time into toneKnee_ / tonePeak_, and asks for this picture's measurement.
+	void MeasurePeak(int width, int height);
+	void ResetPeak();
 	/// The same for a picture that is not drawn (window minimised).
 	void ProbeHidden(AVFrame *frame);
 
@@ -470,6 +479,7 @@ private:
 	wil::com_ptr<ID3D11PixelShader> psFinal_;
 	wil::com_ptr<ID3D11PixelShader> psLumaReduce_;
 	wil::com_ptr<ID3D11PixelShader> psLumaChange_;
+	wil::com_ptr<ID3D11PixelShader> psPeak_;
 	wil::com_ptr<ID3D11SamplerState> samplerLinear_;
 	wil::com_ptr<ID3D11SamplerState> samplerPoint_;
 	wil::com_ptr<ID3D11RasterizerState> rasterizer_;
@@ -503,6 +513,23 @@ private:
 	ProbeRead probeReads_[2];
 	int probeNext_ = 0;
 	int64_t lastProbeUs_ = 0;
+
+	// An HDR10 stream shown as SDR: the brightest light of its pictures, measured on
+	// a coarse grid and read back a picture or two later without ever waiting for
+	// the graphics card (see MeasurePeak), sets the shoulder its highlights get.
+	Target peakGrid_;
+	ProbeRead peakReads_[3];
+	int peakNext_ = 0;
+	/// The peak followed over time, in SDR whites (1: nothing above white).
+	double peakFollowed_ = 1.0;
+	int64_t peakFollowedUs_ = 0;
+	/// What the conversion is given: where the shoulder starts (1: no shoulder) and
+	/// the light it brings to white, both in SDR whites.
+	float toneKnee_ = 1.0f;
+	float tonePeak_ = 1.0f;
+	int64_t toneLoggedUs_ = 0;
+	float toneLoggedKnee_ = 1.0f;
+	std::vector<float> peakCells_;
 
 	Target rgb_;    // stream resolution
 	Target temp_;   // output width x stream height (Lanczos first pass)

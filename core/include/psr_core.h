@@ -229,7 +229,16 @@ typedef struct psr_session_config {
 	int32_t port_guessing;
 	int32_t port_guess_count;
 	int32_t port_guess_sockets;
+
+	/* PS5: what the console is asked for apart from the codec. 0 follows the codec;
+	 * dynamic_range PSR_RANGE_SDR / PSR_RANGE_HDR asks for that range whatever the
+	 * codec; a nonzero streaming_type is sent in place of the codec's own
+	 * (1 H.264, 2 HEVC, 3 HEVC HDR). */
+	int32_t dynamic_range;
+	int32_t streaming_type;
 } psr_session_config;
+
+enum { PSR_RANGE_FROM_CODEC = 0, PSR_RANGE_SDR = 1, PSR_RANGE_HDR = 2 };
 
 enum {
 	PSR_EVENT_CONNECTED = 0,

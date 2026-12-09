@@ -1,0 +1,91 @@
+diff --git a/lib/include/chiaki/launchspec.h b/lib/include/chiaki/launchspec.h
+index 770eb2a..005f08f 100644
+--- a/lib/include/chiaki/launchspec.h
++++ b/lib/include/chiaki/launchspec.h
+@@ -23,6 +23,7 @@ typedef struct chiaki_launch_spec_t
+ 	unsigned int max_fps;
+ 	ChiakiCodec codec;
+ 	unsigned int bw_kbps_sent;
++	unsigned int dynamic_range; // Distalink: 0 follows the codec, 1 "SDR", 2 "HDR"
+ } ChiakiLaunchSpec;
+ 
+ CHIAKI_EXPORT int chiaki_launchspec_format(char *buf, size_t buf_size, ChiakiLaunchSpec *launch_spec);
+diff --git a/lib/include/chiaki/session.h b/lib/include/chiaki/session.h
+index e90ecea..1a00727 100644
+--- a/lib/include/chiaki/session.h
++++ b/lib/include/chiaki/session.h
+@@ -52,6 +52,11 @@ typedef struct chiaki_connect_video_profile_t
+ 	unsigned int max_fps;
+ 	unsigned int bitrate;
+ 	ChiakiCodec codec;
++	// Distalink: what the console is asked for, apart from the codec. 0 follows the
++	// codec (as before); dynamic_range 1 asks for "SDR", 2 for "HDR"; a nonzero
++	// streaming_type is sent as it is in place of the codec's (1 AVC, 2 HEVC, 3 HEVC HDR).
++	unsigned int dynamic_range;
++	unsigned int streaming_type;
+ } ChiakiConnectVideoProfile;
+ 
+ typedef enum {
+diff --git a/lib/src/ctrl.c b/lib/src/ctrl.c
+index 7b1ce49..a2b9a67 100644
+--- a/lib/src/ctrl.c
++++ b/lib/src/ctrl.c
+@@ -1305,6 +1305,8 @@ static ChiakiErrorCode ctrl_connect(ChiakiCtrl *ctrl)
+ 				streaming_type = 1;
+ 				break;
+ 		}
++		if(session->connect_info.video_profile.streaming_type != 0)
++			streaming_type = session->connect_info.video_profile.streaming_type;
+ 		uint8_t streaming_type_buf[4] = {
+ 			streaming_type & 0xff,
+ 			(streaming_type >> 8) & 0xff,
+@@ -1513,6 +1515,8 @@ static ChiakiErrorCode ctrl_connect(ChiakiCtrl *ctrl)
+ 			// PS4 doesn't support anything except h264
+ 			CHIAKI_LOGI(session->log, "A codec other than H264 was selected but server would not support it. Downgrading.");
+ 			session->connect_info.video_profile.codec = CHIAKI_CODEC_H264;
++			session->connect_info.video_profile.dynamic_range = 0;
++			session->connect_info.video_profile.streaming_type = 0;
+ 		}
+ 	}
+ 	else
+diff --git a/lib/src/launchspec.c b/lib/src/launchspec.c
+index abed382..2bf52f2 100644
+--- a/lib/src/launchspec.c
++++ b/lib/src/launchspec.c
+@@ -78,7 +78,10 @@ CHIAKI_EXPORT int chiaki_launchspec_format(char *buf, size_t buf_size, ChiakiLau
+ 		extras[1] = chiaki_codec_is_h265(launch_spec->codec)
+ 			? "\"videoCodec\":\"hevc\","
+ 			: "\"videoCodec\":\"avc\",";
+-		extras[2] = chiaki_codec_is_hdr(launch_spec->codec)
++		bool hdr = chiaki_codec_is_hdr(launch_spec->codec);
++		if(launch_spec->dynamic_range == 1 || launch_spec->dynamic_range == 2)
++			hdr = launch_spec->dynamic_range == 2;
++		extras[2] = hdr
+ 			? "\"dynamicRange\":\"HDR\","
+ 			: "\"dynamicRange\":\"SDR\",";
+ 	}
+diff --git a/lib/src/session.c b/lib/src/session.c
+index 41c6bbf..6757d38 100644
+--- a/lib/src/session.c
++++ b/lib/src/session.c
+@@ -92,6 +92,8 @@ CHIAKI_EXPORT ChiakiTarget chiaki_rp_version_parse(const char *rp_version_str, b
+ CHIAKI_EXPORT void chiaki_connect_video_profile_preset(ChiakiConnectVideoProfile *profile, ChiakiVideoResolutionPreset resolution, ChiakiVideoFPSPreset fps)
+ {
+ 	profile->codec = CHIAKI_CODEC_H264;
++	profile->dynamic_range = 0;
++	profile->streaming_type = 0;
+ 	switch(resolution)
+ 	{
+ 		case CHIAKI_VIDEO_RESOLUTION_PRESET_360p:
+diff --git a/lib/src/streamconnection.c b/lib/src/streamconnection.c
+index afa1a60..409f6c5 100644
+--- a/lib/src/streamconnection.c
++++ b/lib/src/streamconnection.c
+@@ -1007,6 +1007,7 @@ static ChiakiErrorCode stream_connection_send_big(ChiakiStreamConnection *stream
+ 	launch_spec.max_fps = session->connect_info.video_profile.max_fps;
+ 	launch_spec.codec = session->connect_info.video_profile.codec;
+ 	launch_spec.bw_kbps_sent = session->connect_info.video_profile.bitrate;
++	launch_spec.dynamic_range = session->connect_info.video_profile.dynamic_range;
+ 
+ 	union
+ 	{

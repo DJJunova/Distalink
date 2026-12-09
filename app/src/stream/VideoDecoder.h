@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <mutex>
+#include <string>
 #include <vector>
 
 struct AVCodecContext;
@@ -78,6 +79,8 @@ private:
 	double handoverMs_ = 0.0;
 	int64_t pts_ = 0;
 	std::vector<uint8_t> header_;
+	/// The stream's own description of its pictures, as last logged.
+	std::string describedFormat_;
 	/// Guards info_ alone (taken inside mutex_, never the other way round): Info() is
 	/// asked by the window's thread on every tick, and mutex_ is held for the whole
 	/// decoding of a picture, which can take a good part of its 16 ms on the CPU.

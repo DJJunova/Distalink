@@ -138,7 +138,9 @@ export function StreamHud({ mode, position, warnOnly, stream }) {
 
   const video = stream.video;
   const up = stream.upscaler;
-  const source = video ? `${video.width} × ${video.height} · ${video.fps} ${t('unit.fps')} · ${video.codec === 'hevc' ? 'HEVC' : 'H.264'}${video.hdr ? ' HDR' : ''}` : '–';
+  // A stream in 10 bits says so ("HEVC 10 bits"), an HDR one says HDR.
+  const depth = video && video.hdr ? ' HDR' : video && video.bits === 10 ? ` ${t('hud.out.bits10')}` : '';
+  const source = video ? `${video.width} × ${video.height} · ${video.fps} ${t('unit.fps')} · ${video.codec === 'hevc' ? 'HEVC' : 'H.264'}${depth}` : '–';
   const upSize = up && up.outWidth > 0 && up.outHeight > 0 ? `${up.outWidth} × ${up.outHeight}` : '';
   // DLSS, FSR, XeSS: the host's label says what runs and what enlarged the picture before it.
   const upName = up && (hostNamed(up.id) && up.label ? up.label : up.id ? upscalerShort(up.id, up.label) : up.label);

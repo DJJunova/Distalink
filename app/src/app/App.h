@@ -64,6 +64,9 @@ struct LaunchOptions
 	bool motionStats = false;
 	/// Behaves as if the display were in HDR mode, to check the HDR path on a display that is not.
 	bool forceHdr = false;
+	/// Test playback: an HDR10 file is shown as SDR, as a stream asked for its 10
+	/// bits alone is (see RenderConfig::keepSdr).
+	bool keepSdr = false;
 	/// With shotFrame: saves that generated picture of the interval before it
 	/// (1 = the first after the previous picture) instead of the picture itself.
 	int shotPhase = 0;
@@ -94,6 +97,14 @@ struct LaunchOptions
 	std::string devConsoleHost;
 	/// Starts a stream to the pretend console shortly after launch.
 	bool devConnect = false;
+	/// Starts a stream to this paired console (its id, as in consoles.json) shortly
+	/// after launch: a test run against a real console.
+	std::string devConnectTo;
+	/// PS5 test runs: what the console is asked for apart from the codec
+	/// ("sdr", "hdr"; empty: what the codec says), and the streaming type sent in
+	/// place of the codec's (0: the codec's).
+	std::string devRange;
+	int devStreamingType = 0;
 	/// Exercises every command of the interface through the real bridge, then exits.
 	bool bridgeTest = false;
 	/// Screen the interface opens on, as a route ("settings/image", "about"...).
@@ -504,6 +515,8 @@ private:
 	// development playback
 	int64_t devStartedMs_ = 0;
 	bool devExitRequested_ = false;
+	/// A run against a real console leaves once the order to rest has gone out.
+	int64_t devFinishAtMs_ = 0;
 	/// Pictures dropped while the playback was settling (first two seconds).
 	int64_t devWarmupDropped_ = -1;
 	/// Pictures shown and generated pictures given up by then, and when that was.

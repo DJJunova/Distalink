@@ -160,6 +160,10 @@ export function registerStreamCommands(core) {
     const hdr = codec === 'hevc' && profile.values['video.codec'] === 'hevc_hdr' && core.state.system.display.hdr;
     const up = resolveUpscaler(settings, core.state.system.gpu, core.state.app.language);
     const display = core.state.system.display;
+    // As the host does: colour precision in 10 bits asks a PS5 for its 10-bit picture.
+    const depth = settings['image.outputDepth'];
+    const tenBit = hdr || (codec === 'hevc' && profile.values['video.codec'] === 'hevc' && !!cons && cons.kind === 'PS5'
+      && (depth === '10' || (depth === 'auto' && (display.bits >= 10 || display.hdr))));
     if (!acc) acc = { n: 0, latency: 0, loss: 0, bitrate: 0 };
     if (cons && !cons.runningApp) {
       core.state.consoles = core.state.consoles.map((x) => (x.id === cons.id ? { ...x, status: 'ready', runningApp: RUNNING_APPS[0], lastSeen: Date.now() } : x));
@@ -171,7 +175,7 @@ export function registerStreamCommands(core) {
       error: null,
       pinIncorrect: false,
       reconnect: null,
-      video: { width, height, fps: profile.values['video.fps'], codec, hdr },
+      video: { width, height, fps: profile.values['video.fps'], codec, hdr, bits: tenBit ? 10 : 8 },
       // active:false = an AI upscaler was requested but the driver is not applying it.
       upscaler: { id: up.id, label: up.label, active: !(isAiUpscaler(up.id) && core.flags.vsrInactive), outWidth: display.width, outHeight: display.height },
       audio: { volume: settings['audio.volume'], muted: s.audio.muted },

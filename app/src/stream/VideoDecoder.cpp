@@ -130,6 +130,7 @@ bool VideoDecoder::Open(bool hevc, bool preferHardware, D3DDevice *device, Frame
 	sink_ = std::move(sink);
 	hevc_ = hevc;
 	header_.clear();
+	describedFormat_.clear();
 	pts_ = 0;
 	consecutiveErrors_ = 0;
 	needKeyframe_ = false;
@@ -266,6 +267,24 @@ void VideoDecoder::DrainLocked()
 			format = reinterpret_cast<AVHWFramesContext *>(frame->hw_frames_ctx->data)->sw_format;
 		const AVPixFmtDescriptor *descriptor = av_pix_fmt_desc_get(format);
 		const bool tenBit = descriptor && descriptor->comp[0].depth > 8;
+		{
+			// What the console really sends, as the stream describes it (before any
+			// completion below): once, and again whenever it changes.
+			const auto name = [](const char *text) { return std::string(text ? text : "unknown"); };
+			const std::string profile = name(avcodec_profile_name(context_->codec_id, context_->profile));
+			const std::string pixels = name(descriptor ? descriptor->name : nullptr);
+			const std::string range = name(av_color_range_name(frame->color_range));
+			const std::string matrix = name(av_color_space_name(frame->colorspace));
+			const std::string primaries = name(av_color_primaries_name(frame->color_primaries));
+			const std::string transfer = name(av_color_transfer_name(frame->color_trc));
+			const std::string described = profile + "|" + pixels + "|" + range + "|" + matrix + "|" + primaries + "|" + transfer;
+			if(described != describedFormat_)
+			{
+				describedFormat_ = described;
+				LogInfo("decoder", "Stream format: {} profile, {} ({}-bit), range {}, matrix {}, primaries {}, transfer {}", profile, pixels,
+						descriptor ? descriptor->comp[0].depth : 0, range, matrix, primaries, transfer);
+			}
+		}
 		// A session asked for with the HDR codec carries HDR10 pictures. Should
 		// the stream leave its colour description out, it is completed here: a
 		// 10-bit HDR picture taken for an SDR one would be shown washed out.
