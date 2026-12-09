@@ -1172,7 +1172,7 @@ export default {
   'image.bits': '{n} bits',
   'image.honest.hdr.title': 'HDR and 10 bits',
   'image.honest.hdr.on': 'Your display is in HDR mode. An HDR stream ("4K HDR quality" profile) keeps its values all the way to it, in 10 bits. It is then enlarged by the Lanczos filter, because the RTX filters are made for SDR pictures. With an SDR stream, RTX Video HDR can make an HDR picture after RTX VSR. With Colour precision at 10 bits, a profile in HEVC also receives 10 bits, shown as SDR.',
-  'image.honest.hdr.off': 'Your display is not in HDR mode in Windows, so an HDR stream is converted to SDR. To receive it as it is, turn on "Use HDR" in Settings > System > Display. For 10 bits without HDR, set Colour precision to 10 bits: the PS5 only sends 10 bits inside its HDR10 picture, which Distalink then brings back exactly to SDR.',
+  'image.honest.hdr.off': 'Your display is not in HDR mode in Windows, so an HDR stream is converted to SDR. To receive it as it is, turn on "Use HDR" in Settings > System > Display. For 10 bits without HDR, set Colour precision to 10 bits: the PS5 only sends 10 bits inside its HDR10 picture, which Distalink then brings back to SDR, identical as long as nothing is brighter than white.',
   'hud.out.hdr10': 'HDR10',
   'hud.out.rtxHdr': 'RTX Video HDR',
   'hud.out.bits10': '10 bits',

@@ -893,11 +893,23 @@ void App::OnSlowTick(int64_t now)
 		{
 			devExitRequested_ = true;
 			// (a run against a real console told to leave it in rest mode: the order
-			// goes out first, as when the user ends a session)
+			// goes out first, as when the user ends a session; the picture asked for,
+			// if any, is taken before it, while the stream still runs)
 			if(!devPlayback_ && stream_ && stream_->Active() && settings_.GetString("session.onDisconnect") == "sleep")
 			{
-				stream_->Stop(true);
-				devFinishAtMs_ = now + 1500;
+				auto rest = [this] {
+					stream_->Stop(true);
+					devFinishAtMs_ = SteadyMs() + 1500;
+				};
+				if(!options_.shotFile.empty() && options_.shotFrame < 0 && options_.shotSeriesCount <= 0 && stream_->Streaming())
+				{
+					renderer_.RequestScreenshot(options_.shotFile, options_.shotSource, [rest](bool ok, std::filesystem::path file) {
+						LogInfo("dev", "Screenshot {}: {}", ok ? "saved" : "failed", Narrow(file.wstring()));
+						rest();
+					});
+				}
+				else
+					rest();
 			}
 			else
 				FinishAutomatedRun();

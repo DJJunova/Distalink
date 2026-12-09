@@ -142,11 +142,12 @@ float3 HdrToLinear709(float3 pq, float whiteNits)
 
 // An HDR10 colour of a PS5 stream back to the SDR picture the console would have
 // sent. Inside its HDR10 picture a PS5 gives every SDR level V the light
-// whiteNits * V^2.2, BT.709 primaries kept (measured; 247 nits for white): up to
-// that white this is the exact inverse. Above it lie the highlights of a game made
-// for HDR: a shoulder from `knee` (in SDR whites, below 1) brings the brightest
-// light of the picture (`peak`, in SDR whites, measured on the pictures) to white,
-// hues kept. knee >= 1: no shoulder (the picture has nothing above white).
+// whiteNits * V^2.2, BT.709 primaries kept (measured; 247 nits for white). With
+// knee >= 1 (the picture has nothing above white) this is the exact inverse up to
+// white. Otherwise the picture has highlights above white (a game made for HDR):
+// from `knee` (in SDR whites, below 1) a shoulder brings the brightest light of the
+// picture (`peak`, in SDR whites, measured on the pictures) to white, hues kept, so
+// the tones between the knee and white are softened too, to make room.
 float3 HdrStreamToSdr(float3 pq, float whiteNits, float knee, float peak)
 {
 	float3 c = HdrToLinear709(pq, whiteNits);

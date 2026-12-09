@@ -1458,7 +1458,7 @@ void StreamSession::TickStreaming(int64_t now)
 
 	const VideoStreamInfo info = request_.disableVideo ? VideoStreamInfo{} : decoder_.Info();
 	if(info.width > 0 && (!pushedHaveVideo_ || info.width != pushedVideo_.width || info.height != pushedVideo_.height
-								|| info.hdr != pushedVideo_.hdr || info.hardware != pushedVideo_.hardware))
+								|| info.hdr != pushedVideo_.hdr || info.tenBit != pushedVideo_.tenBit || info.hardware != pushedVideo_.hardware))
 	{
 		if(!pushedHaveVideo_ || info.width != pushedVideo_.width || info.height != pushedVideo_.height)
 		{

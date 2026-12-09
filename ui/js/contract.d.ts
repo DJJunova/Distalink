@@ -254,7 +254,8 @@ export interface StreamState {
   reconnect: { attempt: number; max: number } | null;
   /** Side-by-side comparison of the received picture and the upscaled one. */
   compare: { enabled: boolean; split: number };
-  /** What is really received, read from the bitstream. */
+  /** What is really received, read from the bitstream. bits: its colour depth; hdr: shown as
+   *  HDR (false for a PS5's HDR10 picture asked for its 10 bits alone, shown as SDR). */
   video: { width: number; height: number; fps: number; codec: "h264" | "hevc"; hdr: boolean; bits: 8 | 10 } | null;
   /** model: DLSS only, the model in use ("K", "L", "M"), otherwise "". The label already says it. */
   upscaler: { id: string; label: string; model?: string; active: boolean; outWidth: number; outHeight: number };

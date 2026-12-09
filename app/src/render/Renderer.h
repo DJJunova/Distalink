@@ -518,9 +518,17 @@ private:
 	// a coarse grid and read back a picture or two later without ever waiting for
 	// the graphics card (see MeasurePeak), sets the shoulder its highlights get.
 	Target peakGrid_;
-	ProbeRead peakReads_[3];
+	struct PeakRead
+	{
+		wil::com_ptr<ID3D11Texture2D> staging;
+		bool pending = false;
+		int64_t issuedUs = 0; // when its picture was measured
+	};
+	PeakRead peakReads_[3];
 	int peakNext_ = 0;
-	/// The peak followed over time, in SDR whites (1: nothing above white).
+	bool peakInUse_ = false;
+	/// The peak followed over time, in SDR whites (1: nothing above white), and the
+	/// time of the picture it was last moved by.
 	double peakFollowed_ = 1.0;
 	int64_t peakFollowedUs_ = 0;
 	/// What the conversion is given: where the shoulder starts (1: no shoulder) and

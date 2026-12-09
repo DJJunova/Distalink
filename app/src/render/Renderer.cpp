@@ -57,8 +57,9 @@ constexpr float kSdrWhiteNits = 203.0f;
 /// Light a PS5 gives SDR white inside its HDR10 picture. Measured on 2026-12-09 by
 /// receiving the same screen of a PS5 as SDR (8 bits) and as HDR10: every SDR level
 /// V came as 247 * V^2.2 nits (1.3 % apart on average over the grey levels), and the
-/// HDR10 picture brought back that way matched the SDR one at 36.7 dB (32.0 with
-/// BT.2408's 203 nits, 30.7 with the tone curve used here before).
+/// HDR10 picture brought back that way matched the SDR one at 36.7 dB (36.6 through
+/// this renderer, its shoulder included; 32.0 with BT.2408's 203 nits, 30.7 with the
+/// tone curve used here before).
 constexpr float kPs5SdrWhiteNits = 247.0f;
 /// The highlights of an HDR10 stream shown as SDR: the brightest light of a picture
 /// is the level only 2 % of the cells of its grid exceed (a lone spark does not dim
@@ -1339,7 +1340,7 @@ void Renderer::ReleaseSizeDependent()
 		read = {};
 	lastProbeUs_ = 0;
 	peakGrid_ = {};
-	for(ProbeRead &read : peakReads_)
+	for(PeakRead &read : peakReads_)
 		read = {};
 	ResetPeak();
 	StopCadence();
@@ -2039,9 +2040,10 @@ void Renderer::RunProbe(AVFrame *frame, int width, int height, bool tenBit)
 
 void Renderer::ResetPeak()
 {
-	for(ProbeRead &read : peakReads_)
+	for(PeakRead &read : peakReads_)
 		read.pending = false;
 	peakNext_ = 0;
+	peakInUse_ = false;
 	peakFollowed_ = 1.0;
 	peakFollowedUs_ = 0;
 	toneKnee_ = tonePeak_ = 1.0f;
@@ -2055,10 +2057,11 @@ void Renderer::MeasurePeak(int width, int height)
 	const int64_t now = NowUs();
 	constexpr int kReads = static_cast<int>(std::size(peakReads_));
 
-	// ---- what the graphics card has measured of the pictures before, oldest first
+	// ---- what the graphics card has measured of the pictures before, oldest first,
+	// each at the time of its own picture
 	for(int n = 0; n < kReads; n++)
 	{
-		ProbeRead &read = peakReads_[(peakNext_ + n) % kReads];
+		PeakRead &read = peakReads_[(peakNext_ + n) % kReads];
 		if(!read.pending)
 			continue;
 		D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -2069,6 +2072,13 @@ void Renderer::MeasurePeak(int width, int height)
 		read.pending = false;
 		if(FAILED(hr))
 			continue;
+		// A measurement of a picture long gone (the window was hidden, or the
+		// stream paused) says nothing of what is shown now.
+		if(now - read.issuedUs > 300000)
+		{
+			context->Unmap(read.staging.get(), 0);
+			continue;
+		}
 		peakCells_.resize(static_cast<size_t>(kPeakGridWidth) * kPeakGridHeight);
 		for(int y = 0; y < kPeakGridHeight; y++)
 		{
@@ -2080,17 +2090,19 @@ void Renderer::MeasurePeak(int width, int height)
 		const auto at = peakCells_.begin() + static_cast<ptrdiff_t>(peakCells_.size() * 98 / 100);
 		std::nth_element(peakCells_.begin(), at, peakCells_.end());
 		const double measured = std::isfinite(*at) ? std::clamp(static_cast<double>(*at), 1.0, 10000.0 / kPs5SdrWhiteNits) : 1.0;
-		// Followed in steps of light (as the eye goes): quickly up, slowly down.
-		if(peakFollowedUs_ == 0)
+		// Followed in steps of light (as the eye goes): quickly up, slowly down; after
+		// a gap in the measurements (more than a second), taken as it is.
+		const int64_t sinceUs = read.issuedUs - peakFollowedUs_;
+		if(peakFollowedUs_ == 0 || sinceUs > 1000000)
 			peakFollowed_ = measured;
-		else
+		else if(sinceUs > 0)
 		{
-			const double seconds = std::max(0.0, static_cast<double>(now - peakFollowedUs_) / 1.0e6);
+			const double seconds = static_cast<double>(sinceUs) / 1.0e6;
 			const double tau = measured > peakFollowed_ ? kPeakRiseSec : kPeakFallSec;
 			const double share = 1.0 - std::exp(-seconds / tau);
 			peakFollowed_ = std::exp2(std::log2(peakFollowed_) + (std::log2(measured) - std::log2(peakFollowed_)) * share);
 		}
-		peakFollowedUs_ = now;
+		peakFollowedUs_ = std::max(peakFollowedUs_, read.issuedUs);
 	}
 	// Up to 4 % above white is what compression leaves around an SDR picture's
 	// whites: nothing to make room for. Beyond, the shoulder starts lower the
@@ -2114,7 +2126,7 @@ void Renderer::MeasurePeak(int width, int height)
 	}
 
 	// ---- this picture's
-	ProbeRead &read = peakReads_[peakNext_];
+	PeakRead &read = peakReads_[peakNext_];
 	if(read.pending || !psPeak_ || !EnsureTarget(peakGrid_, kPeakGridWidth, kPeakGridHeight, false, DXGI_FORMAT_R32_FLOAT))
 		return;
 	if(!read.staging)
@@ -2144,6 +2156,8 @@ void Renderer::MeasurePeak(int width, int height)
 	RunPass(psPeak_.get(), sourceLuma_.get(), sourceChroma_.get(), peakGrid_.view.get(), kPeakGridWidth, kPeakGridHeight, params);
 	context->CopyResource(read.staging.get(), peakGrid_.texture.get());
 	read.pending = true;
+	read.issuedUs = now;
+	peakInUse_ = true;
 	peakNext_ = (peakNext_ + 1) % kReads;
 }
 
@@ -3473,7 +3487,7 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		convert.misc[3] = !sourceHdr_ ? 0.0f : hdrPass ? 2.0f : 1.0f;
 		if(sourceHdr_ && !hdrPass)
 			MeasurePeak(width, height);
-		else if(peakFollowedUs_ != 0)
+		else if(peakInUse_)
 			ResetPeak();
 		convert.dir[3] = static_cast<float>(width / 2);
 		convert.extra[0] = static_cast<float>(height / 2);
