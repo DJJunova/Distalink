@@ -794,6 +794,18 @@ void App::OnSlowTick(int64_t now)
 			Toast("warning", Tr("La carte graphique ne suit pas ce niveau de génération d'images : il a été réduit pour ce flux.",
 									 "The graphics card cannot keep up with this level of frame generation: it was lowered for this stream."));
 		}
+		if(renderer_.TakeReflexMissingNotice())
+		{
+			// The setting goes back to off: left on, this would be said again at every
+			// stream, and the settings no longer show a switch that cannot be used here.
+			settings_.Reset("display.reflex");
+			ApplyRenderConfig();
+			Toast("warning", Tr("NVIDIA Reflex n'est pas disponible ici (il faut une GeForce série 900 ou plus récente et un pilote NVIDIA 455 ou plus récent) : "
+									"le réglage a été désactivé.",
+									 "NVIDIA Reflex is not available here (a GeForce 900 series card or later and NVIDIA driver 455 or later are needed): "
+									 "the setting was switched off."));
+			PushState({ "settings", "system" });
+		}
 		// (DLSS, FSR or XeSS: the renderer says which one it was)
 		if(const std::string failed = renderer_.TakeTechnologyFailedNotice(); !failed.empty())
 		{
@@ -811,7 +823,8 @@ void App::OnSlowTick(int64_t now)
 		if(render.upscaler != pushedUpscaler_ || render.upscalerModel + render.upscalerStill != pushedUpscalerModel_
 				|| render.upscalerActive != pushedUpscalerActive_
 				|| render.outputWidth != pushedOutWidth_ || render.outputHeight != pushedOutHeight_
-				|| render.outputHdr != pushedOutHdr_ || render.outputBits != pushedOutBits_ || render.rtxHdr != pushedRtxHdr_)
+				|| render.outputHdr != pushedOutHdr_ || render.outputBits != pushedOutBits_ || render.rtxHdr != pushedRtxHdr_
+				|| render.reflex != pushedReflex_)
 			PushState({ "stream" });
 	}
 
@@ -1311,6 +1324,9 @@ json App::SystemJson()
 									{ "rtxHdr", renderer_.RtxHdrAvailable() },
 									{ "dlss", renderer_.DlssAvailable() },
 									{ "nvidiaModule", RtxVideo::ModuleState() },
+									// (NVIDIA Reflex comes with the NVIDIA module; the driver itself is only
+									// asked the first time a stream wants it)
+									{ "reflex", gpu.Nvidia() && std::string_view(RtxVideo::ModuleState()) == "installed" && renderer_.ReflexUsable() },
 									{ "fsr", renderer_.FsrAvailable() },
 									{ "xess", renderer_.XessAvailable() },
 									{ "fsrName", renderer_.FsrName() },
@@ -1408,6 +1424,7 @@ json App::StreamJson()
 	pushedOutHdr_ = render.outputHdr;
 	pushedOutBits_ = render.outputBits;
 	pushedRtxHdr_ = render.rtxHdr;
+	pushedReflex_ = render.reflex;
 	std::string upscalerLabel = UpscalerLabel(upscaler, device_.Info().Intel());
 	if((upscaler == "dlss" || upscaler == "fsr" || upscaler == "xess") && !render.upscalerModel.empty())
 	{
@@ -1429,8 +1446,9 @@ json App::StreamJson()
 		{ "outHeight", render.outputHeight } };
 
 	// What the display receives: an HDR10 or an SDR picture, 8 or 10 bits per
-	// colour; rtxHdr: that HDR picture is made from an SDR stream by RTX Video HDR.
-	stream["output"] = { { "hdr", render.outputHdr }, { "bits", render.outputBits }, { "rtxHdr", render.rtxHdr } };
+	// colour; rtxHdr: that HDR picture is made from an SDR stream by RTX Video HDR;
+	// reflex: NVIDIA Reflex is in use for this stream.
+	stream["output"] = { { "hdr", render.outputHdr }, { "bits", render.outputBits }, { "rtxHdr", render.rtxHdr }, { "reflex", render.reflex } };
 
 	stream["compare"] = { { "enabled", compare_ }, { "split", compareSplit_ } };
 	stream["audio"] = { { "volume", audio_.Volume() }, { "muted", userMuted_ } };
@@ -1551,6 +1569,7 @@ void App::ApplyRenderConfig()
 	config.forceHdr = options_.forceHdr;
 	config.pacing = settings_.GetString("display.pacing");
 	config.vsync = settings_.GetBool("display.vsync");
+	config.reflex = settings_.GetBool("display.reflex");
 	config.compare = compare_;
 	config.compareSplit = compareSplit_;
 	renderer_.SetConfig(config);
@@ -1625,7 +1644,7 @@ void App::ApplyFrame(const json &frame)
 
 void App::OnSettingChanged(const std::string &key)
 {
-	if(StartsWith(key, "image.") || key == "display.pacing" || key == "display.vsync")
+	if(StartsWith(key, "image.") || key == "display.pacing" || key == "display.vsync" || key == "display.reflex")
 		ApplyRenderConfig();
 	else if(StartsWith(key, "audio."))
 		ApplyAudio();

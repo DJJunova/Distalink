@@ -1,7 +1,7 @@
 # Distalink.exe -- native host: window, WebView2 interface, Direct3D 11 video
 # pipeline, audio, controllers. Built with MSVC; dependencies come from vcpkg.
 cmake_minimum_required(VERSION 3.24)
-project(Distalink VERSION 0.7.2 LANGUAGES CXX)
+project(Distalink VERSION 0.7.3 LANGUAGES CXX)
 
 if(NOT MSVC)
 	message(FATAL_ERROR "Distalink.exe is built with MSVC. Use scripts/build.ps1.")
@@ -134,7 +134,10 @@ if(_psr_have_dlss OR _psr_have_rtx_video)
 	# The module and NVIDIA's feature libraries go to their own folder, as they
 	# are installed: <program folder>/nvidia.
 	set(_psr_nvidia_out "${CMAKE_CURRENT_BINARY_DIR}/nvidia")
-	add_library(distalink_nvidia SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/NvidiaModule.cpp")
+	add_library(distalink_nvidia SHARED
+		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/NvidiaModule.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/Reflex.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/Reflex.h")
 	set_target_properties(distalink_nvidia PROPERTIES
 		RUNTIME_OUTPUT_DIRECTORY "${_psr_nvidia_out}"
 		PDB_OUTPUT_DIRECTORY "${_psr_nvidia_out}")
@@ -290,10 +293,10 @@ target_link_libraries(psr_input_check PRIVATE SDL3::SDL3 WIL::WIL nlohmann_json:
 
 # The parts that are plain logic, on made-up figures: the detector of the game's
 # cadence (frame generation), the lookout, the display pacer and the clock it goes
-# by. tests/logic_check.cpp.
+# by, the watch kept on NVIDIA Reflex's wait. tests/logic_check.cpp.
 add_executable(psr_logic_check EXCLUDE_FROM_ALL
-	../tests/logic_check.cpp src/app/StreamWatch.cpp src/render/Cadence.cpp src/render/DisplayPacer.cpp src/render/RefreshClock.cpp src/util/Log.cpp
-	src/util/Strings.cpp)
+	../tests/logic_check.cpp src/app/StreamWatch.cpp src/render/Cadence.cpp src/render/DisplayPacer.cpp src/render/RefreshClock.cpp src/render/ReflexWatch.cpp
+	src/util/Log.cpp src/util/Strings.cpp)
 target_include_directories(psr_logic_check PRIVATE src)
 target_compile_definitions(psr_logic_check PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 target_compile_options(psr_logic_check PRIVATE /utf-8 /EHsc /W4)

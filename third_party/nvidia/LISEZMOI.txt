@@ -72,6 +72,13 @@ dossier nvidia du dépôt, licence MIT). Distalink.exe ne contient aucun code
 NVIDIA : il charge le module au lancement, s'il le trouve dans le dossier
 « nvidia » placé à côté de lui.
 
+Le module porte aussi NVIDIA Reflex (réglage « NVIDIA Reflex » dans Image et
+4K), qui ne demande aucun SDK : il passe par NVAPI, l'interface que le pilote
+NVIDIA installe sur le PC (nvapi64.dll). Les déclarations nécessaires sont dans
+nvidia\src\Reflex.cpp ; elles suivent le SDK NVAPI, que NVIDIA publie sous
+licence MIT (https://github.com/NVIDIA/nvapi). Rien n'est à télécharger pour
+lui.
+
 Avec au moins un de ces SDK, la compilation produit ce module dans
 dist\Distalink\nvidia, avec les fichiers nvngx_*.dll et la licence de NVIDIA.
 creer_installeur.bat en fait un composant de l'installeur : il s'installe dans

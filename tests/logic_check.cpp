@@ -2,12 +2,14 @@
 // console nor a graphics card:
 //  - the detector of the game's own cadence, which frame generation follows (render/Cadence);
 //  - the lookout, which watches a stream nobody is looking at (app/StreamWatch);
-//  - the pacer that shows each picture at a refresh of the display chosen for it (render/DisplayPacer).
+//  - the pacer that shows each picture at a refresh of the display chosen for it (render/DisplayPacer);
+//  - the watch kept on NVIDIA Reflex's wait, which must never hold the stream back (render/ReflexWatch).
 // Built on demand: cmake --build <build folder> --target psr_logic_check
 #include "app/StreamWatch.h"
 #include "render/Cadence.h"
 #include "render/DisplayPacer.h"
 #include "render/RefreshClock.h"
+#include "render/ReflexWatch.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1813,6 +1815,267 @@ void CheckDisplayPacing()
 	}
 }
 
+// ------------------------------------------------------ the watch on NVIDIA Reflex
+
+/// What a driver does with the wait it is given before each picture.
+struct ReflexDriver
+{
+	/// It leaves at least this long between the ends of two waits: a limit of
+	/// pictures per second (0: none).
+	double limitUs = 0.0;
+	/// The card's work on a picture. When `holdsForCard`, the wait lasts until the
+	/// card has done with the picture just handed over: what the low latency mode
+	/// is for, so that the next picture is not queued behind it.
+	double cardUs = 1000.0;
+	bool holdsForCard = false;
+};
+
+struct ReflexRun
+{
+	int saidAfter = 0;  // pictures shown when the watch said the stream was held back (0: never)
+	int lost = 0;       // pictures of the stream never shown until then
+	int64_t keptUs = 0; // what the driver kept pictures back until then, in all
+};
+
+/// A stream whose pictures come every `streamUs`, shown by a thread that takes
+/// `workUs` on each and then gives the driver its wait, as the renderer does: what
+/// the wait cost is worked out by the renderer's own arithmetic (ReflexWatch::KeptBack)
+/// and the card is told busy by its own rule (ReflexWatch::CardBusy). Only the
+/// latest picture that has come is kept, as with the pacing for the shortest delay.
+ReflexRun RunReflex(double streamUs, double workUs, const ReflexDriver &driver, int pictures)
+{
+	psr::ReflexWatch watch;
+	ReflexRun run;
+	double now = 0.0, lastWaitEnd = -1.0e9, cardFree = 0.0;
+	double nextArrival = 0.0; // when the next picture not yet taken comes
+	for(int shown = 1; shown <= pictures; shown++)
+	{
+		// The thread takes the latest picture that has come, or waits for the next.
+		if(now >= nextArrival + streamUs)
+		{
+			const double behind = std::floor((now - nextArrival) / streamUs);
+			run.lost += static_cast<int>(behind);
+			nextArrival += behind * streamUs;
+		}
+		now = std::max(now, nextArrival);
+		nextArrival += streamUs;
+		now += workUs; // drawn, handed to the card and presented
+		cardFree = std::max(cardFree, now) + driver.cardUs;
+		// The driver's wait.
+		const double before = now;
+		double after = now + 2.0;
+		if(driver.limitUs > 0.0)
+			after = std::max(after, lastWaitEnd + driver.limitUs);
+		if(driver.holdsForCard)
+			after = std::max(after, cardFree);
+		lastWaitEnd = after;
+		now = after;
+		// The picture that waits when it ends, if any: the latest of those that came
+		// meanwhile, the others having been replaced by it.
+		double due = 0.0;
+		uint64_t replaced = 0;
+		if(nextArrival < after)
+		{
+			replaced = static_cast<uint64_t>(std::floor((after - nextArrival) / streamUs));
+			due = nextArrival + static_cast<double>(replaced) * streamUs;
+		}
+		const int64_t kept = psr::ReflexWatch::KeptBack(static_cast<int64_t>(before), static_cast<int64_t>(after), static_cast<int64_t>(due), replaced, streamUs);
+		run.keptUs += kept;
+		if(watch.Add(kept, psr::ReflexWatch::CardBusy(driver.cardUs, streamUs)))
+		{
+			run.saidAfter = shown;
+			return run;
+		}
+	}
+	return run;
+}
+
+void CheckReflexWatch()
+{
+	using psr::ReflexWatch;
+	const double stream = 1.0e6 / 59.94;
+
+	// ---- the arithmetic the renderer uses
+	// A wait with no picture waiting, or that ends before the picture comes, costs nothing.
+	Check(ReflexWatch::KeptBack(1000, 9000, 0, 0, stream) == 0, "reflex: a wait with no picture waiting costs something");
+	Check(ReflexWatch::KeptBack(1000, 9000, 9000, 0, stream) == 0 && ReflexWatch::KeptBack(1000, 9000, 12000, 0, stream) == 0,
+			"reflex: a wait that ends before the picture comes costs something");
+	// A picture that came during the wait is kept from then on; one that was there
+	// before it, for the whole wait.
+	Check(ReflexWatch::KeptBack(1000, 9000, 6000, 0, stream) == 3000, "reflex: a picture that came during the wait is not kept back from its coming");
+	Check(ReflexWatch::KeptBack(1000, 9000, 500, 0, stream) == 8000, "reflex: a picture that was there before the wait is not kept back for the whole wait");
+	// Each picture replaced meanwhile counts for the time between two pictures.
+	Check(ReflexWatch::KeptBack(1000, 9000, 6000, 2, 16683.0) == 3000 + 33366, "reflex: pictures replaced during the wait do not count for their interval");
+	Check(ReflexWatch::KeptBack(1000, 9000, 0, 1, 16683.0) == 16683, "reflex: a picture replaced counts for nothing when none waits");
+	// (a picture that waits for a later time of its own, with the smoother pacings, takes nothing off a lost one)
+	Check(ReflexWatch::KeptBack(1000, 9000, 12000, 1, 16683.0) == 16683, "reflex: a picture that is not due yet hides one that was replaced");
+	// (times that make no sense count for nothing)
+	Check(ReflexWatch::KeptBack(9000, 1000, 500, 0, stream) == 0, "reflex: a wait that ends before it began costs something");
+	// A presentation handed over as usual keeps nothing back; a long one, all of it past a millisecond.
+	Check(ReflexWatch::PresentKept(40) == 0 && ReflexWatch::PresentKept(ReflexWatch::kPresentUs) == 0 && ReflexWatch::PresentKept(-5) == 0,
+			"reflex: an ordinary presentation keeps the picture back");
+	Check(ReflexWatch::PresentKept(4500) == 3500, "reflex: a long presentation does not count past its first millisecond");
+	// The card is the limit when its work takes about all the time the stream gives it.
+	Check(!ReflexWatch::CardBusy(3000.0, stream) && !ReflexWatch::CardBusy(stream * 0.89, stream), "reflex: a card with time to spare is called busy");
+	Check(ReflexWatch::CardBusy(stream * 0.91, stream) && ReflexWatch::CardBusy(20000.0, stream), "reflex: a card whose work fills the stream's time is not called busy");
+	Check(!ReflexWatch::CardBusy(20000.0, 0.0), "reflex: a card is called busy without knowing the stream's pace");
+
+	// ---- a driver that holds nothing, or whose limit is above the stream's rate (its
+	// waits end before the next picture comes): nothing to say, ever, and nothing kept.
+	{
+		ReflexDriver driver;
+		const ReflexRun none = RunReflex(stream, 3000.0, driver, 200000);
+		Check(none.saidAfter == 0 && none.keptUs == 0 && none.lost == 0, "reflex: a driver that holds nothing is said to hold the stream back");
+		driver.limitUs = 1.0e6 / 62.0;
+		const ReflexRun above = RunReflex(stream, 3000.0, driver, 200000);
+		Check(above.saidAfter == 0 && above.keptUs == 0 && above.lost == 0, "reflex: a limit above the stream's rate is said to hold the stream back");
+		// (what a driver keeps to on a 240 Hz display with a variable refresh rate and V-Sync)
+		driver.limitUs = 1.0e6 / 224.0;
+		Check(RunReflex(stream, 9000.0, driver, 200000).saidAfter == 0, "reflex: the limit of a 240 Hz display is said to hold a stream at 60 back");
+	}
+	// ---- a limit just under the stream's rate (59 pictures per second: a 60 Hz
+	// display with a variable refresh rate and V-Sync). The waits end a quarter of a
+	// millisecond later at each picture. For the first fifty that costs nothing (the
+	// next picture has not come yet); then each picture waits a little longer than
+	// the one before, until one would be lost. Found before that.
+	{
+		ReflexDriver driver;
+		driver.limitUs = 1.0e6 / 59.0;
+		const ReflexRun run = RunReflex(stream, 3000.0, driver, 2000);
+		Check(run.saidAfter > 0 && run.saidAfter <= 90, "reflex: a limit just under the stream's rate was found after " + std::to_string(run.saidAfter) + " pictures");
+		Check(run.lost == 0, "reflex: " + std::to_string(run.lost) + " pictures were lost before a limit under the stream's rate was found");
+		// ...and whatever the card's own work, short of being the limit itself: a long
+		// upscaling (12 ms of the 16.7) hides nothing.
+		driver.cardUs = 12000.0;
+		const ReflexRun loaded = RunReflex(stream, 3000.0, driver, 2000);
+		Check(loaded.saidAfter > 0 && loaded.saidAfter <= 90 && loaded.lost == 0,
+				"reflex: with a long upscaling, a limit under the stream's rate was found after " + std::to_string(loaded.saidAfter) + " pictures");
+	}
+	// ---- a limit well under it (50, 30 pictures per second): found at once. At 30,
+	// one picture in two is lost whatever the wait of the one that is shown.
+	{
+		ReflexDriver driver;
+		driver.limitUs = 20000.0;
+		const ReflexRun at50 = RunReflex(stream, 3000.0, driver, 2000);
+		Check(at50.saidAfter > 0 && at50.saidAfter <= 30, "reflex: a limit of 50 pictures per second was found after " + std::to_string(at50.saidAfter) + " pictures");
+		driver.limitUs = 33333.0;
+		const ReflexRun at30 = RunReflex(stream, 3000.0, driver, 2000);
+		Check(at30.saidAfter > 0 && at30.saidAfter <= 6, "reflex: a limit of 30 pictures per second was found after " + std::to_string(at30.saidAfter) + " pictures");
+	}
+	// ---- a card that is the limit: 20 ms of work on each picture of a stream that
+	// gives it 16.7. The driver holds each picture until the card is free, pictures
+	// are lost (they would be anyway), and that is what Reflex is for: left alone.
+	{
+		ReflexDriver driver;
+		driver.cardUs = 20000.0;
+		driver.holdsForCard = true;
+		const ReflexRun run = RunReflex(stream, 3000.0, driver, 20000);
+		Check(run.saidAfter == 0, "reflex: the waits of a card that is the limit are held against the driver");
+		Check(run.lost > 1000 && run.keptUs > 0, "reflex: a card slower than the stream loses no picture: the check checks nothing");
+		// The same waits from a card that has the time (the driver holding the stream
+		// for another reason) are not left alone.
+		driver.cardUs = 5000.0;
+		driver.holdsForCard = false;
+		driver.limitUs = 20000.0;
+		Check(RunReflex(stream, 3000.0, driver, 20000).saidAfter > 0, "reflex: the same waits with a card that has the time are left alone");
+	}
+
+	// ---- waits that are short stay unsaid however long they go on; a little longer
+	// (over half a millisecond a picture), they are said, once.
+	{
+		ReflexWatch watch;
+		for(int i = 0; i < 100000; i++)
+			Check(!watch.Add(400, false), "reflex: waits of 0.4 ms were held against the driver");
+		Check(watch.KeptUs() == 400 * ReflexWatch::kPictures && watch.Pictures() == ReflexWatch::kPictures, "reflex: the watch's sum is not that of the pictures it watches");
+	}
+	{
+		ReflexWatch watch;
+		int said = 0, at = 0;
+		for(int i = 1; i <= 1000; i++)
+		{
+			if(watch.Add(600, false))
+			{
+				said++;
+				at = i;
+			}
+		}
+		Check(said == 1 && at == 101, "reflex: waits of 0.6 ms were said " + std::to_string(said) + " times, first at picture " + std::to_string(at));
+		// (and anew after a reset)
+		watch.Reset();
+		Check(watch.KeptUs() == 0 && watch.Pictures() == 0, "reflex: a reset keeps what was kept back");
+		said = 0;
+		for(int i = 1; i <= 100; i++)
+			said += watch.Add(600, false) ? 1 : 0;
+		Check(said == 0 && watch.Pictures() == 100 && watch.Add(600, false), "reflex: a watch that was reset does not start anew");
+	}
+	// ---- a driver that keeps to its limit inside the presentations (4 ms each): the
+	// same, by what the presentations took.
+	{
+		ReflexWatch watch;
+		int at = 0;
+		for(int i = 1; i <= 200 && at == 0; i++)
+			at = watch.Add(ReflexWatch::PresentKept(4000), false) ? i : 0;
+		Check(at == 21, "reflex: presentations of 4 ms were held against the driver at picture " + std::to_string(at));
+	}
+	// ---- pictures made while the card is the limit count for nothing, and still
+	// take their place among the pictures watched.
+	{
+		// (a heavy stretch, then the card has the time again and the driver still holds)
+		ReflexWatch watch;
+		for(int i = 0; i < 500; i++)
+			Check(!watch.Add(8000, true), "reflex: a wait while the card is the limit was held against the driver");
+		Check(watch.KeptUs() == 0, "reflex: waits while the card is the limit add up");
+		int at = 0;
+		for(int i = 1; i <= 200 && at == 0; i++)
+			at = watch.Add(1000, false) ? i : 0;
+		Check(at == 61, "reflex: after a heavy stretch, waits of 1 ms were said at picture " + std::to_string(at));
+	}
+	{
+		// (one picture in two: half the pictures watched count, 36 ms in all, under the limit)
+		ReflexWatch watch;
+		for(int i = 0; i < 10000; i++)
+			Check(!watch.Add(600, i % 2 == 0), "reflex: waits of 0.6 ms one picture in two were held against the driver");
+		Check(watch.KeptUs() == 600 * ReflexWatch::kPictures / 2, "reflex: pictures of a busy card do not take their place among those watched");
+	}
+	{
+		// (one picture in three: 80 of the 120 count, and 1 ms each is over the limit at the 61st of them)
+		ReflexWatch watch;
+		int at = 0;
+		for(int i = 1; i <= 400 && at == 0; i++)
+			at = watch.Add(1000, i % 3 == 0) ? i : 0;
+		Check(at == 91, "reflex: with one picture in three made by a busy card, waits of 1 ms were said at picture " + std::to_string(at));
+	}
+	// ---- one long halt is not a limit being kept to (the display changing mode, the
+	// driver busy for a moment); nor are three in two seconds. Four are.
+	{
+		ReflexWatch watch;
+		Check(!watch.Add(300000, false), "reflex: one long halt was held against the driver");
+		for(int i = 0; i < 30; i++)
+			Check(!watch.Add(0, false), "reflex: nothing kept back, and held against the driver");
+		Check(!watch.Add(250000, false) && !watch.Add(40000, false), "reflex: three halts were held against the driver");
+		Check(watch.Add(21000, false), "reflex: four halts in two seconds were not held against the driver");
+	}
+	// ...and halts as far apart as the pictures watched never add up: there is only
+	// ever one of them among those.
+	{
+		ReflexWatch watch;
+		for(int i = 0; i < 100; i++)
+		{
+			Check(!watch.Add(1000000, false), "reflex: halts far apart were held against the driver");
+			Check(watch.KeptUs() == ReflexWatch::kMostEachUs, "reflex: a halt counts for more than a picture may");
+			for(int j = 1; j < ReflexWatch::kPictures; j++)
+				Check(!watch.Add(0, false), "reflex: nothing kept back, and held against the driver");
+		}
+	}
+	// Times that make no sense (a clock read twice in the wrong order) count for nothing.
+	{
+		ReflexWatch watch;
+		for(int i = 0; i < 1000; i++)
+			Check(!watch.Add(-5000, false), "reflex: a negative wait was held against the driver");
+		Check(watch.KeptUs() == 0, "reflex: negative waits add up");
+	}
+}
+
 } // namespace
 
 int main()
@@ -1832,6 +2095,8 @@ int main()
 		std::printf("Display clock checks passed\n");
 		CheckDisplayPacing();
 		std::printf("Display pacing checks passed\n");
+		CheckReflexWatch();
+		std::printf("Reflex watch checks passed\n");
 		return 0;
 	}
 	catch(const std::exception &e)

@@ -31,6 +31,7 @@ const CAPS = [
   ['dlss', 'cap.gpu.dlss'],
   ['fsr', 'cap.gpu.fsr', 'fsrName'],
   ['xess', 'cap.gpu.xess', 'xessName'],
+  ['reflex', 'cap.gpu.reflex'],
   ['hevc', 'cap.gpu.hevc'],
   ['hevc10', 'cap.gpu.hevc10'],
 ];

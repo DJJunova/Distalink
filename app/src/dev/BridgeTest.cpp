@@ -257,6 +257,25 @@ LR"JS(
       pass: !!generated && generated.frameGen === 2,
       detail: generated ? `${generated.fps} -> ${generated.displayFps} pictures per second, +${generated.frameGenDelayMs} ms, ${generated.frameGenGpuMs} ms GPU` : '' });
     await step('frame generation off again', 'settings.reset', { key: 'image.frameGen' }, 'ok');
+    // NVIDIA Reflex during the stream, where the graphics card has it: the state says
+    // when it is in use.
+    if (state.system.gpu.reflex) {
+      const inUse = async (wanted) => {
+        let said = null;
+        for (let i = 0; i < 40 && said !== wanted; i++) {
+          if (i) await sleep(100);
+          const s = await bridge.call('app.ready');
+          said = !!(s.stream && s.stream.output && s.stream.output.reflex);
+        }
+        return said;
+      };
+      await step('NVIDIA Reflex on during the stream', 'settings.set', { key: 'display.reflex', value: true }, 'ok');
+      const on = await inUse(true);
+      results.push({ name: 'the state says it is in use', cmd: 'app.ready', expect: 'true', got: String(on), pass: on === true });
+      await step('NVIDIA Reflex off again', 'settings.reset', { key: 'display.reflex' }, 'ok');
+      const off = await inUse(false);
+      results.push({ name: 'the state says it no longer is', cmd: 'app.ready', expect: 'false', got: String(off), pass: off === false });
+    }
     await step('tap PS', 'stream.button', { button: 'ps' }, 'ok');
     await step('hold and release Share', 'stream.button', { button: 'share', action: 'down' }, 'ok');
     await step('release Share', 'stream.button', { button: 'share', action: 'up' }, 'ok');

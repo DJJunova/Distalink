@@ -5,6 +5,8 @@
 #include "render/RefreshClock.h"
 #include "render/FrameGen.h"
 #include "render/MotionEstimator.h"
+#include "render/Reflex.h"
+#include "render/ReflexWatch.h"
 #include "render/RtxVideo.h"
 #include "render/Upscalers.h"
 
@@ -73,6 +75,9 @@ struct RenderConfig
 	int displaySdrWhiteNits = 0; // level Windows gives SDR white in HDR mode, 0: unknown
 	std::string pacing = "latency"; // latency, balanced, smooth
 	bool vsync = true;
+	/// NVIDIA Reflex (see Reflex.h): the driver's low latency mode, and the graphics
+	/// card kept at its highest clock while the stream is shown.
+	bool reflex = false;
 	/// Frame generation: pictures shown for each picture of the stream, 1 (none)
 	/// to 6. Never more than the display can show: see displayHz.
 	int frameGen = 1;
@@ -138,6 +143,8 @@ struct RenderStats
 	int outputBits = 8;
 	/// The HDR picture is made from an SDR stream by RTX Video HDR.
 	bool rtxHdr = false;
+	/// NVIDIA Reflex is in use for this stream.
+	bool reflex = false;
 	/// Pictures shown since the stream began, generated ones included, and generated
 	/// pictures given up: the next picture of the stream was already there, or the
 	/// display was a refresh behind (see Renderer::DrawFrame).
@@ -217,6 +224,11 @@ public:
 	/// True once after frame generation was reduced because the graphics card
 	/// could not produce the pictures in time.
 	bool TakeFrameGenSlowNotice() { return fgSlowNotice_.exchange(false); }
+	/// NVIDIA Reflex was asked for and this card's driver does not offer it: told once.
+	bool TakeReflexMissingNotice() { return reflexMissingNotice_.exchange(false); }
+	/// false once it is known that NVIDIA Reflex cannot be used on this graphics
+	/// card (it is looked for the first time a stream asks for it).
+	bool ReflexUsable() const { return !reflexMissing_; }
 
 	/// source: the console's own picture instead of the upscaled one.
 	/// done runs on the main thread.
@@ -277,7 +289,17 @@ private:
 	/// judged: the picture was already measured for the game's cadence (it was
 	/// taken from the queue by the turn before: see SkipRepeatedPictures).
 	void DrawFrame(AVFrame *frame, bool judged = false);
-	void Present();
+	/// own: the presentation of the stream's own picture (NVIDIA Reflex is told of
+	/// it), not of a generated picture or of the idle colour.
+	void Present(bool own = false);
+	// NVIDIA Reflex (see Reflex.h and ReflexWatch.h)
+	bool OpenReflex();
+	uint32_t ReflexWanted(const RenderConfig &config);
+	void UpdateReflex(const RenderConfig &config);
+	void StopReflex();
+	void PauseReflex();
+	void ReflexSleep();
+	void ReportReflex();
 	/// In step with the display: waits until it has taken the last presentation.
 	void WaitForRoom(bool vsync);
 	bool EnsureDoneFence();
@@ -606,6 +628,31 @@ private:
 	std::atomic<bool> vsrSdkAvailable_{ false };
 	bool vsrSdkFailed_ = false;
 
+	// NVIDIA Reflex
+	Reflex reflex_;
+	ReflexWatch reflexWatch_;
+	std::atomic<bool> reflexMissing_{ false }; // looked for on this device, and not there
+	std::atomic<bool> reflexMissingNotice_{ false };
+	uint32_t reflexFlags_ = 0;       // what the driver was last asked for (PSR_NV_REFLEX_*, 0: nothing)
+	uint32_t reflexPausedFlags_ = 0; // what it was asked for when the window was hidden (0: it was not)
+	bool reflexMarkers_ = false;     // the driver is told of each picture's moments
+	uint64_t reflexFrame_ = 0;       // number of the picture being made (it only ever goes up)
+	bool reflexBegun_ = false;       // that picture was begun under the driver's low latency mode
+	bool reflexSleepDue_ = false;    // a picture was presented: the driver's wait comes before the next
+	bool reflexHeld_ = false;        // the driver held this stream's pictures back: its low latency mode is left out
+	bool reflexCardBusy_ = false;    // the card's own work takes about all the time the stream gives it
+	int64_t reflexPresentKeptUs_ = 0; // what this picture's presentations kept it back
+	int64_t reflexCheckUs_ = 0;      // when to read what the driver made of the request (0: done)
+	int64_t reflexSinceUs_ = 0;      // (development aid: when this stream first asked for it)
+	// (for the log: what the driver's wait took, and what the driver kept back, since the stream began)
+	int64_t reflexSleepSumUs_ = 0;
+	int64_t reflexSleepMaxUs_ = 0;
+	int64_t reflexKeptSumUs_ = 0;
+	int reflexSleeps_ = 0;
+	int64_t reflexReportUs_ = 0;
+	/// The last picture of the stream was not drawn: the window was hidden.
+	bool wasHidden_ = false;
+
 	// DLSS
 	MotionEstimator motion_;
 	Target dlssOutput_; // when DLSS works at another size than the output
@@ -690,6 +737,7 @@ private:
 	uint64_t fgWaitCount_ = 0;
 	double fgMeasuredDelayMs_ = 0; // the same, per picture, smoothed: the delay the generation adds
 	int fgCatchUpHold_ = 0;   // intervals left before a refresh may be won back again (see DrawFrame)
+	int64_t fgTurnUs_ = 0;    // when pictures were last generated from (0: not yet): a pause starts the generator anew
 	int shownWindowPictures_ = 0;
 	double displayFps_ = 0;
 	int fgFactorInUse_ = 1;

@@ -124,6 +124,72 @@ double PaceOption(std::string_view name, double fallback)
 	return fallback;
 }
 
+/// Development aid (DISTALINK_REFLEX="name=value;name=value"): NVIDIA Reflex used
+/// otherwise than the settings say, for a test run.
+///  mode=off|on|lowlatency|boost  on: what the setting gives, the driver's low latency
+///              mode and the card's clock held up; the two others: one half alone
+///  sleep=0     the driver is never given the moment to hold a picture back
+///  markers=0   nor told of the pictures' moments
+///  limit=<us>  the driver is asked to leave that long between two pictures: it then
+///              holds the stream back, which is what ReflexWatch is there to find
+///  until=<s>   switched off that long after the stream first asked for it, the
+///              playback going on (the card comes back to its own clock)
+///  refuse=1    the driver is taken not to offer it (what the user is then told)
+///  log=1|2     what the driver measured, in the log every five seconds (2: with the
+///              times of the last picture it tells of)
+struct ReflexTest
+{
+	std::string mode;
+	bool sleep = true;
+	bool markers = true;
+	uint32_t limitUs = 0;
+	double untilSec = 0.0;
+	bool refuse = false;
+	int log = 0;
+};
+
+const ReflexTest &ReflexOptions()
+{
+	static const ReflexTest test = [] {
+		ReflexTest read;
+		char buffer[256];
+		size_t length = 0;
+		if(getenv_s(&length, buffer, sizeof(buffer), "DISTALINK_REFLEX") != 0 || length == 0)
+			return read;
+		const std::string_view text(buffer);
+		size_t at = 0;
+		while(at < text.size())
+		{
+			size_t end = text.find(';', at);
+			if(end == std::string_view::npos)
+				end = text.size();
+			const std::string_view item = text.substr(at, end - at);
+			at = end + 1;
+			const size_t equals = item.find('=');
+			if(equals == std::string_view::npos)
+				continue;
+			const std::string_view name = item.substr(0, equals);
+			const std::string value(item.substr(equals + 1));
+			if(name == "mode")
+				read.mode = value;
+			else if(name == "sleep")
+				read.sleep = value != "0";
+			else if(name == "markers")
+				read.markers = value != "0";
+			else if(name == "limit")
+				read.limitUs = static_cast<uint32_t>(std::max(0, std::atoi(value.c_str())));
+			else if(name == "until")
+				read.untilSec = std::atof(value.c_str());
+			else if(name == "refuse")
+				read.refuse = value == "1";
+			else if(name == "log")
+				read.log = std::atoi(value.c_str());
+		}
+		return read;
+	}();
+	return test;
+}
+
 /// Windows 11 no longer honours a request for accurate timers from a program
 /// whose window is covered or minimised and that makes no sound: its waits go
 /// back to steps of 15.6 ms, and whatever is paced with them comes in fits and
@@ -338,6 +404,13 @@ bool Renderer::Start(HWND window, D3DDevice *device, std::wstring rtxDataDir)
 	preparedForStream_ = false;
 	prepareVsr_ = false;
 	timerPeriodSet_ = false;
+	// (NVIDIA Reflex is looked for again: the device may be another card's)
+	reflexMissing_ = false;
+	reflexFlags_ = reflexPausedFlags_ = 0;
+	reflexMarkers_ = reflexBegun_ = reflexSleepDue_ = reflexHeld_ = false;
+	reflexCheckUs_ = 0;
+	wasHidden_ = false;
+	fgTurnUs_ = 0;
 	wideRefused_ = hdrRefused_ = false;
 	rtxHdrFailed_ = false;
 	occluded_ = false;
@@ -897,6 +970,32 @@ void Renderer::ThreadMain()
 				doneFailed_ = false;
 			doneTimeouts_ = 0;
 			rhythmReportUs_ = NowUs();
+			// (NVIDIA Reflex: what the driver did during the stream before says nothing of this one)
+			reflexHeld_ = false;
+			reflexPausedFlags_ = 0;
+			reflexSinceUs_ = 0;
+			reflexWatch_.Reset();
+			reflexSleepSumUs_ = reflexSleepMaxUs_ = reflexKeptSumUs_ = 0;
+			reflexSleeps_ = 0;
+			wasHidden_ = false;
+			fgTurnUs_ = 0;
+			// (looked for now when this stream wants it, not while its first picture
+			// waits: loading the module and starting the driver's interface takes a moment)
+			if(!deviceLost_)
+			{
+				RenderConfig wanted;
+				{
+					std::lock_guard lock(stateMutex_);
+					wanted = config_;
+				}
+				if(ReflexWanted(wanted) != 0)
+				{
+					std::lock_guard d3d(device_->Lock());
+					OpenReflex();
+				}
+				// (asked for by the first picture, not by this look)
+				reflexSinceUs_ = 0;
+			}
 			{
 				std::lock_guard lock(stateMutex_);
 				stats_ = RenderStats{};
@@ -990,11 +1089,35 @@ void Renderer::ThreadMain()
 				if(swapChain_->Present(0, DXGI_PRESENT_TEST) != DXGI_STATUS_OCCLUDED)
 					occluded_ = false;
 			}
-			if(!occluded_)
+			// A minimised window too: Windows does not always say it through the
+			// presentation, which then goes on being accepted for a window nobody sees,
+			// with all the work that makes its picture. (Unless a screenshot is asked
+			// for: it is taken from a picture drawn for it, as it always was.)
+			bool hidden = occluded_;
+			if(!hidden && IsIconic(window_))
+			{
+				std::lock_guard lock(stateMutex_);
+				hidden = screenshots_.empty();
+			}
+			if(!hidden)
+			{
+				if(wasHidden_)
+				{
+					// (shown again: its pictures per second are counted from now, not
+					// over the time nothing was drawn)
+					wasHidden_ = false;
+					fpsWindowStartUs_ = 0;
+					fpsWindowFrames_ = 0;
+					shownWindowPictures_ = 0;
+				}
 				DrawFrame(frame, judged);
+			}
 			else
 			{
+				wasHidden_ = true;
 				FailScreenshots(); // nothing is drawn for a window that is not shown
+				// (nor is the graphics card kept at its highest clock for it)
+				PauseReflex();
 				// (whoever watches the stream still gets its picture)
 				if(probing_)
 					ProbeHidden(frame);
@@ -1008,6 +1131,8 @@ void Renderer::ThreadMain()
 			}
 			ForgetSource(frame);
 			av_frame_free(&frame);
+			// (NVIDIA Reflex: the picture is shown; the driver's wait comes before the next)
+			ReflexSleep();
 			continue;
 		}
 
@@ -1040,6 +1165,7 @@ void Renderer::ThreadMain()
 				if(paceMode_ != 0)
 					ReportDisplayRhythm();
 				RestartPacer(0);
+				StopReflex();
 				// A disconnected console must not retain its decoder surfaces,
 				// full-resolution working textures or inference networks.
 				std::lock_guard d3d(device_->Lock());
@@ -1080,8 +1206,10 @@ void Renderer::ThreadMain()
 
 	if(heldFrame_)
 		av_frame_free(&heldFrame_);
+	StopReflex();
 	{
 		std::lock_guard d3d(device_->Lock());
+		reflex_.Close();
 		ReleaseVideoProcessor();
 		StopDlss();
 		StopModuleUpscaler();
@@ -1450,7 +1578,7 @@ void Renderer::DrawIdle()
 	Present();
 }
 
-void Renderer::Present()
+void Renderer::Present(bool own)
 {
 	bool vsync;
 	{
@@ -1458,10 +1586,31 @@ void Renderer::Present()
 		vsync = config_.vsync;
 	}
 	const bool tearing = !vsync && (swapChainFlags_ & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
+	// NVIDIA Reflex follows the stream's own pictures: the driver is told of the
+	// presentation of each. The pictures generated between two of them are shown
+	// without a word: told of them, it would count them into a rate of its own to
+	// keep, which the console's pictures cannot follow.
+	const bool told = own && reflexBegun_ && reflexMarkers_;
+	if(told)
+		reflex_.Marker(PSR_NV_REFLEX_PRESENT_START, reflexFrame_);
 	const int64_t asked = NowUs();
 	lastPresentAskedUs_ = asked;
 	HRESULT hr = swapChain_->Present(vsync ? 1 : 0, tearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
 	lastPresentUs_ = NowUs();
+	if(told)
+		reflex_.Marker(PSR_NV_REFLEX_PRESENT_END, reflexFrame_);
+	if(reflexBegun_)
+	{
+		// (a driver that keeps to a limit of pictures per second can do so in here,
+		// for any presentation: counted with what its wait takes, see ReflexWatch)
+		reflexPresentKeptUs_ += ReflexWatch::PresentKept(lastPresentUs_ - asked);
+		if(own)
+		{
+			// (this picture is over for the driver: its wait comes before the next one)
+			reflexBegun_ = false;
+			reflexSleepDue_ = true;
+		}
+	}
 	presentedSinceWait_ = true;
 	// (development aid: a presentation that holds the thread for long is what a
 	// picture given up, or a hitch in the pictures shown, usually comes from)
@@ -1486,6 +1635,235 @@ void Renderer::Present()
 				LogError("render", "Present failed: {}", HresultText(hr));
 			}
 		}
+	}
+}
+
+/// Looks for NVIDIA Reflex on this device, once. false: it is not there. Without the
+/// module, or on another maker's card, there is nothing to say of that (the settings
+/// do not offer it); on an NVIDIA card with the module it is the driver's answer,
+/// and the user is told. Called with the Direct3D lock held.
+bool Renderer::OpenReflex()
+{
+	if(reflex_.Opened())
+		return true;
+	if(reflexMissing_)
+		return false;
+	const bool expected = device_->Info().Nvidia() && RtxVideo::ModuleInstalled();
+	if(!expected || ReflexOptions().refuse || !reflex_.Open(device_->Device()))
+	{
+		reflexMissing_ = true;
+		if(expected)
+			reflexMissingNotice_ = true;
+	}
+	return !reflexMissing_;
+}
+
+/// What the settings (or a test) ask of NVIDIA Reflex right now, as PSR_NV_REFLEX_*.
+uint32_t Renderer::ReflexWanted(const RenderConfig &config)
+{
+	const ReflexTest &test = ReflexOptions();
+	constexpr uint32_t kBoth = PSR_NV_REFLEX_LOW_LATENCY | PSR_NV_REFLEX_BOOST;
+	uint32_t flags = config.reflex ? kBoth : 0u;
+	if(!test.mode.empty())
+		flags = test.mode == "on" ? kBoth : test.mode == "lowlatency" ? PSR_NV_REFLEX_LOW_LATENCY : test.mode == "boost" ? PSR_NV_REFLEX_BOOST : 0u;
+	if(flags != 0 && test.untilSec > 0.0)
+	{
+		if(reflexSinceUs_ == 0)
+			reflexSinceUs_ = NowUs();
+		else if(static_cast<double>(NowUs() - reflexSinceUs_) > test.untilSec * 1.0e6)
+			flags = 0;
+	}
+	// (the driver was found holding the stream's pictures back: see ReflexWatch)
+	if(reflexHeld_)
+		flags &= ~static_cast<uint32_t>(PSR_NV_REFLEX_LOW_LATENCY);
+	return flags;
+}
+
+/// NVIDIA Reflex follows the setting: the driver is asked for it when the stream's
+/// first picture is drawn, and again whenever what is wanted changes (the setting, a
+/// window shown again, the driver found holding pictures back). Called with the
+/// Direct3D lock held, on the render thread.
+void Renderer::UpdateReflex(const RenderConfig &config)
+{
+	const uint32_t flags = ReflexWanted(config);
+	// (a window shown again takes up what it had, without a word)
+	const bool resumed = reflexPausedFlags_ != 0 && flags == reflexPausedFlags_;
+	reflexPausedFlags_ = 0;
+	if(flags == reflexFlags_)
+		return;
+	if(flags != 0 && !OpenReflex())
+		return;
+	if(!reflex_.Opened())
+		return; // (nothing was ever switched on)
+	constexpr uint32_t kBoth = PSR_NV_REFLEX_LOW_LATENCY | PSR_NV_REFLEX_BOOST;
+	const bool lowLatency = (flags & PSR_NV_REFLEX_LOW_LATENCY) != 0;
+	// (the least time between two pictures is only ever asked for by a test)
+	if(!reflex_.SetMode(flags, lowLatency ? ReflexOptions().limitUs : 0u))
+	{
+		reflexFlags_ = 0;
+		reflexMarkers_ = false;
+		reflexBegun_ = false;
+		reflexSleepDue_ = false;
+		if(flags != 0)
+		{
+			// (refused: not asked again on every picture, and the user is told)
+			reflexMissing_ = true;
+			reflexMissingNotice_ = true;
+			reflex_.Close();
+		}
+		return;
+	}
+	if(!resumed || flags == 0)
+	{
+		LogInfo("render", "NVIDIA Reflex: {}", flags == 0 ? "off"
+				: flags == kBoth ? "on (the driver's low latency mode, the graphics card kept at its highest clock)"
+				: lowLatency ? "the driver's low latency mode alone" : "the graphics card kept at its highest clock, the driver's low latency mode left out");
+	}
+	if(lowLatency && (reflexFlags_ & PSR_NV_REFLEX_LOW_LATENCY) == 0)
+	{
+		// (what was watched before the mode was off says nothing of now)
+		reflexWatch_.Reset();
+		// (what the driver makes of the request is read a moment later: see DrawFrame)
+		if(!resumed)
+			reflexCheckUs_ = NowUs() + 2000000;
+	}
+	reflexFlags_ = flags;
+	reflexMarkers_ = lowLatency && ReflexOptions().markers;
+	reflexBegun_ = false;
+	reflexSleepDue_ = false;
+	reflexReportUs_ = NowUs();
+}
+
+/// The stream is over: the driver's low latency mode is dropped and, above all, the
+/// graphics card manages its clock by itself again (kept at its highest it draws
+/// some twenty watts more, for nothing on the home screen).
+void Renderer::StopReflex()
+{
+	reflexPausedFlags_ = 0;
+	reflexCheckUs_ = 0;
+	if(reflexFlags_ == 0)
+		return;
+	std::lock_guard d3d(device_->Lock());
+	ReportReflex();
+	reflex_.SetMode(0);
+	reflexFlags_ = 0;
+	reflexMarkers_ = false;
+	reflexBegun_ = false;
+	reflexSleepDue_ = false;
+}
+
+/// The window is hidden and nothing is drawn: the same, until a picture is drawn
+/// again (UpdateReflex then takes up what the settings say).
+void Renderer::PauseReflex()
+{
+	if(reflexFlags_ == 0)
+		return;
+	{
+		std::lock_guard d3d(device_->Lock());
+		reflex_.SetMode(0);
+	}
+	reflexPausedFlags_ = reflexFlags_;
+	reflexFlags_ = 0;
+	reflexMarkers_ = false;
+	reflexBegun_ = false;
+	reflexSleepDue_ = false;
+	reflexCheckUs_ = 0;
+	std::lock_guard lock(stateMutex_);
+	stats_.reflex = false;
+}
+
+/// Between two pictures: where the driver holds the program back when the graphics
+/// card still has the last picture's work to do. With a stream that is next to
+/// never (the card works a few milliseconds per picture), and what the driver takes
+/// of the stream's time, there or in the presentations, is watched: see ReflexWatch.
+/// Called without the Direct3D lock.
+void Renderer::ReflexSleep()
+{
+	if(!reflexSleepDue_)
+		return;
+	reflexSleepDue_ = false;
+	if((reflexFlags_ & PSR_NV_REFLEX_LOW_LATENCY) == 0)
+		return;
+	// (what this picture's presentations already kept it back)
+	int64_t keptUs = reflexPresentKeptUs_;
+	reflexPresentKeptUs_ = 0;
+	if(ReflexOptions().sleep)
+	{
+		const int64_t before = NowUs();
+		const uint64_t droppedBefore = dropped_;
+		reflex_.Sleep();
+		const int64_t after = NowUs();
+		// (the picture that waits: the one this turn took ahead, or the queue's)
+		const int64_t dueUs = heldFrame_ ? lastTakenDueUs_ : NextDueUs();
+		double intervalUs;
+		{
+			std::lock_guard lock(queueMutex_);
+			intervalUs = intervalUs_;
+		}
+		keptUs += ReflexWatch::KeptBack(before, after, dueUs, dropped_ - droppedBefore, intervalUs);
+		reflexSleeps_++;
+		reflexSleepSumUs_ += after - before;
+		reflexSleepMaxUs_ = std::max(reflexSleepMaxUs_, after - before);
+	}
+	reflexKeptSumUs_ += keptUs;
+	if(reflexWatch_.Add(keptUs, reflexCardBusy_))
+	{
+		reflexHeld_ = true;
+		LogWarn("render",
+				"NVIDIA Reflex: the driver was holding the stream's pictures back ({:.1f} ms over the last {} of them) although the graphics card has the time to "
+				"make them: a limit of pictures per second kept by the driver (a variable refresh rate with V-Sync, a maximum set in the NVIDIA app)? Its low "
+				"latency mode is left out for this stream{}",
+				static_cast<double>(reflexWatch_.KeptUs()) / 1000.0, reflexWatch_.Pictures(),
+				(reflexFlags_ & PSR_NV_REFLEX_BOOST) != 0 ? "; the card stays at its highest clock" : "");
+	}
+}
+
+/// For the log: what the driver says of Reflex and of the last pictures it followed,
+/// and what its waits took since the stream began. Called with the Direct3D lock held.
+void Renderer::ReportReflex()
+{
+	reflexReportUs_ = NowUs();
+	if(reflexFlags_ == 0)
+		return;
+	if((reflexFlags_ & PSR_NV_REFLEX_LOW_LATENCY) == 0)
+	{
+		LogInfo("render", "NVIDIA Reflex during this stream: the graphics card kept at its highest clock, the driver's low latency mode left out");
+		return;
+	}
+	PsrNvReflexStatus status{};
+	const bool haveStatus = reflex_.ReadStatus(status);
+	static PsrNvReflexReport reports[64];
+	const int count = reflexMarkers_ ? reflex_.ReadReports(reports, 64) : 0;
+	// The card's own work on a picture, and how long after the picture's beginning
+	// it had done with it (the presentation, which waits for the display, included;
+	// with frame generation, the generated pictures too).
+	double activeUs = 0, toDoneUs = 0;
+	int whole = 0;
+	for(int i = 0; i < count; i++)
+	{
+		const PsrNvReflexReport &report = reports[i];
+		if(report.simStartUs == 0 || report.gpuEndUs < report.simStartUs)
+			continue;
+		whole++;
+		activeUs += report.gpuActiveUs;
+		toDoneUs += static_cast<double>(report.gpuEndUs - report.simStartUs);
+	}
+	const double pictures = whole > 0 ? whole * 1000.0 : 1.0;
+	LogInfo("render",
+			"NVIDIA Reflex during this stream: low latency mode {} for the driver, its wait {}; {} pictures, the wait took {:.3f} ms on average and {:.2f} ms at most, "
+			"and the driver kept pictures that had come back for {:.1f} ms in all; by the driver's own account the card works {:.2f} ms on a picture and has done "
+			"with it {:.2f} ms after it was begun (over its last {} pictures)",
+			haveStatus ? (status.lowLatency ? "on" : "OFF") : "unknown", haveStatus ? (status.usesSleep ? "in use" : "not in use") : "unknown", reflexSleeps_,
+			reflexSleeps_ > 0 ? static_cast<double>(reflexSleepSumUs_) / 1000.0 / reflexSleeps_ : 0.0, static_cast<double>(reflexSleepMaxUs_) / 1000.0,
+			static_cast<double>(reflexKeptSumUs_) / 1000.0, activeUs / pictures, toDoneUs / pictures, whole);
+	if(ReflexOptions().log >= 2 && count > 0)
+	{
+		const PsrNvReflexReport &r = reports[count - 1];
+		LogInfo("render",
+				"Reflex, picture {}: begun {} drawing {}..{} presentation {}..{} driver {}..{} system queue {}..{} card {}..{}, working {} us, {} us after the one before "
+				"(the driver's last wait: {} us)",
+				r.frame, r.simStartUs, r.renderSubmitStartUs, r.renderSubmitEndUs, r.presentStartUs, r.presentEndUs, r.driverStartUs, r.driverEndUs, r.osQueueStartUs,
+				r.osQueueEndUs, r.gpuStartUs, r.gpuEndUs, r.gpuActiveUs, r.gpuFrameUs, haveStatus ? status.sleepIntervalUs : 0u);
 	}
 }
 
@@ -3319,6 +3697,35 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	else if(cadenceOn_)
 		StopCadence(); // switched off: give its surfaces back
 
+	// ---- NVIDIA Reflex: the driver follows this picture from here to the display
+	UpdateReflex(config);
+	reflexBegun_ = (reflexFlags_ & PSR_NV_REFLEX_LOW_LATENCY) != 0;
+	reflexPresentKeptUs_ = 0;
+	// (the markers only feed the driver's own account of the picture, read for the
+	// log. What was drawn before this point, for the probe or to tell the game's
+	// cadence, is not in it; the pictures generated before this one are.)
+	if(reflexBegun_ && reflexMarkers_)
+	{
+		reflexFrame_++;
+		reflex_.Marker(PSR_NV_REFLEX_SIMULATION_START, reflexFrame_);
+		reflex_.Marker(PSR_NV_REFLEX_SIMULATION_END, reflexFrame_);
+		reflex_.Marker(PSR_NV_REFLEX_RENDERSUBMIT_START, reflexFrame_);
+	}
+	// (two seconds after it was asked for: what the driver made of the request. The
+	// NVIDIA app can set the low latency mode otherwise for a program.)
+	if(reflexCheckUs_ != 0 && entered >= reflexCheckUs_)
+	{
+		reflexCheckUs_ = 0;
+		PsrNvReflexStatus status{};
+		if(reflexBegun_ && reflex_.ReadStatus(status))
+		{
+			if(status.lowLatency)
+				LogInfo("render", "NVIDIA Reflex: the driver confirms its low latency mode{}", status.fullscreenVrr ? " (variable refresh rate in use)" : "");
+			else
+				LogWarn("render", "NVIDIA Reflex: the driver keeps its low latency mode off (set otherwise for Distalink in the NVIDIA app?)");
+		}
+	}
+
 	// ---- what goes to the display
 	// An HDR10 stream keeps its values (PQ, BT.2020) from the conversion to the
 	// display when that display is in HDR mode; otherwise it is converted to
@@ -3868,6 +4275,17 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		// Video HDR was switched): the one before can neither be compared with it nor
 		// blended into it, even when both are held in the same format.
 		const bool sameCoding = fgPreviousHdr_ == hdrOut;
+		// After a pause (a stream that stalled, a window that was hidden) what arrives
+		// no longer follows from the picture kept: the generator starts anew, whoever
+		// estimates the motion (an upscaler that does it for both resets the motion
+		// alone, and what the generator knew of the HUD would outlive the pause).
+		const int64_t turnUs = NowUs();
+		if(fgTurnUs_ != 0 && turnUs - fgTurnUs_ > 250000)
+		{
+			frameGen_.Reset();
+			fgHavePrevious_ = false;
+		}
+		fgTurnUs_ = turnUs;
 		// (timed as one: the motion, unless DLSS already had it estimated, and what
 		// the generator works out from it once for the whole interval)
 		BeginGpu(fgMotionTimer_);
@@ -4257,6 +4675,8 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		fgHavePrevious_ = false;
 	}
 	const int64_t drawEnd = NowUs();
+	if(reflexBegun_ && reflexMarkers_)
+		reflex_.Marker(PSR_NV_REFLEX_RENDERSUBMIT_END, reflexFrame_);
 	// In step with the display, each picture is shown at a refresh chosen for it
 	// (see DisplayPacer): the graphics card starts on it now, and will say when it
 	// has finished. (With frame generation the pictures of an interval got theirs
@@ -4384,7 +4804,7 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		if(!running_)
 			return;
 	}
-	Present();
+	Present(true);
 	picturesShown++;
 	shownPictures_++;
 	if(paced || pacedShown)
@@ -4392,6 +4812,13 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		tellPacer();
 		if(lastPresentUs_ - rhythmReportUs_ > 60000000)
 			ReportDisplayRhythm();
+	}
+	// (development aid: what the driver measured, every five seconds)
+	if(reflexFlags_ != 0 && ReflexOptions().log > 0 && lastPresentUs_ - reflexReportUs_ > 5000000)
+	{
+		d3d.lock();
+		ReportReflex();
+		d3d.unlock();
 	}
 	// (development aid: when this picture came in, when the graphics card had done
 	// with it, when it was handed to Windows and for which refresh: the times a tool
@@ -4441,6 +4868,10 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 		fpsWindowStartUs_ = now;
 	}
 	fgFactorInUse_ = generating ? fgFactor : 1;
+	// (for NVIDIA Reflex's watch: the card's own work on a picture of the stream
+	// against the time the stream gives it)
+	reflexCardBusy_ = ReflexWatch::CardBusy(
+			(upscaleGpuMs_ + (generating ? (fgMotionTimer_.ms + (perPicture - 1) * fgPictureTimer_.ms) / cadenceRatio_ : 0.0)) * 1000.0, intervalUs);
 	// What the generation adds to the delay: as measured above (it depends on what
 	// the display takes, not only on the schedule), or, before anything is
 	// measured, the slots before this picture and the shift of the interval.
@@ -4480,6 +4911,7 @@ void Renderer::DrawFrame(AVFrame *frame, bool judged)
 	stats_.upscalerModel = method == "dlss" || method == "fsr" || method == "xess" ? upscalerModel_ : std::string();
 	stats_.upscalerStill = method == "dlss" || method == "fsr" || method == "xess" ? upscalerStill_ : std::string();
 	stats_.upscalerActive = upscalerActive_;
+	stats_.reflex = reflexFlags_ != 0;
 }
 
 std::string Renderer::FsrName() const

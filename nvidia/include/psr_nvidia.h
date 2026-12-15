@@ -12,8 +12,9 @@
  * or shipped with it are under NVIDIA's own licence, which is not an open-source
  * licence.
  *
- * Every call happens on Distalink's render thread, with its Direct3D device lock
- * held.
+ * Every call happens on Distalink's render thread. Those that work with NGX (all
+ * but the Reflex* ones) are made with its Direct3D device lock held; see the note
+ * on the Reflex* entries for those.
  */
 #pragma once
 
@@ -26,7 +27,7 @@ extern "C" {
 
 /* Changes whenever the table below changes: Distalink refuses a module made for
    another version of it. */
-#define PSR_NVIDIA_API_VERSION 2u /* 2: PsrNvDlssFrame says what its motion is multiplied by */
+#define PSR_NVIDIA_API_VERSION 3u /* 2: PsrNvDlssFrame says what its motion is multiplied by; 3: NVIDIA Reflex */
 
 /* The one function distalink_nvidia.dll exports (type: PsrNvidiaGetApiFn). */
 #define PSR_NVIDIA_ENTRY_POINT "PsrNvidiaGetApi"
@@ -78,6 +79,55 @@ typedef struct PsrNvDlssFrame
 
 typedef struct PsrNvContext PsrNvContext;
 
+/* NVIDIA Reflex: what is asked of the driver (bit flags of ReflexSetMode). */
+enum
+{
+	PSR_NV_REFLEX_LOW_LATENCY = 1u, /* low latency mode */
+	PSR_NV_REFLEX_BOOST = 2u        /* the card kept at its highest clock, whatever the work */
+};
+
+/* The moments of a picture's making the driver is told of (ReflexMarker). The
+   numbers are NVAPI's own. */
+enum
+{
+	PSR_NV_REFLEX_SIMULATION_START = 0,
+	PSR_NV_REFLEX_SIMULATION_END = 1,
+	PSR_NV_REFLEX_RENDERSUBMIT_START = 2,
+	PSR_NV_REFLEX_RENDERSUBMIT_END = 3,
+	PSR_NV_REFLEX_PRESENT_START = 4,
+	PSR_NV_REFLEX_PRESENT_END = 5
+};
+
+/* What the driver says of Reflex right now. */
+typedef struct PsrNvReflexStatus
+{
+	uint8_t lowLatency;        /* low latency mode is on in the driver (the NVIDIA app can override the request) */
+	uint8_t usesSleep;         /* the driver sees ReflexSleep called once per picture */
+	uint8_t fullscreenVrr;     /* a variable refresh rate is in use, full screen */
+	uint8_t controlPanelVsync; /* the NVIDIA app forces V-Sync on */
+	uint32_t sleepIntervalUs;  /* how long the driver last made the program wait */
+} PsrNvReflexStatus;
+
+/* One picture as the driver saw it go by: times in microseconds, by the driver's
+   own clock (0: not told). */
+typedef struct PsrNvReflexReport
+{
+	uint64_t frame;
+	uint64_t simStartUs;
+	uint64_t renderSubmitStartUs;
+	uint64_t renderSubmitEndUs;
+	uint64_t presentStartUs;
+	uint64_t presentEndUs;
+	uint64_t driverStartUs;
+	uint64_t driverEndUs;
+	uint64_t osQueueStartUs;
+	uint64_t osQueueEndUs;
+	uint64_t gpuStartUs;
+	uint64_t gpuEndUs;
+	uint32_t gpuActiveUs; /* the card's own work between those two, its idle moments left out */
+	uint32_t gpuFrameUs;  /* from the end of the picture before to the end of this one */
+} PsrNvReflexReport;
+
 typedef struct PsrNvidiaApi
 {
 	uint32_t size;    /* sizeof(PsrNvidiaApi) as the module was built */
@@ -119,6 +169,26 @@ typedef struct PsrNvidiaApi
 	/* The model the current network was created with: 'K', 'L' or 'M'; 0 when none. */
 	char (*DlssModel)(PsrNvContext *context);
 	void (*ReleaseDlss)(PsrNvContext *context);
+
+	/* NVIDIA Reflex: the driver's low-latency interface (NVAPI). It has nothing to
+	   do with NGX: these work without Create, on the Direct3D device they are given.
+	   ReflexOpen: non-zero when the driver offers it; it has no counterpart, the
+	   driver's interface stays started until the program ends (stopping it while the
+	   device exists makes the program die when the device goes). ReflexSetMode:
+	   PSR_NV_REFLEX_* flags, 0 to switch everything off; minimumIntervalUs: the least
+	   time the driver leaves between two pictures, 0 for none (what Distalink asks:
+	   the stream sets the pace); both hold for the device until changed. ReflexSleep:
+	   once per picture, before the picture begins, WITHOUT the device lock (the
+	   driver may hold the caller back there). ReflexMarker: one of
+	   PSR_NV_REFLEX_*_START / _END with the picture's number, which only ever goes up.
+	   ReflexReports: the pictures the driver has finished with, oldest first, at most
+	   64; returns how many. The others return non-zero on success. */
+	int (*ReflexOpen)(PsrNvLogFn log, void *logUser);
+	int (*ReflexSetMode)(IUnknown *device, uint32_t flags, uint32_t minimumIntervalUs);
+	int (*ReflexSleep)(IUnknown *device);
+	int (*ReflexMarker)(IUnknown *device, int marker, uint64_t frame);
+	int (*ReflexStatus)(IUnknown *device, PsrNvReflexStatus *status);
+	int (*ReflexReports)(IUnknown *device, PsrNvReflexReport *reports, int capacity);
 } PsrNvidiaApi;
 
 /* NULL when the module does not provide this version of the table. */

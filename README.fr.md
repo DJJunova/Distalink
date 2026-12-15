@@ -28,10 +28,11 @@ Version 0.7, en cours de développement.
 | Génération d'images x2 à x6 : images intermédiaires calculées par l'application à partir du mouvement, cadencées à la fréquence de l'écran | refaite en 0.7 après un essai sur une vraie PS5 (trop d'artefacts avec la première version) ; mesurée sur une scène d'essai façon jeu dont chaque instant est connu exactement (voir « Génération d'images ») |
 | Génération d'images calée sur le jeu : un jeu à 30 (ou 20) images par seconde dans un flux à 60 est reconnu, et les images calculées sont réparties entre deux vraies images du jeu | fait ; cadence d'un jeu à 30 images par seconde reconnue sur une vraie PS5 (copies strictement identiques) ; depuis la 0.7 elle est gardée quand le jeu a un écart de rythme (vérifié par un test permanent) |
 | Rythme régulier à l'écran : avec la synchronisation verticale, chaque image est remise pour un rafraîchissement de l'écran choisi d'après le rythme du flux, au lieu de partir à l'un ou au suivant selon sa chance | fait en 0.7.1 ; mesuré sur l'écran lui-même avec chaque agrandissement et avec la génération d'images x2 (voir « Un rythme régulier à l'écran ») |
+| NVIDIA Reflex (au choix, cartes NVIDIA) : la carte graphique gardée à sa fréquence maximale tant que le flux est affiché, et le mode faible latence du pilote | fait en 0.7.3 ; mesuré sur l'écran lui-même avec chaque agrandissement : 0,5 à 1,4 ms de moins (voir « NVIDIA Reflex ») |
 | Vigie : pendant que tu fais autre chose, une alerte Windows quand la manette vibre, quand l'écran change ou quand le son reprend | fait ; vibration et son vérifiés contre une Xbox simulée, écran sur une séquence de test (fenêtre réduite comprise) |
 | Vibrations à l'écran : la vibration demandée par le jeu dessinée en halo sur les bords de l'image, pour jouer au clavier ou avec une manette sans moteurs | fait, vérifié avec une vibration simulée |
 | Visée à la souris par le gyroscope (expérimental) : la souris envoyée comme le mouvement de la manette | fait, l'angle transmis est vérifié par un programme de contrôle |
-| Réglages en deux niveaux : 32 réglages essentiels en clair, les 86 autres derrière « Réglages avancés » | fait |
+| Réglages en deux niveaux : 33 réglages essentiels en clair, les 87 autres derrière « Réglages avancés » | fait |
 | Réglages d'image : netteté, zoom, luminosité, contraste, saturation, gamma, teinte, température de couleur, lissage des dégradés | fait, vérifié sur flux de test |
 | Image en 10 bits par couleur de la conversion à l'écran (au choix), sortie HDR10 pour un flux HDR, RTX Video HDR pour un flux SDR | fait ; les valeurs envoyées à l'écran sont vérifiées sur une mire |
 | Flux 10 bits sans HDR : l'image HDR10 de la PS5 ramenée exactement en SDR, ses reflets plus clairs que le blanc adoucis | fait en 0.7.2 ; ce qu'envoie une PS5 pour chaque demande et le niveau de son blanc SDR mesurés sur une vraie PS5, conversion vérifiée sur ses propres images (voir « 10 bits et HDR ») |
@@ -61,7 +62,7 @@ Sans les technologies NVIDIA (composant décoché, ou copie compilée sans leurs
 
 DLSS, RTX Video Super Resolution piloté directement, RTX Video HDR (NVIDIA), FSR (AMD) et XeSS (Intel) ne sont pas des logiciels libres, et aucun n'est dans ce dépôt. Chacun vit dans un module à part, que Distalink charge au lancement quand il le trouve à côté de lui, par une petite interface C ; sans eux, Distalink fonctionne de la même façon.
 
-- `nvidia\distalink_nvidia.dll` réunit tout ce qui se fait avec les SDK de NVIDIA (la bibliothèque NGX, `nvngx_dlss.dll`, `nvngx_vsr.dll`, `nvngx_truehdr.dll`), sous la licence NVIDIA RTX SDKs.
+- `nvidia\distalink_nvidia.dll` réunit tout ce qui se fait avec les SDK de NVIDIA (la bibliothèque NGX, `nvngx_dlss.dll`, `nvngx_vsr.dll`, `nvngx_truehdr.dll`), sous la licence NVIDIA RTX SDKs. Il porte aussi NVIDIA Reflex, qui ne demande aucun SDK : il passe par l'interface que chaque pilote NVIDIA installe sur le PC (NVAPI).
 - `upscalers\distalink_upscalers.dll` pilote les bibliothèques signées d'AMD et d'Intel (`amd_fidelityfx_*.dll`, `libxess.dll`), chacune sous la licence de son éditeur. FSR et XeSS n'existent qu'en Direct3D 12 : ce module ouvre donc son propre périphérique Direct3D 12 sur la même carte graphique et échange les images avec celui, Direct3D 11, de Distalink.
 
 Le code que Distalink ajoute dans ces modules est sous licence MIT (`nvidia\LICENSE.txt`, `upscalers\LICENSE.txt`). **Distalink lui-même** est un logiciel libre sous licence GNU AGPL : c'est lui, et lui seul, que contient ce dépôt.
@@ -313,13 +314,38 @@ Sans la synchronisation verticale, rien ne change : l'image part à l'écran dè
 
 Une fois par minute et à la fin de chaque flux, le journal dit combien de rafraîchissements les images sont restées à l'écran (« Display rhythm ») : c'est la première ligne à regarder si l'image saccade.
 
+### NVIDIA Reflex
+
+Dans un jeu, NVIDIA Reflex fait deux choses. Son mode faible latence retient le jeu pour qu'aucune image n'attende derrière celle que la carte graphique dessine ; son « Boost » garde la carte à sa fréquence maximale. Un flux n'a pas la file d'attente que le premier supprime : les images viennent de la console à leur rythme, et Distalink remet chacune à l'écran quand la carte l'a finie. Le second, lui, sert. La carte n'a que quelques millisecondes de travail toutes les 16,7 ms : son pilote la croit au repos et la ralentit (avec le filtre Lanczos, une RTX 5080 tourne autour de 350 à 600 MHz, contre 2 200 à 2 700 avec Reflex), et chaque image attend qu'elle reparte.
+
+Le réglage **Image et 4K > Fluidité > NVIDIA Reflex** (désactivé par défaut, cartes NVIDIA seulement) demande les deux au pilote tant que le flux est affiché. Mesuré comme ci-dessus (même écran, même fenêtre de 3132 × 1760, même flux d'essai), sans et avec Reflex en alternance, 3 100 images du flux par case avec la synchronisation verticale et 2 300 sans ; la puissance est celle de toute la carte graphique, relevée à part :
+
+| Agrandissement | De l'arrivée à l'écran, sans Reflex | Avec | Carte graphique, sans | Avec |
+| --- | --- | --- | --- | --- |
+| Lanczos | 4,8 ms | 4,1 ms | 34 W | 56 W |
+| RTX Video Super Resolution | 8,4 ms | 7,4 ms | 117 W | 130 W |
+| DLSS 4.5 seul | 7,5 ms | 6,2 ms | 87 W | 102 W |
+| RTX VSR puis DLSS 4.5 | 11,0 ms | 11,0 ms | 211 W | 212 W |
+| Lanczos, sans synchronisation verticale | 1,7 ms | 1,2 ms | | |
+| RTX Video Super Resolution, sans synchronisation verticale | 5,1 ms | 4,6 ms | | |
+| DLSS 4.5 seul, sans synchronisation verticale | 4,7 ms | 3,3 ms | | |
+
+Le gain vient tout entier de la fréquence : le mode faible latence seul ne change rien de mesurable. Il disparaît quand la carte travaille assez pour tourner vite d'elle-même : RTX VSR puis DLSS, ou la génération d'images (x2 et x4, avec Lanczos et avec DLSS : mêmes délais à 0,4 ms près, dans un sens ou dans l'autre). Le rythme des images reste le même.
+
+Deux précautions :
+
+- Un pilote peut aussi retenir un programme pour tenir une limite d'images par seconde : la sienne, juste sous la fréquence de l'écran, avec un écran à fréquence variable et la synchronisation verticale, ou un maximum choisi dans l'application NVIDIA. Un jeu ralentit ; un flux ne le peut pas, et ses images seraient montrées en retard, puis perdues. Distalink mesure donc ce que le pilote retient : au-delà d'une demi-milliseconde par image en moyenne, alors que la carte a le temps de faire son travail, il renonce au mode faible latence pour ce flux et garde la fréquence. Vérifié en imposant au pilote des limites de 59 et de 50 images par seconde : reconnues à chaque fois, en moins de dix images, et le flux garde ses 60 images par seconde.
+- La carte retrouve sa gestion ordinaire dès que le flux s'arrête et tant que la fenêtre est réduite.
+
+Il faut une GeForce série 900 ou plus récente et un pilote NVIDIA 455 ou plus récent. Rien n'est livré pour Reflex : le module NVIDIA appelle l'interface du pilote (NVAPI), dont les déclarations sont publiques et sous licence MIT. À la fin d'un flux, le journal dit ce que le pilote a fait (« NVIDIA Reflex during this stream »).
+
 ### Latence et ressources
 
 Ce que l'application fait pour que rien n'attende inutilement, et ce que cela coûte, mesuré sur un Ryzen 9 9950X et une RTX 5080 :
 
 - **Fils prioritaires.** Le fil qui lit le flux et remet images et son, celui qui envoie l'état de la manette à la console et celui qui lit les manettes passent devant le travail ordinaire quand le processeur est occupé ; le fil d'affichage l'était déjà. Ils travaillent par à-coups très brefs : rien d'autre n'en est ralenti. Chaque fil de la bibliothèque de protocole porte aussi un nom, lisible dans un profil ou un rapport d'incident.
 - **Démarrage.** Le navigateur de l'interface (WebView2) est demandé en premier et démarre pendant que la carte graphique, l'affichage et les manettes sont mis en place, au lieu d'après eux ; les manettes et le son (SDL) s'initialisent sur leur propre fil. L'interface est prête en un quart de seconde au lieu d'une demi-seconde (244 ms contre 513 ms entre la première ligne du journal et le moment où la page demande son état).
-- **En arrière-plan.** Le clavier et la souris bruts ne sont demandés à Windows que pendant que la fenêtre est active : avant, chaque mouvement de souris réveillait l'application tant qu'elle était ouverte, même réduite. Pendant un flux, le journal n'est plus envoyé ligne par ligne à la page, qui ne l'affiche pas à ce moment-là (elle demande les dernières lignes quand on ouvre le journal).
+- **En arrière-plan.** Le clavier et la souris bruts ne sont demandés à Windows que pendant que la fenêtre est active : avant, chaque mouvement de souris réveillait l'application tant qu'elle était ouverte, même réduite. Fenêtre réduite, les images du flux ne sont plus ni agrandies ni dessinées (depuis la 0.7.3 ; Windows ne signalait pas toujours que la fenêtre n'était plus visible) : avec DLSS, la carte graphique redescend de 86 à 28 W. La vigie reçoit toujours les siennes. Pendant un flux, le journal n'est plus envoyé ligne par ligne à la page, qui ne l'affiche pas à ce moment-là (elle demande les dernières lignes quand on ouvre le journal).
 - **Coût pendant un flux.** Lecture d'un flux de test 1080p60 HEVC à 100 Mb/s agrandi par DLSS (modèle L) dans une fenêtre de 3154 × 1772, HUD masqué : 4,6 % d'un cœur pour l'application, 0,3 % pour l'interface, 60 images par seconde sans image perdue. Au repos sur l'accueil : 0,3 % d'un cœur et 60 Mo pour l'application, environ 340 Mo pour les processus de l'interface.
 
 Le temps entre la présentation d'une image et son affichage réel par Windows (composition du bureau) n'est pas compris dans ces chiffres ; il est mesuré à part, voir [Un rythme régulier à l'écran](#un-rythme-régulier-à-lécran).
@@ -396,7 +422,7 @@ Scripts utiles pendant le développement :
 core\        distalink_core.dll : le protocole (chiaki-ng) derrière une interface C stable
 app\         Distalink.exe : fenêtre, rendu Direct3D 11, décodage, son, manettes, session
 ui\          l'interface (HTML, CSS, modules JavaScript, sans étape de compilation)
-nvidia\      distalink_nvidia.dll : le module des technologies NVIDIA (DLSS, RTX VSR, RTX Video HDR), licence MIT
+nvidia\      distalink_nvidia.dll : le module des technologies NVIDIA (DLSS, RTX VSR, RTX Video HDR, Reflex), licence MIT
 upscalers\   distalink_upscalers.dll : le module de FSR (AMD) et de XeSS (Intel), licence MIT
 installer\   le script Inno Setup et les textes de l'installeur
 patches\     corrections appliquées aux sources tierces
@@ -423,4 +449,4 @@ Distalink est distribué sous licence GNU Affero General Public License version 
 
 Bibliothèques : FFmpeg, SDL 3, OpenSSL, libcurl, Opus, libdatachannel et libjuice (MPL 2.0), nlohmann/json, WIL, Microsoft Edge WebView2, Preact et htm (voir `ui\vendor\NOTICE.txt`). Polices : Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
 
-Distalink ne contient aucun code de NVIDIA, d'AMD ou d'Intel. Leurs technologies sont dans des modules à part (dossiers `nvidia` et `upscalers`), dont le code propre à Distalink est sous licence MIT (`nvidia\LICENSE.txt`, `upscalers\LICENSE.txt`). Une fois compilés, ces modules contiennent ou accompagnent des bibliothèques de leurs éditeurs (NGX et `nvngx_*.dll` sous la licence NVIDIA RTX SDKs, `amd_fidelityfx_*.dll` sous la licence d'AMD, `libxess.dll` sous l'Intel Simplified Software License), qui ne sont pas des licences libres : ce sont des composants distincts de Distalink, jamais dans ce dépôt, que l'installeur publié réunit avec lui. NVIDIA, RTX et DLSS sont des marques de NVIDIA Corporation ; AMD, Radeon et FidelityFX, d'Advanced Micro Devices, Inc. ; Intel, Arc et XeSS, d'Intel Corporation. Distalink n'est ni soutenu ni approuvé par NVIDIA, AMD ou Intel.
+Distalink ne contient aucun code de NVIDIA, d'AMD ou d'Intel. Leurs technologies sont dans des modules à part (dossiers `nvidia` et `upscalers`), dont le code propre à Distalink est sous licence MIT (`nvidia\LICENSE.txt`, `upscalers\LICENSE.txt`). Une fois compilés, ces modules contiennent ou accompagnent des bibliothèques de leurs éditeurs (NGX et `nvngx_*.dll` sous la licence NVIDIA RTX SDKs, `amd_fidelityfx_*.dll` sous la licence d'AMD, `libxess.dll` sous l'Intel Simplified Software License), qui ne sont pas des licences libres : ce sont des composants distincts de Distalink, jamais dans ce dépôt, que l'installeur publié réunit avec lui. NVIDIA, RTX, DLSS et Reflex sont des marques de NVIDIA Corporation ; AMD, Radeon et FidelityFX, d'Advanced Micro Devices, Inc. ; Intel, Arc et XeSS, d'Intel Corporation. Distalink n'est ni soutenu ni approuvé par NVIDIA, AMD ou Intel.

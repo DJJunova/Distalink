@@ -165,7 +165,10 @@
                 { "value": "latency", "label": { "fr": "Latence minimale", "en": "Lowest latency" } },
                 { "value": "balanced", "label": { "fr": "Équilibrée", "en": "Balanced" } },
                 { "value": "smooth", "label": { "fr": "Fluide", "en": "Smooth" } }
-              ] }
+              ] },
+            { "key": "display.reflex", "type": "bool", "default": false, "live": true, "needs": "gpu.reflex",
+              "label": { "fr": "NVIDIA Reflex", "en": "NVIDIA Reflex" },
+              "help": { "fr": "Garde la carte graphique à sa fréquence maximale tant que le flux est affiché (« Boost ») et active le mode faible latence du pilote NVIDIA. Entre deux images la carte a peu à faire : son pilote la ralentit, et l'image suivante attend qu'elle reparte. Mesuré sur une RTX 5080 : chaque image arrive à l'écran 0,5 à 1,4 ms plus tôt, pour 13 à 26 watts de plus. Sans effet avec la génération d'images ou RTX VSR suivi de DLSS, où la carte tourne déjà vite.", "en": "Keeps the graphics card at its highest clock while the stream is shown (\"Boost\") and turns on the NVIDIA driver's low latency mode. Between two pictures the card has little to do: its driver slows it down, and the next picture waits for it to pick up again. Measured on an RTX 5080: each picture reaches the display 0.5 to 1.4 ms sooner, for 13 to 26 watts more. No effect with frame generation or RTX VSR followed by DLSS, where the card already runs fast." } }
           ]
         },
         {

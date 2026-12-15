@@ -148,7 +148,9 @@ export function StreamHud({ mode, position, warnOnly, stream }) {
   const out = stream.output || {};
   const outMode = out.hdr ? (out.rtxHdr ? t('hud.out.rtxHdr') : t('hud.out.hdr10')) : out.bits === 10 ? t('hud.out.bits10') : '';
   const output =
-    [upSize, upName ? `${upName}${upscalerInactive(up) ? ` (${t('hud.inactive')})` : ''}` : '', outMode].filter(Boolean).join(' · ') || '–';
+    [upSize, upName ? `${upName}${upscalerInactive(up) ? ` (${t('hud.inactive')})` : ''}` : '', outMode, out.reflex ? t('hud.out.reflex') : '']
+      .filter(Boolean)
+      .join(' · ') || '–';
   // The console is free to send less than what was asked for: both are shown.
   const askedKbps = stream.requested ? stream.requested.bitrateKbps : 0;
   const asked = askedKbps > 0 ? ` · ${t('hud.bitrateAsked', { v: fmtKbpsAsMbps(askedKbps) })}` : '';

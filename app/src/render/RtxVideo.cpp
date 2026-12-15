@@ -83,6 +83,11 @@ const PsrNvidiaApi *LoadModule()
 
 } // namespace
 
+const PsrNvidiaApi *NvidiaModule()
+{
+	return LoadModule();
+}
+
 bool RtxVideo::ModuleInstalled()
 {
 	const std::filesystem::path path = ModulePath();

@@ -471,6 +471,7 @@ private:
 	bool pushedOutHdr_ = false;
 	int pushedOutBits_ = 8;
 	bool pushedRtxHdr_ = false;
+	bool pushedReflex_ = false;
 	/// What the display the window is on does with colours (HDR mode, bits per colour).
 	DisplayWatcher display_;
 	std::string resumeConsoleId_;

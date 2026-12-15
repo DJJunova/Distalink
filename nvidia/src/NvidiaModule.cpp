@@ -14,6 +14,8 @@
 // library or shipped next to it are under NVIDIA's licence.
 #include "psr_nvidia.h"
 
+#include "Reflex.h"
+
 #include <windows.h>
 
 #include <d3d11_4.h>
@@ -759,6 +761,12 @@ constexpr PsrNvidiaApi kApi = {
 	Dlss,
 	DlssModel,
 	ReleaseDlss,
+	psr_reflex::Open,
+	psr_reflex::SetMode,
+	psr_reflex::Sleep,
+	psr_reflex::Marker,
+	psr_reflex::Status,
+	psr_reflex::Reports,
 };
 
 } // namespace

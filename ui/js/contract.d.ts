@@ -121,6 +121,9 @@ export interface SystemInfo {
     upscalersPending?: boolean; // The same for FSR and XeSS (they are loaded apart, when first needed).
     rtxHdr: boolean;
     dlss: boolean;
+    /** NVIDIA Reflex can be used: an NVIDIA card, the NVIDIA module, and a driver that has
+     *  not refused it (it is asked the first time a stream wants it). */
+    reflex?: boolean;
     /** The optional NVIDIA module (nvidia/distalink_nvidia.dll next to the program), which
      *  vsrSdk, rtxHdr and dlss come from: "incompatible" when it is there but made for
      *  another version of Distalink. */
@@ -260,8 +263,9 @@ export interface StreamState {
   /** model: DLSS only, the model in use ("K", "L", "M"), otherwise "". The label already says it. */
   upscaler: { id: string; label: string; model?: string; active: boolean; outWidth: number; outHeight: number };
   /** What the display receives: an HDR10 picture or an SDR one, 8 or 10 bits per colour.
-   *  rtxHdr: that HDR picture is made from an SDR stream by RTX Video HDR. */
-  output: { hdr: boolean; bits: 8 | 10; rtxHdr: boolean };
+   *  rtxHdr: that HDR picture is made from an SDR stream by RTX Video HDR. reflex: NVIDIA
+   *  Reflex is in use for this stream ("display.reflex"). */
+  output: { hdr: boolean; bits: 8 | 10; rtxHdr: boolean; reflex?: boolean };
   audio: { volume: number; muted: boolean };
   mic: { available: boolean; connected: boolean; muted: boolean };
   recording: { active: boolean; seconds: number; file: string | null };

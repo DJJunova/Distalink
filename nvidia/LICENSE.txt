@@ -2,17 +2,17 @@ Distalink NVIDIA module
 ======================
 
 distalink_nvidia.dll is the optional module that gives Distalink DLSS, RTX Video
-Super Resolution driven directly and RTX Video HDR. Distalink itself is
-distributed under the GNU Affero General Public License version 3 and contains
-no NVIDIA code; it loads this module at run time when the module is installed
-next to it, in its "nvidia" folder. The module's sources are in the "nvidia"
+Super Resolution driven directly, RTX Video HDR and NVIDIA Reflex. Distalink
+itself is distributed under the GNU Affero General Public License version 3 and
+contains no NVIDIA code; it loads this module at run time when the module is
+installed next to it, in its "nvidia" folder. The module's sources are in the "nvidia"
 folder of Distalink's repository: https://github.com/DJJunova/Distalink
 
 1. Distalink's own code in the module
 
-The module's source files (nvidia/include/psr_nvidia.h and
-nvidia/src/NvidiaModule.cpp in the repository) are distributed under the MIT
-licence below. The GNU AGPL does not apply to them.
+The module's source files (nvidia/include/psr_nvidia.h, nvidia/src/NvidiaModule.cpp,
+nvidia/src/Reflex.cpp and nvidia/src/Reflex.h in the repository) are distributed
+under the MIT licence below. The GNU AGPL does not apply to them.
 
     MIT License
 
@@ -36,7 +36,36 @@ licence below. The GNU AGPL does not apply to them.
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 
-2. NVIDIA's components
+2. NVIDIA Reflex
+
+Reflex needs no SDK and nothing of NVIDIA's is shipped for it: the module calls
+NVAPI, the interface every NVIDIA driver installs on the PC (nvapi64.dll). The
+declarations of that interface in nvidia/src/Reflex.cpp follow NVIDIA's NVAPI SDK
+(https://github.com/NVIDIA/nvapi), which NVIDIA distributes under the MIT
+licence:
+
+    SPDX-FileCopyrightText: Copyright (c) 2019-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+    SPDX-License-Identifier: MIT
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+3. NVIDIA's components
 
 The module as built and distributed is not open-source software. It contains
 software from NVIDIA Corporation, licensed under the NVIDIA RTX SDKs License,
@@ -53,5 +82,5 @@ engineered, decompiled or disassembled, modified, or distributed on their own.
 NVIDIA's SDKs are never part of Distalink's source repository: whoever builds the
 module obtains them from NVIDIA (see third_party/nvidia/LISEZMOI.txt).
 
-Distalink is not sponsored or endorsed by NVIDIA. NVIDIA, RTX and DLSS are
-trademarks of NVIDIA Corporation.
+Distalink is not sponsored or endorsed by NVIDIA. NVIDIA, RTX, DLSS and Reflex
+are trademarks of NVIDIA Corporation.

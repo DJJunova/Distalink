@@ -45,6 +45,9 @@ if ($nvidia -and (Test-Path (Join-Path $app 'nvidia\nvngx_dlss.dll'))) { $nvidia
 if ($nvidia -and (Test-Path (Join-Path $app 'nvidia\nvngx_vsr.dll'))) { $nvidiaNames += 'RTX Video Super Resolution' }
 if ($nvidia -and (Test-Path (Join-Path $app 'nvidia\nvngx_truehdr.dll'))) { $nvidiaNames += 'RTX Video HDR' }
 if ($nvidia -and $nvidiaNames.Count -eq 0) { throw 'The nvidia folder holds none of NVIDIA''s libraries: it must not be in the application.' }
+# (what the NVIDIA component brings: the same, and Reflex, which the module has without any
+# library of NVIDIA's; the licence texts go on naming only what is under NVIDIA's licence)
+$nvidiaBrings = $nvidiaNames + @('Reflex')
 
 function Read-Text([string]$File) {
     return [IO.File]::ReadAllText($File, $utf8).Replace("`r`n", "`n").Replace("`n", $nl)
@@ -123,8 +126,8 @@ $lines = @("#define MyAppVersion `"$Version`"", "#define MyAppVersion4 `"$Versio
 if ($any) { $lines += '#define WithTechnologies' }
 if ($nvidia) {
     $lines += '#define WithNvidia'
-    # (what the NVIDIA component is said to hold)
-    $lines += "#define NvidiaList `"$($nvidiaNames -join ', ')`""
+    # (what the NVIDIA component is said to bring)
+    $lines += "#define NvidiaList `"$($nvidiaBrings -join ', ')`""
 }
 if ($fsr) { $lines += '#define WithFsr' }
 if ($xess) { $lines += '#define WithXess' }

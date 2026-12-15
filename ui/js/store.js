@@ -11,7 +11,7 @@ import { settingDefaults } from './lib/schema.js';
 const DEFAULTS = {
   app: { name: 'Distalink', version: '', protocol: '', firstRun: false, mock: false, language: 'fr' },
   system: {
-    gpu: { name: '', vendor: 'other', vsrDriver: false, vsrSdk: false, rtxHdr: false, dlss: false, hevc: false, hevc10: false },
+    gpu: { name: '', vendor: 'other', vsrDriver: false, vsrSdk: false, rtxHdr: false, dlss: false, reflex: false, hevc: false, hevc10: false },
     display: { width: 0, height: 0, refreshHz: 0, hdr: false, bits: 8, peakNits: 0, scale: 1 },
     network: [],
     devices: { audioOutput: [], audioInput: [], gpu: [] },
@@ -28,7 +28,7 @@ const DEFAULTS = {
     reconnect: null,
     video: null,
     upscaler: { id: '', label: '', active: false, outWidth: 0, outHeight: 0 },
-    output: { hdr: false, bits: 8, rtxHdr: false },
+    output: { hdr: false, bits: 8, rtxHdr: false, reflex: false },
     compare: { enabled: false, split: 0.5 },
     audio: { volume: 100, muted: false },
     mic: { available: false, connected: false, muted: true },

@@ -11,6 +11,11 @@ struct PsrNvidiaApi;
 
 namespace psr {
 
+/// Distalink's optional NVIDIA module, loaded the first time it is asked for (it
+/// then stays for the run); nullptr when it is not installed or was made for
+/// another version. Loading it starts nothing of NVIDIA's: see RtxVideo::Init.
+const PsrNvidiaApi *NvidiaModule();
+
 /// One picture handed to DLSS.
 struct DlssFrame
 {

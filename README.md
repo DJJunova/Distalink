@@ -44,7 +44,7 @@ Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps yo
 - **HDR10 output** for HDR streams, **RTX Video HDR** for SDR ones, and a 10-bit colour path.
 - **Controllers, keyboard and mouse**: DualSense (touchpad, gyroscope, rumble, adaptive triggers), DualShock 4 and other controllers, remappable keys and buttons, controller shortcuts; on an Xbox, your controller acts as an Xbox controller. Without a controller that rumbles, the game's **rumble is drawn on screen**, as a glow on the edges of the picture; and the mouse can aim **through the gyroscope** (experimental): it is sent as the controller's motion, for PlayStation games with gyro aiming.
 - **Even motion**: with V-Sync, every picture is shown at a display refresh chosen for it, so that pictures stay on screen the same time each instead of landing on one refresh or the next by luck (see [Even motion on the display](#even-motion-on-the-display)).
-- **Low latency**: priority threads, "latest frame" pacing, an on-screen HUD with latency, bitrate and losses, and a network diagnostic.
+- **Low latency**: priority threads, "latest frame" pacing, **NVIDIA Reflex** as an option on NVIDIA cards (0.5 to 1.4 ms less to the display, see [NVIDIA Reflex](#nvidia-reflex)), an on-screen HUD with latency, bitrate and losses, and a network diagnostic.
 - **A modern interface** in English and French: simple settings with an "Advanced settings" switch, each setting in a single place, stream profiles, screenshots, shortcuts, themes.
 - **Automatic updates** from the releases published here: checked at start-up and every 12 hours (or with **About > Check for updates**), downloaded outside streams, verified against GitHub's SHA-256, installed when you close Distalink (Windows asks for consent).
 
@@ -114,11 +114,29 @@ Measured by asking Windows when each picture really reaches the screen (RTX 5080
 
 The price is delay: 0.6 to 1.1 ms more without frame generation. With frame generation x2 it is higher, 1.5 ms with Lanczos, 3.2 ms with DLSS and 5.3 ms with RTX VSR: for the computed picture and the stream's own to stay two refreshes each, the stream's picture has to follow the computed one by two refreshes, and that one cannot be shown before it is made. With V-Sync off nothing changes: a picture goes to the screen as soon as it is ready, about 3 ms sooner, in the middle of a refresh if need be. It may tear, and its rhythm depends on what Windows does at that moment (0 % to 9 % of uneven pictures from one measurement to the next). More in the [French README](README.fr.md#un-rythme-régulier-à-lécran), including what the simulated tests shipped with the sources cover (other refresh rates, an irregular wireless link, lost pictures, a busy desktop).
 
+## NVIDIA Reflex
+
+In a game, NVIDIA Reflex does two things. Its low latency mode holds the game back so that no picture waits behind the one the graphics card is drawing; its "Boost" keeps the card at its highest clock. A stream has no such queue to empty: pictures come from the console at their own pace, and Distalink hands each to the display when the card has finished it. The second part does help. The card only has a few milliseconds of work every 16.7 ms: its driver takes it for idle and slows it down (with the Lanczos filter an RTX 5080 runs at about 350 to 600 MHz, against 2,200 to 2,700 with Reflex), and every picture waits for it to pick up again.
+
+The setting **Picture and 4K > Smoothness > NVIDIA Reflex** (off by default, NVIDIA cards only) asks the driver for both while the stream is shown. Measured as above (same display, window and test stream), without and with Reflex in turn, 3 100 stream pictures per cell with V-Sync and 2 300 without; the power is that of the whole graphics card, read separately:
+
+| Upscaling | Arrival to display, without Reflex | With | Graphics card, without | With |
+| --- | --- | --- | --- | --- |
+| Lanczos | 4.8 ms | 4.1 ms | 34 W | 56 W |
+| RTX Video Super Resolution | 8.4 ms | 7.4 ms | 117 W | 130 W |
+| DLSS 4.5 by itself | 7.5 ms | 6.2 ms | 87 W | 102 W |
+| RTX VSR then DLSS 4.5 | 11.0 ms | 11.0 ms | 211 W | 212 W |
+| Lanczos, V-Sync off | 1.7 ms | 1.2 ms | | |
+| RTX Video Super Resolution, V-Sync off | 5.1 ms | 4.6 ms | | |
+| DLSS 4.5 by itself, V-Sync off | 4.7 ms | 3.3 ms | | |
+
+All of the gain comes from the clock: the low latency mode alone changes nothing that can be measured. There is none when the card works enough to run fast by itself: RTX VSR then DLSS, or frame generation (x2 and x4: the same delays within 0.4 ms, one way or the other). A driver can also hold a program back to keep to a limit of pictures per second (its own with a variable refresh rate and V-Sync, or one set in the NVIDIA app); a stream cannot slow down to it, so Distalink measures what the driver holds back and gives the low latency mode up for that stream when it costs more than half a millisecond per picture, keeping the clock. The card goes back to its ordinary management when the stream ends and while the window is minimised. A GeForce 900 series card or later and NVIDIA driver 455 or later are needed. More in the [French README](README.fr.md#nvidia-reflex).
+
 ## The technologies of NVIDIA, AMD and Intel
 
 DLSS, RTX Video Super Resolution driven directly, RTX Video HDR (NVIDIA), FSR (AMD) and XeSS (Intel) are not free software, and none of them is in this repository. Each lives in a module of its own that Distalink loads at run time when it finds it next to itself, through a small C interface, and Distalink works the same without them:
 
-- `nvidia\distalink_nvidia.dll` holds everything done with NVIDIA's SDKs (the NGX library, `nvngx_dlss.dll`, `nvngx_vsr.dll`, `nvngx_truehdr.dll`), under the NVIDIA RTX SDKs licence;
+- `nvidia\distalink_nvidia.dll` holds everything done with NVIDIA's SDKs (the NGX library, `nvngx_dlss.dll`, `nvngx_vsr.dll`, `nvngx_truehdr.dll`), under the NVIDIA RTX SDKs licence. It also carries NVIDIA Reflex, which needs no SDK: it goes through the interface every NVIDIA driver installs on the PC (NVAPI);
 - `upscalers\distalink_upscalers.dll` drives AMD's and Intel's own signed libraries (`amd_fidelityfx_*.dll`, `libxess.dll`), each under its maker's licence. FSR and XeSS only exist for Direct3D 12, so this module opens a Direct3D 12 device of its own on the same graphics card and exchanges pictures with Distalink's Direct3D 11 one.
 
 The code Distalink adds to these modules is under the MIT licence ([`nvidia/LICENSE.txt`](nvidia/LICENSE.txt), [`upscalers/LICENSE.txt`](upscalers/LICENSE.txt)). **Distalink itself** is free software under the GNU AGPL v3, and that is what this repository holds.
@@ -161,4 +179,4 @@ If Distalink is useful to you, a ⭐ on GitHub helps other players find it.
 
 Distalink is distributed under the GNU Affero General Public License version 3 ([LICENSE](LICENSE)), like chiaki-ng, whose protocol library it uses. Thanks to Florian Märkl (Chiaki) and to the chiaki-ng team. Xbox remote play follows what the public projects Greenlight, xbox-xcloud-player and xal-node (UnknownSKL), XStreaming (Geocld) and Better xCloud (redphx) described of it. Libraries: FFmpeg, SDL 3, OpenSSL, libcurl, Opus, [libdatachannel](https://github.com/paullouisageneau/libdatachannel) and [libjuice](https://github.com/paullouisageneau/libjuice) (MPL 2.0), nlohmann/json, WIL, Microsoft Edge WebView2, Preact and htm. Fonts: Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
 
-Distalink is affiliated with neither Sony Interactive Entertainment nor Microsoft, nor endorsed by them. "PlayStation", "PS5", "PS4" and "DualSense" are trademarks of Sony Interactive Entertainment; "Xbox" is a trademark of Microsoft. Distalink is neither sponsored nor endorsed by NVIDIA, AMD or Intel; NVIDIA, RTX and DLSS are trademarks of NVIDIA Corporation, AMD, Radeon and FidelityFX of Advanced Micro Devices, Inc., Intel, Arc and XeSS of Intel Corporation.
+Distalink is affiliated with neither Sony Interactive Entertainment nor Microsoft, nor endorsed by them. "PlayStation", "PS5", "PS4" and "DualSense" are trademarks of Sony Interactive Entertainment; "Xbox" is a trademark of Microsoft. Distalink is neither sponsored nor endorsed by NVIDIA, AMD or Intel; NVIDIA, RTX, DLSS and Reflex are trademarks of NVIDIA Corporation, AMD, Radeon and FidelityFX of Advanced Micro Devices, Inc., Intel, Arc and XeSS of Intel Corporation.

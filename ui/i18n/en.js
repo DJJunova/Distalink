@@ -217,6 +217,7 @@ export default {
   'cap.gpu.xess': 'XeSS',
   'cap.gpu.hevc': 'HEVC decoding',
   'cap.gpu.hevc10': 'HEVC 10-bit decoding',
+  'cap.gpu.reflex': 'NVIDIA Reflex',
   'cap.display.hdr': 'a display in HDR mode',
 
   // ------------------------------------------------------------ home
@@ -760,7 +761,7 @@ export default {
   'image.parts.missing.text': 'This copy of Distalink lacks: {list}. The installer published on GitHub contains them: run it again and leave them ticked to add them.',
   'image.parts.incompatible.title': 'Technologies to reinstall',
   'image.parts.incompatible.text': 'Not made for this version of Distalink: {list}. Reinstall Distalink with the installer of this version: it replaces them.',
-  'image.parts.nvidia': 'NVIDIA’s technologies (DLSS, RTX Video Super Resolution driven by the application, RTX Video HDR)',
+  'image.parts.nvidia': 'NVIDIA’s technologies (DLSS, RTX Video Super Resolution driven by the application, RTX Video HDR, NVIDIA Reflex)',
   'image.parts.upscalers': 'FSR and XeSS',
   'image.parts.separator': '; ',
   'image.parts.download': 'Open the releases page',
@@ -967,7 +968,7 @@ export default {
   'about.credits.xbox.project': 'Greenlight project',
   'about.credits.xbox.webrtc': 'libdatachannel source code',
   'about.credits.tech.title': 'Technologies of NVIDIA, AMD and Intel',
-  'about.credits.tech.text': 'Depending on what is installed with Distalink: DLSS, RTX Video Super Resolution and RTX Video HDR (NVIDIA RTX™, © NVIDIA Corporation, under the NVIDIA RTX SDKs licence); FSR (© Advanced Micro Devices, Inc.); XeSS (© Intel Corporation). They are not free software: each is a separate component whose licence is installed with it ("nvidia" and "upscalers" folders). Distalink is neither sponsored nor endorsed by NVIDIA, AMD or Intel.',
+  'about.credits.tech.text': 'Depending on what is installed with Distalink: DLSS, RTX Video Super Resolution and RTX Video HDR (NVIDIA RTX™, © NVIDIA Corporation, under the NVIDIA RTX SDKs licence); FSR (© Advanced Micro Devices, Inc.); XeSS (© Intel Corporation). They are not free software: each is a separate component whose licence is installed with it ("nvidia" and "upscalers" folders). NVIDIA Reflex goes through the NVIDIA driver’s own interface (NVAPI, © NVIDIA Corporation, MIT licence). Distalink is neither sponsored nor endorsed by NVIDIA, AMD or Intel.',
   'about.credits.sony.title': 'Independent from Sony and Microsoft',
   'about.credits.sony.text': 'Distalink is affiliated with neither Sony Interactive Entertainment nor Microsoft. PlayStation, PS5, PS4, DualSense and Xbox are trademarks of their owners.',
   'about.credits.fonts.title': 'Fonts',
@@ -1176,6 +1177,7 @@ export default {
   'hud.out.hdr10': 'HDR10',
   'hud.out.rtxHdr': 'RTX Video HDR',
   'hud.out.bits10': '10 bits',
+  'hud.out.reflex': 'Reflex',
 
   // ------------------------------------------------------------ lookout, rumble on screen
   'qm.watch': 'Lookout',

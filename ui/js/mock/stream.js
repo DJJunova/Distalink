@@ -178,6 +178,8 @@ export function registerStreamCommands(core) {
       video: { width, height, fps: profile.values['video.fps'], codec, hdr, bits: tenBit ? 10 : 8 },
       // active:false = an AI upscaler was requested but the driver is not applying it.
       upscaler: { id: up.id, label: up.label, active: !(isAiUpscaler(up.id) && core.flags.vsrInactive), outWidth: display.width, outHeight: display.height },
+      // (as the host does: NVIDIA Reflex is in use when it is asked for and the card has it)
+      output: { ...s.output, reflex: settings['display.reflex'] === true && core.state.system.gpu.reflex === true },
       audio: { volume: settings['audio.volume'], muted: s.audio.muted },
       mic: { available: false, connected: false, muted: true }, // the microphone is not built yet: as the host says
       fullscreen: s.fullscreen || settings['display.startFullscreen'] === true,
