@@ -109,6 +109,16 @@ export interface UpdateState {
   message?: string;
 }
 
+/** The releases published on GitHub, newest first. */
+export interface ReleaseNotesResult {
+  /** publishedAt: ISO 8601; notes: the release's own text (markdown), as published. */
+  releases: { version: string; name: string; publishedAt: string; url: string; notes: string }[];
+  /** When GitHub last answered (ms since 1970, 0: never). */
+  fetchedAt: number;
+  /** GitHub was asked and did not answer: `releases` is the copy kept, possibly empty. */
+  failed: boolean;
+}
+
 export interface SystemInfo {
   gpu: {
     name: string;
@@ -357,6 +367,10 @@ export interface Commands {
    *  the installer starts again. Errors: busy (a stream is on), unsupported (canInstall false),
    *  invalid_state (nothing to install). */
   "app.update.install": { args: void; result: void };
+  /** The patch notes. fetch "yes": GitHub is asked (unless it answered in the last ten
+   *  minutes); "auto": the same, but only when automatic checks are allowed; "no": the copy
+   *  kept from the last time. */
+  "app.releaseNotes": { args: { fetch: "no" | "auto" | "yes" }; result: ReleaseNotesResult };
 
   "settings.set": { args: { key: string; value: SettingValue }; result: void };
   /** Without key: everything. */

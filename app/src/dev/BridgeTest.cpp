@@ -45,6 +45,8 @@ const wchar_t kBridgeTestScript[] = LR"JS(
   await step('update state', 'app.ready', undefined, 'ok', (s) =>
     must(s.app.update && s.app.update.state === 'idle' && s.app.update.canInstall === false, 'idle, cannot install itself'));
   await step('refuse to install without an installer', 'app.update.install', undefined, 'unsupported');
+  await step('patch notes kept', 'app.releaseNotes', { fetch: 'no' }, 'ok', (v) =>
+    must(v && Array.isArray(v.releases) && v.failed === false && typeof v.fetchedAt === 'number', 'a list, nothing asked'));
   // Xbox: no account in a test run; cancelling and signing out are harmless.
   await step('xbox state', 'app.ready', undefined, 'ok', (s) =>
     must(s.xbox && s.xbox.signedIn === false && s.xbox.login && s.xbox.login.phase === 'idle', 'signed out, no sign-in running'));

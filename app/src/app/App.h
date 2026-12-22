@@ -5,6 +5,7 @@
 #include "app/Settings.h"
 #include "app/StreamWatch.h"
 #include "app/SystemInfo.h"
+#include "app/ReleaseNotes.h"
 #include "app/Updater.h"
 #include "audio/AudioOutput.h"
 #include "input/InputHub.h"
@@ -242,6 +243,7 @@ private:
 	void CmdLogsTail(int64_t id, const json &args);
 	void CmdUpdateCheck(int64_t id, const json &args);
 	void CmdUpdateInstall(int64_t id, const json &args);
+	void CmdReleaseNotes(int64_t id, const json &args);
 	void CmdXboxLogin(int64_t id, const json &args);
 	void CmdXboxLoginCancel(int64_t id, const json &args);
 	void CmdXboxLogout(int64_t id, const json &args);
@@ -396,6 +398,9 @@ private:
 	Worker ioWorker_{ L"Distalink io" };
 	Worker diagWorker_{ L"Distalink diagnostics" };
 	Updater updater_;
+	ReleaseNotes releaseNotes_;
+	/// The patch notes of a version just found wait for the end of the stream.
+	bool releaseNotesWaiting_ = false;
 	/// SteadyMs of the next automatic check (0: none planned).
 	int64_t updateCheckDueMs_ = 0;
 	/// A new version waits for the end of the stream to be downloaded.

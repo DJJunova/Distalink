@@ -6,7 +6,8 @@ import { t, has, typo } from '../lib/i18n.js';
 import { fmtTimeSec, fmtAgo, fmtBytes, fmtPct } from '../lib/format.js';
 import { openPath, copyText, reportError, run } from '../lib/actions.js';
 import { fold } from '../lib/schema.js';
-import { PageHeader, Button, Stat, Notice, EmptyState, Progress } from '../components/ui.js';
+import { href } from '../lib/router.js';
+import { PageHeader, Button, ButtonLink, Stat, Notice, EmptyState, Progress } from '../components/ui.js';
 import { PageSettings } from '../components/setting-item.js';
 import { Icon } from '../components/icon.js';
 import { LogoGlyph } from '../components/logo.js';
@@ -180,7 +181,7 @@ function UpdateStatus({ app, streaming }) {
         ? html`<${Button} variant="primary" iconEnd="external" onClick=${() => run('app.openExternal', { url: u.url })}>${t('about.update.download')}<//>`
         : null}
       <${Button} icon="refresh" busy=${checking} disabled=${checking || downloading || installing} onClick=${() => run('app.update.check')}>${t('about.update.check')}<//>
-      ${u.url && found && u.canInstall !== false ? html`<${Button} variant="ghost" iconEnd="external" onClick=${() => run('app.openExternal', { url: u.url })}>${t('about.update.notes')}<//>` : null}
+      <${ButtonLink} icon="notes" href=${href('notes')}>${t('about.update.notes')}<//>
     </div>
   </div>`;
 }

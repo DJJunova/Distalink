@@ -204,13 +204,27 @@ export function registerAppCommands(core) {
     core.state.app = { ...core.state.app, update: { current: core.state.app.version, ...update } };
     core.emitState('app');
   };
-  const PREVIEW_UPDATE = { latest: '0.4.1', sizeBytes: 104_000_000, url: 'https://github.com/DJJunova/Distalink/releases/latest' };
+  const PREVIEW_UPDATE = { latest: '0.8.0', sizeBytes: 104_000_000, url: 'https://github.com/DJJunova/Distalink/releases/latest' };
   c['app.update.check'] = () => {
     const update = core.state.app.update || {};
     if (['checking', 'downloading', 'installing'].includes(update.state)) return;
     setUpdate({ state: 'checking' });
     setTimeout(() => setUpdate({ state: 'available', checkedAt: Date.now(), ...PREVIEW_UPDATE }), 900);
   };
+  // Patch notes: made-up ones, written the way the releases are (English, a rule, French).
+  const release = (version, day, en, fr) => ({
+    version, name: `Distalink ${version}`, publishedAt: `${day}T12:00:00Z`,
+    url: `https://github.com/DJJunova/Distalink/releases/tag/v${version}`, notes: `${en}\r\n\r\n---\r\n\r\n${fr}\r\n`,
+  });
+  c['app.releaseNotes'] = () => ({
+    fetchedAt: Date.now(),
+    failed: false,
+    releases: [
+      release('0.8.0', '2027-01-10', '## A coming version\r\n\r\nThis is what the **next** version would bring.', '## Une version à venir\r\n\r\nVoici ce que la **prochaine** version apporterait.'),
+      release(core.state.app.version, '2026-12-22', '## Patch notes\r\n\r\n- The first item of the list, with `code`\r\n- The second, with a [link](https://github.com/DJJunova/Distalink)\r\n\r\n| Method | Delay |\r\n| --- | --- |\r\n| Lanczos | 4.1 ms |', '## Patch notes\r\n\r\n- Le premier point de la liste, avec du `code`\r\n- Le second, avec un [lien](https://github.com/DJJunova/Distalink)\r\n\r\n| Méthode | Délai |\r\n| --- | --- |\r\n| Lanczos | 4,1 ms |'),
+      release('0.7.0', '2026-12-06', '## An older version\r\n\r\nThe text of an older version.', '## Une version plus ancienne\r\n\r\nLe texte d’une version plus ancienne.'),
+    ],
+  });
   c['app.update.install'] = () => {
     const update = core.state.app.update || {};
     if (!['available', 'ready'].includes(update.state)) core.fail('invalid_state', 'No update to install');

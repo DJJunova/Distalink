@@ -45,6 +45,7 @@ void App::InitUpdates()
 	callbacks.found = [this](const std::string &version, bool manual) { OnUpdateFound(version, manual); };
 	callbacks.ready = [this](const std::string &version) { OnUpdateReady(version); };
 	updater_.Init(std::move(callbacks));
+	releaseNotes_.Init();
 	updateCheckDueMs_ = SteadyMs() + kFirstCheckDelayMs;
 	if(options_.checkUpdate)
 		updater_.Check(true);
@@ -59,6 +60,11 @@ void App::OnUpdateTick(int64_t now)
 	// (follows the setting: "notify only" chosen meanwhile installs nothing at exit)
 	updater_.SetInstallAtExit(install && updater_.GetPhase() == Updater::Phase::Ready);
 
+	if(releaseNotesWaiting_ && !session)
+	{
+		releaseNotesWaiting_ = false;
+		releaseNotes_.Fetch();
+	}
 	if(updateDownloadWaiting_ && !session && !updater_.Busy())
 	{
 		updateDownloadWaiting_ = false;
@@ -75,6 +81,9 @@ void App::OnUpdateTick(int64_t now)
 void App::OnUpdateFound(const std::string &version, bool manual)
 {
 	const bool session = stream_ && stream_->Active();
+	// Its patch notes, kept here: they read before installing it, and once it is
+	// installed even without a connection.
+	releaseNotesWaiting_ = true;
 	// "Download and install": the download starts by itself, out of a stream's way.
 	if((settings_.GetString("system.updates") == "install" || updateInstallNow_) && updater_.CanInstall())
 	{
@@ -188,6 +197,24 @@ void App::CmdUpdateInstall(int64_t id, const json &)
 		break;
 	}
 	ReplyError(id, "invalid_state", Tr("Aucune nouvelle version à installer.", "No new version to install."));
+}
+
+void App::CmdReleaseNotes(int64_t id, const json &args)
+{
+	auto reply = [this, id](bool failed) {
+		json result = releaseNotes_.ToJson();
+		result["failed"] = failed;
+		Reply(id, result);
+	};
+	// "auto": nobody asked, so not when the user turned the automatic checks off.
+	const std::string fetch = JsonString(args, "fetch", "no");
+	const bool wanted = fetch == "yes" || (fetch == "auto" && AutomaticUpdates());
+	if(!wanted || releaseNotes_.Fresh())
+	{
+		reply(false);
+		return;
+	}
+	releaseNotes_.Fetch([reply](bool ok) { reply(!ok); });
 }
 
 } // namespace psr

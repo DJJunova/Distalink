@@ -47,6 +47,7 @@ Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps yo
 - **Low latency**: priority threads, "latest frame" pacing, **NVIDIA Reflex** as an option on NVIDIA cards (0.5 to 1.4 ms less to the display, see [NVIDIA Reflex](#nvidia-reflex)), an on-screen HUD with latency, bitrate and losses, and a network diagnostic.
 - **A modern interface** in English and French: simple settings with an "Advanced settings" switch, each setting in a single place, stream profiles, screenshots, shortcuts, themes.
 - **Automatic updates** from the releases published here: checked at start-up and every 12 hours (or with **About > Check for updates**), downloaded outside streams, verified against GitHub's SHA-256, installed when you close Distalink (Windows asks for consent).
+- **Patch notes in the application**: what each release published here changed, shown once after an update and at any time in **About > Patch notes**, in the language of the interface.
 
 ## Screenshots
 

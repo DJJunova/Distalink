@@ -18,6 +18,7 @@ import { ImageScreen } from './image.js';
 import { Captures } from './captures.js';
 import { Appearance } from './appearance.js';
 import { About } from './about.js';
+import { Notes } from './notes.js';
 import { FirstRun } from './firstrun.js';
 
 const ROUTES = {
@@ -32,6 +33,7 @@ const ROUTES = {
   captures: Captures,
   appearance: Appearance,
   about: About,
+  notes: Notes,
 };
 
 /** Keeps a failing screen from taking the whole window down. */

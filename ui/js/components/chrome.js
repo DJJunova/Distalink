@@ -14,7 +14,8 @@ import { setSession, useApp } from '../store.js';
 import { isMock } from '../bridge.js';
 
 // Every screen has one way in: the picture is a section of the settings, and Appearance and
-// About are reached from the settings' own list (NAV_SECONDARY also feeds the command palette).
+// About are reached from the settings' own list, the patch notes from About (NAV_SECONDARY also
+// feeds the command palette).
 export const NAV = [
   { id: 'home', icon: 'home' },
   { id: 'consoles', icon: 'console' },
@@ -28,9 +29,10 @@ export const NAV_SECONDARY = [
   { id: 'settings', icon: 'settings' },
   { id: 'appearance', icon: 'palette' },
   { id: 'about', icon: 'info' },
+  { id: 'notes', icon: 'notes' },
 ];
 
-const SETTINGS_ROUTES = ['settings', 'appearance', 'about'];
+const SETTINGS_ROUTES = ['settings', 'appearance', 'about', 'notes'];
 
 const isCurrent = (route, id) => route.name === id || (id === 'consoles' && route.name === 'pair') || (id === 'settings' && SETTINGS_ROUTES.includes(route.name));
 

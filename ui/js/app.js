@@ -13,6 +13,7 @@ import { DialogHost } from './components/modal.js';
 import { CommandPalette } from './components/palette.js';
 import { DevPanel } from './components/dev-panel.js';
 import { XboxLoginDialog } from './components/xbox.js';
+import { WhatsNew } from './components/whats-new.js';
 import { Shell } from './screens/shell.js';
 import { ConnectView } from './screens/connect.js';
 import { StreamView } from './screens/stream.js';
@@ -62,6 +63,7 @@ export function App() {
     ${view === 'connect' ? html`<${ConnectView} />` : null}
     ${view === 'stream' ? html`<${StreamView} />` : null}
     ${paletteOpen && view === 'shell' ? html`<${CommandPalette} />` : null}
+    ${view === 'shell' ? html`<${WhatsNew} />` : null}
     <${DialogHost} />
     <${XboxLoginDialog} />
     <${Toaster} />

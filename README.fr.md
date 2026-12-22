@@ -91,6 +91,8 @@ Distalink demande à GitHub, au démarrage puis toutes les 12 heures, si une nou
 
 Une installation ne démarre jamais pendant un flux, ni quand Windows s'éteint. Une copie qui ne vient pas de l'installeur (compilée ou portable) ne s'installe pas elle-même : elle propose la page de la nouvelle version.
 
+**Patch notes.** Le bouton **Patch notes** (**À propos > Mises à jour**) affiche celles de toutes les versions publiées ici, dans la langue de l'interface, y compris celles d'une version trouvée mais pas encore installée. Au premier lancement d'une nouvelle version, Distalink montre une fois ce qui a changé, versions sautées comprises. Les textes sont ceux de GitHub, tels quels ; une copie est gardée pour les lire sans connexion. Avec les mises à jour automatiques désactivées, GitHub n'est interrogé que lorsque tu ouvres la page.
+
 ### À propos de la 4K
 
 Ni une PS5 ni une Xbox n'envoient plus que du 1080p en lecture à distance, quelle que soit l'application. Distalink demande donc du 1080p au débit le plus élevé et l'agrandit sur le PC. Les profils « 1440p (essai) » et « 2160p (essai) » demandent quand même ces résolutions à la console ; si elle refuse, l'application le dit, et dans tous les cas elle affiche la résolution réellement reçue.

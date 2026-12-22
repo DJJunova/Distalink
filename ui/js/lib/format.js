@@ -132,6 +132,11 @@ export function fmtDateTime(ts) {
   return `${fmtDay(ts)}, ${fmtTime(ts)}`;
 }
 
+/** "15 décembre 2026" */
+export function fmtDateLong(ts) {
+  return finite(ts) && ts > 0 ? df({ day: 'numeric', month: 'long', year: 'numeric' }).format(new Date(ts)) : '';
+}
+
 /** "il y a 3 min", "à l'instant" */
 export function fmtAgo(ts) {
   if (!finite(ts) || ts <= 0) return t('date.never');

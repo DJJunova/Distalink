@@ -245,6 +245,7 @@ void App::RegisterCommands()
 		{ "logs.tail", &App::CmdLogsTail },
 		{ "app.update.check", &App::CmdUpdateCheck },
 		{ "app.update.install", &App::CmdUpdateInstall },
+		{ "app.releaseNotes", &App::CmdReleaseNotes },
 		{ "xbox.login", &App::CmdXboxLogin },
 		{ "xbox.loginCancel", &App::CmdXboxLoginCancel },
 		{ "xbox.logout", &App::CmdXboxLogout },

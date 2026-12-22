@@ -581,6 +581,7 @@ void App::Shutdown()
 	if(pendingInstall_ && !updatingEvent_)
 		updatingEvent_ = CreateEventW(nullptr, TRUE, TRUE, L"Local\\Distalink.Updating");
 	updater_.Stop();
+	releaseNotes_.Stop();
 	if(window_.Handle())
 		KillTimer(window_.Handle(), kTickTimer);
 	// Nothing queued by other threads may run from here on.
