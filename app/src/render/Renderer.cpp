@@ -3581,6 +3581,8 @@ void Renderer::DrawFrame(AVFrame *frame)
 	{
 		fgChoiceSeen_ = choices;
 		fgStepMore_ = 0;
+		vfgLighter_ = false;
+		vfgLateCycles_ = 0;
 		fgGivenUp_ = false;
 		fgLateCycles_ = 0;
 		if(motion_.Light())
@@ -4263,7 +4265,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 			wanted.width = outWidth;
 			wanted.height = outHeight;
 			wanted.tenBit = shown.format == kWideFormat;
-			wanted.mode = config.vfgMode;
+			wanted.mode = vfgLighter_ ? std::min<int>(config.vfgMode, PSR_NV_FRAMEGEN_MEDIUM) : config.vfgMode;
 			const VideoFrameGen::State state = vfg_.Want(device_->Device(), wanted);
 			vfgInUse_ = state == VideoFrameGen::State::Ready;
 			if(state == VideoFrameGen::State::Failed && !vfgFailed_)
@@ -4353,7 +4355,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 		}
 		if(generating)
 			JudgePace(config, streamUs);
-		generatedMs = (sharedMotionMs_ + fgMotionTimer_.ms + std::max(0.0, gap * streamUs / shownUs - 1.0) * fgPictureTimer_.ms) / gap;
+		generatedMs = (sharedMotionMs_ + fgMotionTimer_.ms + std::max(0.0, gap * streamUs / shownUs - 1.0) * MadePictureMs()) / gap;
 	}
 	else
 	{
@@ -4454,7 +4456,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 	stats_.fps = fps_;
 	stats_.displayFps = displayFps_ > 0 ? displayFps_ : fps_;
 	stats_.frameGen = generate && fgPeriodUs_ > 0.0 ? streamUs / (fgPeriodUs_ * RefreshStep(config, streamUs)) : 1.0;
-	stats_.frameGenDelayMs = generate ? timeline_.CostUs() / 1000.0 + fgMotionTimer_.ms + fgPictureTimer_.ms : 0.0;
+	stats_.frameGenDelayMs = generate ? timeline_.CostUs() / 1000.0 + fgMotionTimer_.ms + MadePictureMs() : 0.0;
 	stats_.frameGenGpuMs = generatedMs;
 	stats_.frameGenCarried = generate ? fgCarried_ : 0.0;
 	stats_.frameGenFrozen = generate ? fgFrozen_ : 0.0;

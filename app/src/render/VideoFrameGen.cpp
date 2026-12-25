@@ -3,6 +3,9 @@
 #include "render/RtxVideo.h"
 #include "util/Log.h"
 
+#include <algorithm>
+#include <vector>
+
 namespace psr {
 
 namespace {
@@ -47,6 +50,8 @@ void VideoFrameGen::Collect(const Wanted *wanted)
 		Drop();
 		generator_ = fresh;
 		inUse_ = *wanted;
+		took_.clear();
+		made_ = 0;
 	}
 	else
 		failed_ = true;
@@ -116,6 +121,15 @@ void VideoFrameGen::Release()
 	failed_ = false;
 }
 
+double VideoFrameGen::PictureMs() const
+{
+	if(took_.size() < 8)
+		return 0.0;
+	std::vector<double> sorted(took_.begin(), took_.end());
+	std::nth_element(sorted.begin(), sorted.begin() + static_cast<ptrdiff_t>(sorted.size() / 2), sorted.end());
+	return sorted[sorted.size() / 2];
+}
+
 bool VideoFrameGen::Pair(ID3D11Texture2D *previous, ID3D11Texture2D *current, bool follows)
 {
 	if(!generator_)
@@ -131,8 +145,22 @@ bool VideoFrameGen::Picture(float t, ID3D11Texture2D *output)
 {
 	if(!generator_)
 		return false;
-	if(api_->FrameGenPicture(generator_, t, output))
+	LARGE_INTEGER begun, done, frequency;
+	QueryPerformanceCounter(&begun);
+	const bool made = api_->FrameGenPicture(generator_, t, output) != 0;
+	QueryPerformanceCounter(&done);
+	QueryPerformanceFrequency(&frequency);
+	if(made)
+	{
+		// (the first ones of a network take longer than all the others)
+		if(++made_ > 4)
+		{
+			took_.push_back(static_cast<double>(done.QuadPart - begun.QuadPart) * 1000.0 / static_cast<double>(frequency.QuadPart));
+			while(took_.size() > 15)
+				took_.pop_front();
+		}
 		return true;
+	}
 	Drop();
 	failed_ = true;
 	return false;

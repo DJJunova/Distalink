@@ -122,7 +122,7 @@ struct RenderConfig
 	/// Frame Generation: see VideoFrameGen), whose libraries are in vfgFolder (empty: not there).
 	std::string frameGenEngine = "distalink";
 	std::wstring vfgFolder;
-	int vfgMode = 1; // 0 (light) to 2 (the finest)
+	int vfgMode = 1; // 0 (light) to 2 (the finest); the finest one gives way to the next when it takes too long
 	int displayHz = 0; // pictures per second of the display the window is on, 0: unknown
 	int streamFps = 0; // pictures per second the stream was asked for, 0: unknown (measured then)
 	bool compare = false;
@@ -415,6 +415,7 @@ private:
 	UINT QueueFor(const RenderConfig &config) const;
 	void ReadRefreshes(const RenderConfig &config);
 	double RefreshLeadUs() const;
+	double MadePictureMs() const;
 	void ServeRefreshes(int64_t untilUs);
 	int64_t NextServeUs() const;
 	bool ShowRefresh(double refreshUs);
@@ -829,6 +830,10 @@ private:
 	bool fgGivenUp_ = false;     // the card has no time for it during this stream
 	int fgStepMore_ = 0;         // more refreshes from one picture to the next than asked: the card could not keep up
 	int fgLateCycles_ = 0;
+	bool vfgLighter_ = false;    // NVIDIA's finest network takes longer than there is: the next one instead
+	int vfgLateCycles_ = 0;
+	UINT fgToldNumber_ = 0;      // the presentation Windows last told of, and the refresh that showed it
+	double fgToldUs_ = 0;
 	std::atomic<bool> fgSlowNotice_{ false };
 	/// What the final pass does to every picture that goes to the window, as the last picture of the stream left it.
 	struct WindowPass

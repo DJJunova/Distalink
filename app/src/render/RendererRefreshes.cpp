@@ -41,6 +41,10 @@ constexpr double kGuardMostUs = 4000.0;
 constexpr double kSpareUs = 600.0;
 /// Pictures of the game in a row the graphics card had no time for, before it is given less.
 constexpr int kLateCycles = 90;
+/// The same, for NVIDIA's finest network: its time is measured, not guessed. Past this share of
+/// the time there is, pictures begin to come late.
+constexpr int kVfgLateCycles = 12;
+constexpr double kVfgShare = 0.85;
 /// How far the motion is carried on at most: as a rule, and when a picture is late.
 constexpr double kCarryUs = 16700.0;
 constexpr double kBridgeUs = 25000.0;
@@ -112,6 +116,7 @@ void Renderer::StartRefreshes(const RenderConfig &config, double streamUs)
 	fgReadyValue_ = 0;
 	fgReadyAtUs_ = 0;
 	fgSooner_ = 0;
+	fgToldUs_ = 0;
 	fgNoQueue_ = false;
 	fgMissedBefore_ = fgMissed_;
 	fgLateCycles_ = 0;
@@ -217,6 +222,16 @@ void Renderer::ReadRefreshes(const RenderConfig &config)
 	}
 	if(!refreshClock_.Valid() || statistics.PresentRefreshCount != statistics.SyncRefreshCount || std::fabs(refreshClock_.OffGrid(syncUs)) > kOnGridUs)
 		return;
+	// ---- do the pictures wait for their refresh one after the other? No more than one of them is
+	// shown at each when they do. (One shown before the refresh it was meant for proves nothing: the
+	// card was late, that refresh was chosen further on, and there was nothing left to wait behind.)
+	if(fgToldUs_ > 0.0 && syncUs > fgToldUs_)
+	{
+		const long shown = static_cast<long>(static_cast<int32_t>(statistics.PresentCount - fgToldNumber_)), refreshes = std::lround((syncUs - fgToldUs_) / refreshClock_.PeriodUs());
+		fgSooner_ = shown > refreshes ? fgSooner_ + 1.0 : fgSooner_ * 0.98;
+	}
+	fgToldNumber_ = statistics.PresentCount;
+	fgToldUs_ = syncUs;
 	// ---- was that picture shown at the refresh it was handed over for?
 	Queued &entry = queuedPictures_[statistics.PresentCount % std::size(queuedPictures_)];
 	if(entry.number != statistics.PresentCount || entry.refreshUs <= 0.0)
@@ -225,16 +240,15 @@ void Renderer::ReadRefreshes(const RenderConfig &config)
 	const int off = static_cast<int>(std::lround((syncUs - entry.refreshUs) / period));
 	entry.refreshUs = 0.0;
 	CountDisplayDelay(entry.cameUs, syncUs);
-	fgSooner_ = off < 0 ? fgSooner_ + 1.0 : fgSooner_ * 0.98;
 	if(off == 0)
 	{
 		// (what was added to the limit goes back little by little)
 		fgGuardUs_ = std::max(kGuardUs, fgGuardUs_ - 0.5);
 		return;
 	}
-	// Shown before their time, again and again: this display does not make the pictures wait
-	// for their refresh one after the other (V-Sync forced off in the driver's settings).
-	// Each is then handed over right before its own.
+	// Several of them at one refresh, again and again: this display does not make the pictures
+	// wait (V-Sync forced off in the driver's settings). Each is then handed over right before
+	// its own.
 	if(fgSooner_ > 6.0 && !fgNoQueue_)
 	{
 		fgNoQueue_ = true;
@@ -265,10 +279,16 @@ void Renderer::ReadRefreshes(const RenderConfig &config)
 		LogInfo("render", "Refreshes: presentation {} was shown {} refresh(es) {} than meant", statistics.PresentCount, std::abs(off), off > 0 ? "later" : "sooner");
 }
 
+/// What one of the pictures made in between takes.
+double Renderer::MadePictureMs() const
+{
+	return vfgInUse_ ? std::max(fgPictureTimer_.ms, vfg_.PictureMs()) : fgPictureTimer_.ms;
+}
+
 /// How long before a refresh its picture has to be handed over to be shown at that one.
 double Renderer::RefreshLeadUs() const
 {
-	return std::clamp(fgPictureTimer_.ms * 1300.0, 150.0, 12000.0) + fgGuardUs_ + (fgComposed_ ? fgPeriodUs_ : 0.0);
+	return std::clamp(std::max(fgPictureTimer_.ms * 1300.0, MadePictureMs() * 1050.0), 150.0, 14000.0) + fgGuardUs_ + (fgComposed_ ? fgPeriodUs_ : 0.0);
 }
 
 /// Gives its picture to every refresh that has to have it before untilUs, and to those further
@@ -306,7 +326,7 @@ void Renderer::ServeRefreshes(int64_t untilUs)
 		rules.step = RefreshStep(config, streamUs);
 		rules.handOverUs = lead + kSpareUs;
 		rules.carryUs = std::min(std::max(0.0, config.frameGenCarry) * timeline_.GapInUse() * streamUs, kCarryUs);
-		rules.carryMostUs = config.frameGenBridge ? std::max(rules.carryUs, kBridgeUs) : rules.carryUs;
+		rules.carryMostUs = MotionTimeline::CarryMostUs(config.frameGenBridge, rules.carryUs, kBridgeUs, rules.step * period);
 		// (a picture that comes too late for its place is bridged by the motion carried on;
 		// without that it has to be waited for)
 		rules.reach = config.frameGenBridge ? 0.6 : 0.95;
@@ -387,6 +407,14 @@ bool Renderer::ShowRefresh(double refreshUs)
 	}
 	else if(!again)
 	{
+		// (NVIDIA's network holds this thread while it works, and cannot begin before the pair is
+		// ready: noted now, or it would seem ready only once that picture is made)
+		if(show.kind == Kind::Between && vfgInUse_ && fgReadyValue_ != 0 && readyEvent_)
+		{
+			if(doneFence_->GetCompletedValue() < fgReadyValue_)
+				WaitForSingleObject(readyEvent_, 40);
+			PictureReady();
+		}
 		std::lock_guard d3d(device_->Lock());
 		bool drawn = false;
 		if(show.kind == Kind::Own)
@@ -514,7 +542,20 @@ void Renderer::JudgePace(const RenderConfig &config, double streamUs)
 	const double pictures = std::max(0.0, gapUs / (period * step) - 1.0);
 	// The card's own account of its work for one picture of the game: nearly all the time there
 	// is for it, and it cannot keep up, whatever this thread sees of it.
-	const double cardUs = (upscaleGpuMs_ + fgMotionTimer_.ms + pictures * fgPictureTimer_.ms) * 1000.0;
+	const double cardUs = (upscaleGpuMs_ + fgMotionTimer_.ms + pictures * MadePictureMs()) * 1000.0;
+	// NVIDIA's finest network asks more of the card than the next one. When the time between two
+	// pictures of the game is not enough for all those asked for (a game at 30 needs more of them
+	// than one at 60), the next one makes them all: as many as were asked for, on time.
+	if(vfgInUse_ && vfg_.InUse().mode > PSR_NV_FRAMEGEN_MEDIUM && vfg_.PictureMs() > 0.0)
+	{
+		vfgLateCycles_ = cardUs > gapUs * kVfgShare ? vfgLateCycles_ + 1 : std::max(0, vfgLateCycles_ - 1);
+		if(vfgLateCycles_ >= kVfgLateCycles)
+		{
+			vfgLateCycles_ = 0;
+			vfgLighter_ = true;
+			LogInfo("render", "NVIDIA's finest network takes {:.1f} ms for a picture, too long for {:.0f} of them every {:.0f} ms: the medium one from now on", vfg_.PictureMs(), pictures, gapUs / 1000.0);
+		}
+	}
 	const bool late = cardUs > gapUs * 0.92 || fgMissed_ > fgMissedBefore_;
 	fgMissedBefore_ = fgMissed_;
 	fgLateCycles_ = late ? fgLateCycles_ + 1 : std::max(0, fgLateCycles_ - 2);

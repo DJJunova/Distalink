@@ -31,6 +31,7 @@ constexpr double kShorterFrom = 0.10;
 /// The most the motion is sped up to win delay back, and slowed down to gain some.
 constexpr double kFaster = 0.02;
 constexpr double kSlower = 0.05;
+constexpr double kPressed = 0.25; // (see FurthestDelayUs)
 /// A difference the motion does not make up for by its speed: it goes there at once.
 constexpr double kJumpIntervals = 2.0;
 /// How far from a whole number of refreshes per picture of the stream still counts as one: the
@@ -274,7 +275,16 @@ double MotionTimeline::WantedDelayUs() const
 	// handed over. That refresh falls anywhere within a step of that instant: half of one on
 	// average is time to spare.
 	const double need = late_.empty() ? line_.IntervalUs() * 0.5 : Quantile(late_, late_.size() < 8 ? 1.0 : rules_.reach);
-	return need + rules_.handOverUs + (InStep() ? 0.0 : 0.5 * rules_.periodUs) + CostUs();
+	return std::min(need + rules_.handOverUs + (InStep() ? 0.0 : 0.5 * rules_.periodUs) + CostUs(), FurthestDelayUs());
+}
+
+/// The most the motion can be behind: when a pair of pictures is ready, the instant shown is then
+/// that of the older one. Further behind, it would be one gone by before either of them, for which
+/// there is nothing to make a picture from: the motion would stop between the console's own.
+double MotionTimeline::FurthestDelayUs() const
+{
+	const double usual = late_.empty() ? line_.IntervalUs() * 0.5 : Quantile(late_, 0.5);
+	return gap_ * line_.IntervalUs() + usual + rules_.handOverUs + 0.5 * rules_.step * rules_.periodUs;
 }
 
 double MotionTimeline::CostUs() const
@@ -342,7 +352,10 @@ MotionTimeline::Show MotionTimeline::At(double atUs)
 	else
 	{
 		const double passed = std::max(0.0, atUs - headAtUs_);
-		delayUs_ += std::clamp(DelayToHold(atUs) - delayUs_, -kFaster * passed, kSlower * passed);
+		// (further behind than there are pictures for, as after a moment the card was too busy:
+		// back to where there are some without waiting)
+		pressed_ = delayUs_ > FurthestDelayUs() + rules_.periodUs;
+		delayUs_ += std::clamp(DelayToHold(atUs) - delayUs_, -(pressed_ ? kPressed : kFaster) * passed, kSlower * passed);
 	}
 	const double aim = IndexFor(atUs);
 	double index = aim;
@@ -354,7 +367,7 @@ MotionTimeline::Show MotionTimeline::At(double atUs)
 		if(std::fabs(off) > kJumpIntervals)
 			figures_.jumps++;
 		else
-			index = straight + std::clamp(off, -(kSlower + 0.01) * passed, (kFaster + 0.01) * passed);
+			index = straight + std::clamp(off, -(kSlower + 0.01) * passed, ((pressed_ ? kPressed : kFaster) + 0.01) * passed);
 	}
 	started_ = true;
 	headAtUs_ = atUs;

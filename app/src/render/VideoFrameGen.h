@@ -7,6 +7,7 @@
 #include <d3d11.h>
 
 #include <atomic>
+#include <deque>
 #include <string>
 #include <thread>
 
@@ -71,6 +72,9 @@ public:
 	bool Pair(ID3D11Texture2D *previous, ID3D11Texture2D *current, bool follows);
 	/// The picture at instant t (0 < t < 1) into a texture of the same size and format.
 	bool Picture(float t, ID3D11Texture2D *output);
+	/// What one of them takes, the usual one of the last fifteen (0: not known yet). Direct3D's own
+	/// timers see nothing of the network's work; the caller is held for as long as it takes.
+	double PictureMs() const;
 
 private:
 	/// Takes in the network whose loading is over, if there is one: `wanted` keeps it when it
@@ -88,6 +92,8 @@ private:
 	std::atomic<bool> loading_{ false };
 	std::atomic<PsrNvFrameGen *> loaded_{ nullptr };
 	Wanted loadingFor_;
+	std::deque<double> took_;
+	int made_ = 0;
 };
 
 } // namespace psr

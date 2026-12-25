@@ -2209,6 +2209,9 @@ struct TimelineRun
 	double hz = 240.0;
 	double fps = 59.94;
 	double workUs = 5500.0; // from a picture being taken to the pair it makes being ready
+	std::function<double(int)> busy; // more work than that for picture n (none: never)
+	bool bridge = true;     // the motion goes on over a late picture (see RenderConfig::frameGenBridge)
+	double fromUs = 3.0e6;  // what is shown counts from then on
 	double carry = 0.25;    // share of the time between two pictures of the game (see RenderConfig::frameGenCarry)
 	int step = 1;
 	int count = 2400;
@@ -2242,7 +2245,8 @@ TimelineResult PlayTimeline(const TimelineRun &run)
 			rules.step = run.step;
 			rules.handOverUs = 1900.0;
 			rules.carryUs = std::min(run.carry * line.GapInUse() * line.Line().IntervalUs(), 16700.0);
-			rules.reach = 0.6;
+			rules.reach = run.bridge ? 0.6 : 0.95;
+			rules.carryMostUs = MotionTimeline::CarryMostUs(run.bridge, rules.carryUs, 25000.0, run.step * period);
 			line.SetRules(rules);
 			if(refresh - rules.handOverUs >= until && !(ahead && refresh < until + 20000.0 && line.Settled(refresh)))
 				return;
@@ -2256,7 +2260,7 @@ TimelineResult PlayTimeline(const TimelineRun &run)
 				}
 				last = show.index;
 				// (once the stream's rhythm is known)
-				if(show.kind != MotionTimeline::Kind::Repeat && refresh > start + 3.0e6)
+				if(show.kind != MotionTimeline::Kind::Repeat && refresh > start + run.fromUs)
 					shown.emplace_back(refresh, show.index * interval);
 			}
 			refresh += period;
@@ -2273,8 +2277,9 @@ TimelineResult PlayTimeline(const TimelineRun &run)
 		line.Arrived(n, arrival);
 		if(!run.fresh(n))
 			continue;
-		serve(begin + run.workUs, true);
-		busyUntil = begin + run.workUs;
+		const double workUs = run.workUs + (run.busy ? run.busy(n) : 0.0);
+		serve(begin + workUs, true);
+		busyUntil = begin + workUs;
 		line.Newest(n, any);
 		any = true;
 		line.Ready(n, busyUntil);
@@ -2353,6 +2358,21 @@ void CheckTimeline()
 	}
 	run.fresh = [&loose](int n) { return loose[static_cast<size_t>(n)] != 0; };
 	play("a game anywhere from 30 to 60", run, 0.4, 42.0, 238.0);
+	// ---- a game at 30 and a card too busy for a few seconds: the motion falls behind, by no more
+	// than there are pictures for, and is itself again right after. (It once stayed a picture too
+	// far behind, with nothing but the console's own pictures to show.)
+	{
+		TimelineRun busy;
+		busy.fresh = [](int n) { return n % 2 == 0; };
+		busy.bridge = false;
+		busy.step = 2;
+		busy.count = 1200;
+		busy.busy = [](int n) { return n > 300 && n < 480 ? 40000.0 : 0.0; };
+		busy.fromUs = 11.0e6; // (the trouble is over at 8.0, what had piled up by then nearly two seconds later)
+		play("a game at 30, the card busy until just now", busy, 0.6, 45.0, 117.0);
+		busy.busy = {};
+		play("...never busy, late pictures not filled in", busy, 0.4, 40.0, 119.0);
+	}
 	// ---- pictures lost on the way: the motion goes on over them
 	run.fresh = [](int) { return true; };
 	run.late = [&chance](int n) { return chance[static_cast<size_t>(n) + 1] < 0.02 ? -1.0 : 3000.0 * chance[static_cast<size_t>(n)]; };

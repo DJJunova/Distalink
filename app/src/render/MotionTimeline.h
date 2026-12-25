@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 
@@ -115,6 +116,12 @@ public:
 		double index = 0.0; // the instant shown, in pictures of the stream
 	};
 
+	/// How far the motion may be carried on at most. bridge: over a late picture. Without it, one
+	/// picture shown (stepUs) further than the rule all the same: the instants slip against the
+	/// console's pictures by as much, and a motion that stops short of the last of them is uneven
+	/// at every picture.
+	static double CarryMostUs(bool bridge, double carryUs, double bridgeUs, double stepUs) { return bridge ? std::max(carryUs, bridgeUs) : carryUs > 0.0 ? carryUs + stepUs : 0.0; }
+
 	void Reset(double nominalUs);
 	void SetRules(const Rules &rules) { rules_ = rules; }
 	const Rules &GetRules() const { return rules_; }
@@ -140,6 +147,7 @@ public:
 	/// From a picture's place on the stream's line to the refresh that shows it.
 	double DelayUs() const { return delayUs_; }
 	double WantedDelayUs() const;
+	double FurthestDelayUs() const;
 	/// Of that delay, what it takes to fill in between the pictures; the rest is what
 	/// showing each of them as soon as it is ready takes.
 	double CostUs() const;
@@ -172,6 +180,7 @@ private:
 	Rules rules_;
 	StreamLine line_;
 	bool have_ = false;
+	bool pressed_ = false; // the motion is further behind than there are pictures for
 	bool pair_ = false; // the one before the newest goes with it
 	int64_t newest_ = 0;
 	int64_t before_ = 0;

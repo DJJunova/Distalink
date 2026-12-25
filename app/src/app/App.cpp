@@ -207,7 +207,7 @@ bool App::Init(int showCommand)
 	}
 	bool restoreMaximized = false;
 	if(options_.width > 0 && options_.height > 0)
-		SetWindowPos(window_.Handle(), nullptr, 0, 0, options_.width, options_.height, SWP_NOMOVE | SWP_NOZORDER);
+		SetWindowPos(window_.Handle(), nullptr, 0, 0, options_.width, options_.height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 	else
 	{
 		WINDOWPLACEMENT placement{};
@@ -237,7 +237,9 @@ bool App::Init(int showCommand)
 	ApplyFrame(JsonValue<json>(settings_.UiJson(), "host.frame", json::object()));
 	if(options_.exitAfterSec > 0)
 	{
-		// An automated check stays behind whatever the user is doing.
+		// An automated check stays behind whatever the user is doing, and Windows never gives it
+		// the keyboard (as it does the next window when the one in front closes).
+		SetWindowLongPtrW(window_.Handle(), GWL_EXSTYLE, (GetWindowLongPtrW(window_.Handle(), GWL_EXSTYLE) & ~static_cast<LONG_PTR>(WS_EX_APPWINDOW)) | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
 		if(restoreMaximized)
 			window_.Show(SW_SHOWMAXIMIZED);
 		SetWindowPos(window_.Handle(), HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
