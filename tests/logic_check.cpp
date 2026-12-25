@@ -2314,11 +2314,12 @@ void CheckNetworkPlan()
 	fast.motion = 2.2;
 	fast.detail = 0.4;
 	fast.network = 2.5;
-	fast.finest = 12.0;
+	fast.finest = 13.5;
 	const auto after = [](const NetworkPlan::Costs &costs, double gapMs, double pictures, bool wanted) {
 		NetworkPlan plan;
-		for(int i = 0; i < 50; i++)
-			plan.Decide(costs, gapMs, pictures, wanted, false);
+		int64_t us = 1;
+		for(int i = 0; i < 50; i++, us += static_cast<int64_t>(gapMs * 1000.0))
+			plan.Decide(costs, gapMs, pictures, wanted, false, us);
 		return plan;
 	};
 	Check(after(fast, kThirty, 3.0, true).Detail() && after(fast, kThirty, 3.0, true).HalfWay(), "network: a game at 30 has time for the picture half-way");
@@ -2327,35 +2328,203 @@ void CheckNetworkPlan()
 	Check(after(fast, kThirty, 7.0, true).Detail() && !after(fast, kThirty, 7.0, true).HalfWay(), "network: x4 on a game at 30: the detail, not the picture half-way");
 	NetworkPlan::Costs faster = fast;
 	faster.finest = 7.0;
+	faster.network = 1.8;
 	Check(after(faster, kSixty, 1.0, true).HalfWay(), "network: a faster card has the picture half-way at 60 too");
 	NetworkPlan::Costs slow = fast;
-	slow.motion = 7.5;
+	slow.motion = 10.5;
 	slow.detail = 1.6;
 	slow.network = 4.0;
 	slow.finest = 25.0;
 	Check(!after(slow, kSixty, 1.0, true).Detail() && !after(slow, kSixty, 1.0, true).HalfWay(), "network: a slow card is spared");
 	Check(after(slow, kThirty, 3.0, true).Detail(), "network: that card has time for the detail of a game at 30");
-	// ---- never measured: tried, then left out when it turns out too long, and not tried again
+	// ---- never measured: tried, then left out when it turns out too long, and not all the time
 	{
 		NetworkPlan plan;
 		NetworkPlan::Costs learned;
-		plan.Decide(learned, kThirty, 3.0, true, false);
-		Check(plan.Detail() && !plan.HalfWay(), "network: the finest one is not tried before the other has shown how fast the card is");
+		int64_t us = 1;
+		plan.Decide(learned, kThirty, 3.0, true, false, us);
+		Check(plan.Detail() && plan.DetailBegun() && !plan.HalfWay(), "network: the finest one is not tried before the other has shown how fast the card is");
 		learned.network = 2.5;
-		plan.Decide(learned, kThirty, 3.0, true, false);
-		Check(plan.HalfWay(), "network: what was never measured is tried");
-		learned.finest = 28.0;
-		int used = 0;
-		for(int i = 0; i < 100; i++)
+		plan.Decide(learned, kThirty, 3.0, true, false, us += 33367);
+		Check(plan.HalfWay() && plan.HalfWayBegun() && !plan.DetailBegun(), "network: what was never measured is tried");
+		int used = 0, turns = 0;
+		for(const int64_t until = us + int64_t{ 600 } * 1000000; us < until; us += 33367)
 		{
-			plan.Decide(learned, kThirty, 3.0, true, false);
+			learned.finest = plan.HalfWayBegun() ? 0.0 : 28.0; // (measured from the next one on)
+			plan.Decide(learned, kThirty, 3.0, true, false, us);
 			used += plan.HalfWay() ? 1 : 0;
+			turns++;
 		}
-		Check(used == 0, "network: what takes too long goes on");
+		Check(used >= 6 && used < turns / 200, "network: what takes too long goes on: " + std::to_string(used) + " pictures of " + std::to_string(turns));
 		learned = {};
-		learned.network = 9.0; // (four times that has no chance)
+		learned.network = 9.0; // (three times that has no chance)
 		Check(!after(learned, kThirty, 1.0, true).HalfWay(), "network: the finest one is tried on a card that cannot have the time");
 	}
+	// ---- the card is busy with something else for a moment, once or every minute: what was left out
+	// comes back, and as soon the twentieth time as the first
+	const auto busy = [](const NetworkPlan::Costs &usual, double gapMs, double between, bool halfWay, int pictures, int every) {
+		NetworkPlan plan;
+		int64_t us = 1;
+		int away = 0, awayDetail = 0;
+		double finest = 0.0, detail = 0.0, motion = 0.0; // (what is not done is not measured: the last figure stays)
+		for(int i = 0; i < pictures; i++, us += static_cast<int64_t>(gapMs * 1000.0))
+		{
+			const int at = i % every;
+			const double slower = at >= 300 && at < 330 ? 3.0 : 1.0; // (a second of it)
+			if(plan.HalfWay())
+				finest = plan.HalfWayBegun() ? 0.0 : usual.finest * slower;
+			// (the motion is only estimated for the detail)
+			if(plan.Detail())
+			{
+				detail = plan.DetailBegun() ? 0.0 : usual.detail * slower;
+				motion = plan.DetailBegun() ? 0.0 : usual.motion * slower;
+			}
+			NetworkPlan::Costs now = usual;
+			if(i < 240)
+				now.enlarging *= 0.4; // (some time to spare at first: a smaller window)
+			now.motion = motion;
+			now.network *= slower;
+			now.finest = finest;
+			now.detail = detail;
+			plan.Decide(now, gapMs, between, halfWay, false, us);
+			away += plan.HalfWay() ? 0 : 1;
+			awayDetail += plan.Detail() ? 0 : 1;
+		}
+		return std::pair(static_cast<double>(away) / pictures, static_cast<double>(awayDetail) / pictures);
+	};
+	const auto [once, onceDetail] = busy(fast, kThirty, 3.0, true, 1800, 1800);
+	Check(once > 0.003 && once < 0.14 && onceDetail < 0.14, "network: a second of a busy card costs the finest network " + std::to_string(100.0 * once) + " % of a minute");
+	const auto [often, oftenDetail] = busy(fast, kThirty, 3.0, true, 36000, 1800);
+	Check(often < 0.16 && oftenDetail < 0.16, "network: a second of a busy card every minute costs it " + std::to_string(100.0 * often) + " % of the time, the detail " + std::to_string(100.0 * oftenDetail));
+	// (a game at 60, three pictures between two: from some time to spare to hardly any; what went well
+	// comes back even where it would not have been begun)
+	for(const auto &[enlarging, detailMs] : { std::pair(2.0, 0.6), std::pair(2.8, 0.6), std::pair(3.6, 0.6), std::pair(4.2, 0.6), std::pair(4.9, 0.4) })
+	{
+		NetworkPlan::Costs full;
+		full.enlarging = enlarging;
+		full.motion = 2.4;
+		full.detail = detailMs;
+		full.network = 2.0;
+		const double load = NetworkPlan::CostMs(full, 3.0, true, false, false) / kSixty;
+		const auto [none, detail] = busy(full, kSixty, 3.0, false, 36000, 3600);
+		Check(none == 1.0 && detail > 0.01 && detail < 0.16, "network: on a card " + std::to_string(100.0 * load) + " % busy, a second of something else every minute costs the detail " + std::to_string(100.0 * detail) + " % of the time");
+	}
+	// ---- a window moved, a stream that stalls: what things take is forgotten for a moment, not what
+	// there is time for
+	{
+		NetworkPlan plan;
+		NetworkPlan::Costs full;
+		full.enlarging = 4.5;
+		full.motion = 2.4;
+		full.detail = 0.6;
+		full.network = 2.0;
+		int64_t us = 1;
+		int away = 0;
+		for(int i = 0; i < 6000; i++, us += 16683)
+		{
+			NetworkPlan::Costs now = full;
+			if(i < 240)
+				now.enlarging *= 0.4;
+			if(i % 1000 >= 900 && i % 1000 < 912)
+				now.detail = 0.0;
+			plan.Decide(now, kSixty, 3.0, false, false, us);
+			away += plan.Detail() ? 0 : 1;
+		}
+		Check(away == 0, "network: a figure forgotten for a moment costs the detail " + std::to_string(away) + " pictures");
+	}
+	// ---- the finest one takes a second to load, and the other one gets a little slower meanwhile: it
+	// is not given up before it has shown what it takes; nor waited for for ever
+	{
+		NetworkPlan plan;
+		NetworkPlan::Costs now = fast;
+		now.finest = 0.0;
+		now.network = 3.4;
+		int64_t us = 1;
+		plan.Decide(now, kThirty, 3.0, true, false, us);
+		Check(plan.HalfWay(), "network: the finest one begun on a guess");
+		now.network = 5.4;
+		int kept = 0;
+		for(int i = 0; i < 150; i++)
+		{
+			plan.Decide(now, kThirty, 3.0, true, false, us += 33367);
+			kept += plan.HalfWay() ? 1 : 0;
+		}
+		Check(kept >= 60 && kept < 100, "network: the finest one is left " + std::to_string(kept) + " pictures to show what it takes");
+		plan.Reset();
+		now.network = 4.2;
+		plan.Decide(now, kThirty, 3.0, true, false, us += 33367);
+		Check(plan.HalfWay(), "network: the finest one begun with little to spare");
+		plan.Decide(now, kSixty, 1.0, true, false, us += 16683);
+		Check(!plan.HalfWay(), "network: begun in a game at 30, it goes on in its menus at 60");
+	}
+	// ---- the detail first: no finest network in the place of what was given up for want of time
+	{
+		NetworkPlan plan;
+		NetworkPlan::Costs now = fast;
+		int64_t us = 1;
+		plan.Decide(now, kThirty, 3.0, true, false, us);
+		now.detail = 8.0;
+		plan.Decide(now, kThirty, 3.0, true, false, us += 33367);
+		Check(!plan.Detail() && !plan.HalfWay(), "network: the finest one takes the place of the detail");
+		// (the same, the finest one being chosen only then)
+		plan.Reset();
+		plan.Decide(now, kThirty, 3.0, false, false, us += 33367);
+		plan.Decide(now, kThirty, 3.0, false, false, us += 33367);
+		Check(!plan.Detail(), "network: a detail there is no time for");
+		now.detail = fast.detail;
+		plan.Decide(now, kThirty, 3.0, true, false, us += 1000000);
+		Check(!plan.Detail() && !plan.HalfWay(), "network: the finest one begun while the detail rests");
+	}
+	// ---- what went well in a game at 30 says nothing of one at 60; and what comes to take more than
+	// there is time for is not tried for ever for having gone well once
+	{
+		NetworkPlan plan;
+		NetworkPlan::Costs now = fast;
+		int64_t us = 1;
+		for(int i = 0; i < 300; i++)
+			plan.Decide(now, kThirty, 3.0, false, false, us += 33367);
+		Check(plan.Detail(), "network: the detail in a game at 30");
+		now.enlarging = 6.5; // (95 % of the time there is at 60)
+		now.network = 2.0;
+		for(int i = 0; i < 60; i++)
+			plan.Decide(now, kSixty, 3.0, false, false, us += 16683);
+		Check(!plan.Detail(), "network: no time for the detail in its menus at 60");
+		now.enlarging = 4.8; // (85 %)
+		int on = 0;
+		for(int i = 0; i < 3600; i++)
+		{
+			plan.Decide(now, kSixty, 3.0, false, false, us += 16683);
+			on += plan.Detail() ? 1 : 0;
+		}
+		Check(on == 0, "network: begun at 60 without any time to spare, for having gone well at 30");
+	}
+	{
+		NetworkPlan plan;
+		NetworkPlan::Costs now;
+		now.enlarging = 3.0;
+		now.motion = 2.4;
+		now.network = 2.0;
+		int64_t us = 1;
+		int begun = 0;
+		for(int i = 0; i < 36000; i++, us += 16683)
+		{
+			// (after ten seconds, it takes nearly three times as long, for good)
+			now.detail = plan.DetailBegun() ? 0.0 : i < 600 ? 0.6 : 1.6;
+			plan.Decide(now, kSixty, 3.0, false, false, us);
+			begun += i > 600 && plan.DetailBegun() ? 1 : 0;
+		}
+		Check(begun <= 2 && !plan.Detail(), "network: what takes too long now is tried " + std::to_string(begun) + " times for having gone well once");
+	}
+	// ---- nothing is begun without some time to spare
+	{
+		NetworkPlan::Costs now = fast;
+		now.finest = 0.0;
+		now.network = 4.8; // (85 % of the time there is, by the guess)
+		Check(after(now, kThirty, 3.0, true).Detail() && !after(now, kThirty, 3.0, true).HalfWay(), "network: begun without any time to spare");
+	}
+	// ---- one pair of pictures nearer to each other than the others: is there time for it all?
+	Check(NetworkPlan::Fits(fast, kThirty, 3.0, true, true, false) && !NetworkPlan::Fits(fast, kSixty, 1.0, true, true, false) && NetworkPlan::Fits(fast, kSixty, 1.0, true, false, false),
+			"network: a pair nearer than the others is given what there is time for");
 	// ---- what things take varies: the choice does not change its mind all the time
 	{
 		Random random;
@@ -2365,8 +2534,8 @@ void CheckNetworkPlan()
 		for(int i = 0; i < 3000; i++)
 		{
 			NetworkPlan::Costs now = fast;
-			now.finest = random.Around(16.9, 0.05); // right at the limit for a game at 30
-			plan.Decide(now, kThirty, 3.0, true, false);
+			now.finest = random.Around(19.9, 0.04); // too much to begin with, not to go on with, for a game at 30
+			plan.Decide(now, kThirty, 3.0, true, false, 1 + i * int64_t{ 33367 });
 			changes += plan.HalfWay() != before ? 1 : 0;
 			before = plan.HalfWay();
 		}
@@ -2374,8 +2543,226 @@ void CheckNetworkPlan()
 	}
 	// ---- no time at all, no picture at all between the two: nothing goes wrong
 	Check(!after(fast, 4.0, 0.0, true).HalfWay(), "network: no picture half-way when none goes between");
+	// ---- not wanted for a while says nothing of the time there is: back at once
+	{
+		NetworkPlan plan;
+		plan.Decide(fast, kThirty, 3.0, true, false, 1);
+		plan.Decide(fast, kThirty, 3.0, false, false, 33368);
+		Check(!plan.HalfWay(), "network: a picture half-way that is not wanted any more");
+		plan.Decide(fast, kThirty, 3.0, true, false, 66735);
+		Check(plan.HalfWay(), "network: wanted again, it is there at once");
+	}
 	std::printf("  what the card is given to do: a game at 30 %.0f %% busy, at 60 %.0f %%\n", 100.0 * NetworkPlan::CostMs(fast, 3.0, true, true, false) / kThirty,
 			100.0 * NetworkPlan::CostMs(fast, 1.0, true, false, false) / kSixty);
+}
+
+/// How near the pictures of a game come.
+void CheckPairPace()
+{
+	using psr::PairPace;
+	Random random;
+	struct Run
+	{
+		int changes = 0;
+		double uneven = 0; // the share of the time
+		int near = 1;      // at the end
+	};
+	// gaps(n): how far the nth picture is from the one before; usual: what the delay is made for
+	const auto play = [](PairPace &pace, int pictures, int64_t &us, const std::function<int(int)> &gaps, const std::function<int(int)> &usual) {
+		Run run;
+		for(int n = 0; n < pictures; n++)
+		{
+			const int gap = gaps(n);
+			us += gap * int64_t{ 16683 };
+			const int was = pace.Near();
+			pace.Add(gap, usual(n), us);
+			run.changes += pace.Near() != was ? 1 : 0;
+			run.uneven += pace.Even() ? 0.0 : 1.0 / pictures;
+		}
+		run.near = pace.Near();
+		return run;
+	};
+	const auto always = [](int g) { return [g](int) { return g; }; };
+	{
+		PairPace pace;
+		int64_t us = 0;
+		Run run = play(pace, 600, us, always(1), always(1));
+		Check(run.near == 1 && run.uneven == 0.0, "pace: a game at 60");
+		run = play(pace, 600, us, always(2), always(2));
+		Check(run.near == 2 && run.uneven == 0.0, "pace: a game at 30 after its menus at 60 is even at once");
+		run = play(pace, 1200, us, [](int n) { return n % 3 == 2 ? 2 : 1; }, always(2));
+		Check(run.near == 1 && run.uneven > 0.97, "pace: a game at 45 is uneven");
+		run = play(pace, 1200, us, always(2), always(2));
+		Check(run.near == 2 && run.uneven < 0.3, "pace: back to an even 30");
+	}
+	// ---- a game at 30 that misses beats: one late, the next sooner
+	for(const double late : { 0.01, 0.03, 0.05, 0.07 })
+	{
+		PairPace pace;
+		int64_t us = 0;
+		bool sooner = false;
+		const Run run = play(pace, 18000, us, [&](int) {
+			if(sooner)
+			{
+				sooner = false;
+				return 1;
+			}
+			sooner = random.Next() < late;
+			return sooner ? 3 : 2;
+		}, always(2));
+		// (ten minutes)
+		Check(run.changes <= (late < 0.02 ? 6 : 80), "pace: a game at 30 with " + std::to_string(100.0 * late) + " % of its pictures late changes " + std::to_string(run.changes) + " times in ten minutes");
+	}
+	// ---- one that comes two or three apart, and now and then one: no going from the one to the other
+	{
+		PairPace pace;
+		int64_t us = 0;
+		const Run run = play(pace, 6000, us, [&](int) { const double x = random.Next(); return x < 0.03 ? 1 : x < 0.55 ? 2 : 3; }, always(3));
+		Check(run.near == 2 && run.changes <= 12, "pace: a game at 25 is decided on its pictures two apart, for good (" + std::to_string(run.changes) + " changes)");
+	}
+}
+
+/// Distalink's own pictures, made small and finished, or made at once.
+void CheckOwnPlan()
+{
+	using psr::OwnPlan;
+	constexpr double kSixty = 1000.0 / 59.94, kThirty = 2.0 * kSixty;
+	// A card whose pictures take atOnce / finished, played for so many seconds: how often they were
+	// finished, how many times that changed.
+	struct Run
+	{
+		double share = 0;
+		int changes = 0;
+	};
+	const auto play = [&](double gapMs, double pictures, double enlarging, double motion, double atOnce, double finished, double seconds, double slowStartS, bool allSlow = true) {
+		OwnPlan plan;
+		OwnPlan::Costs costs;
+		Run run;
+		int64_t turns = 0, kept = 0, sameWay = 0;
+		for(int64_t us = 1; us < static_cast<int64_t>(seconds * 1.0e6); us += static_cast<int64_t>(gapMs * 1000.0))
+		{
+			const double slow = static_cast<double>(us) < slowStartS * 1.0e6 ? 6.0 : 1.0; // (the card wakes up, or is busy with something else)
+			costs.enlarging = enlarging * (allSlow ? slow : 1.0);
+			costs.motion = motion * (allSlow ? slow : 1.0);
+			const bool was = plan.Finished();
+			plan.Decide(costs, gapMs, pictures, us);
+			if(plan.FinishedBegun())
+				costs.finished = 0.0; // (forgotten: measured anew)
+			run.changes += plan.Finished() != was ? 1 : 0;
+			sameWay = plan.Finished() != was ? 0 : sameWay + 1;
+			// (each way has its timer, which is read a few pictures later)
+			double &measured = plan.Finished() ? costs.finished : costs.atOnce;
+			const double takes = (plan.Finished() ? finished : atOnce) * slow;
+			if(sameWay > 3 || turns < 1)
+				measured = measured > 0.0 ? measured + (takes - measured) * 0.1 : takes;
+			turns++;
+			kept += plan.Finished() ? 1 : 0;
+		}
+		run.share = static_cast<double>(kept) / static_cast<double>(turns);
+		return run;
+	};
+	const Run fast = play(kThirty, 3.0, 3.6, 2.6, 0.45, 0.95, 60.0, 0.0);
+	Check(fast.share > 0.999 && fast.changes == 1, "own pictures: a fast card finishes them all, from the first");
+	const Run woken = play(kThirty, 3.0, 3.6, 2.6, 0.45, 0.95, 60.0, 1.0);
+	Check(woken.share > 0.85, "own pictures: a card that was half asleep at the start does not give them up for good");
+	// (given up on what they took at a bad moment: tried again, and judged on what they take then)
+	const Run held = play(kSixty, 3.0, 2.0, 2.6, 0.45, 0.95, 60.0, 3.0, false);
+	Check(held.changes >= 3 && held.share > 0.8, "own pictures: a bad moment has them given up for good");
+	const Run enlarging = play(kSixty, 3.0, 9.0, 2.6, 0.5, 1.1, 60.0, 0.0);
+	Check(enlarging.share < 0.1, "own pictures: what the enlarging takes does not count");
+	const Run slow = play(kSixty, 3.0, 2.0, 7.0, 1.8, 4.0, 600.0, 0.0);
+	Check(slow.share < 0.06 && slow.changes < 30, "own pictures: a slow card is spared, and not tried all the time");
+	// (they take far longer than the other way lets one think: tried less and less, for a moment)
+	const Run misled = play(kSixty, 3.0, 2.0, 4.0, 0.5, 3.5, 600.0, 0.0);
+	Check(misled.share < 0.01 && misled.changes >= 6 && misled.changes < 20, "own pictures: what does not fit is tried " + std::to_string(misled.changes / 2) + " times in ten minutes, " + std::to_string(100.0 * misled.share) + " % of them");
+	const Run middling = play(kSixty, 1.0, 2.0, 5.5, 1.6, 3.6, 120.0, 0.0);
+	Check(middling.share > 0.95, "own pictures: a card that has the time takes it");
+	// ---- right at the limit, what things take going up and down: no changing its mind all the time
+	{
+		Random random;
+		OwnPlan plan;
+		OwnPlan::Costs costs;
+		int changes = 0;
+		for(int64_t us = 1; us < 120000000; us += 16683)
+		{
+			costs.enlarging = 2.0;
+			costs.motion = random.Around(6.0, 0.03);
+			costs.atOnce = 1.7;
+			costs.finished = random.Around(6.2, 0.03);
+			const bool was = plan.Finished();
+			plan.Decide(costs, kSixty, 1.0, us);
+			changes += plan.Finished() != was ? 1 : 0;
+		}
+		Check(changes == 1, "own pictures: the choice comes and goes: " + std::to_string(changes) + " times");
+	}
+	// ---- a game at 30 whose menus are at 60, on a card that only has the time at 30: back at 30, they
+	// are finished again at once, however often it was given up in the menus
+	{
+		OwnPlan plan;
+		OwnPlan::Costs costs;
+		costs.enlarging = 3.0;
+		costs.motion = 5.0;
+		costs.atOnce = 1.8;
+		costs.finished = 4.0;
+		int64_t us = 1, late = 0;
+		for(int round = 0; round < 12; round++)
+		{
+			// (in the menus for a moment, or for longer)
+			for(int64_t until = us + (round % 2 == 0 ? 1500000 : 20000000); us < until; us += 16683)
+				plan.Decide(costs, kSixty, 3.0, us);
+			Check(!plan.Finished(), "own pictures: no time for them in the menus");
+			const int64_t back = us;
+			for(int64_t until = us + 20000000; us < until; us += 33367)
+			{
+				plan.Decide(costs, kThirty, 3.0, us);
+				if(!plan.Finished())
+					late = std::max(late, us - back);
+			}
+		}
+		Check(late < 100000, "own pictures: back at 30 pictures a second, they are finished again at once");
+	}
+	{
+		OwnPlan::Costs costs;
+		costs.enlarging = 3.0;
+		costs.motion = 5.0;
+		costs.atOnce = 1.8;
+		costs.finished = 4.0;
+		Check(OwnPlan::Fits(costs, kThirty, 3.0, true) && !OwnPlan::Fits(costs, kSixty, 3.0, true) && OwnPlan::Fits(costs, kSixty, 3.0, false), "own pictures: a pair nearer than the others is given what there is time for");
+	}
+}
+
+/// When the finest network may be asked for again.
+void CheckNetworkRest()
+{
+	using psr::NetworkRest;
+	constexpr double kSixty = 1000.0 / 59.94, kThirty = 2.0 * kSixty;
+	NetworkRest rest;
+	Check(rest.Allowed(1, kThirty), "network rest: nothing was given back");
+	// ---- never enough time at the same pace: asked for less and less
+	int64_t us = 1000000;
+	int asked = 0;
+	for(; us < int64_t{ 7200 } * 1000000; us += 33367)
+	{
+		if(rest.Allowed(us, kThirty))
+		{
+			asked++;
+			us += 20000000; // (loaded, measured, no time for it)
+			rest.GivenBack(us, kThirty);
+		}
+	}
+	Check(asked >= 5 && asked <= 14, "network rest: asked for " + std::to_string(asked) + " times in two hours");
+	// ---- given back in a menu at 60: back at 30, at once
+	rest.Reset();
+	rest.GivenBack(1000000, kSixty);
+	Check(!rest.Allowed(2000000, kSixty), "network rest: not in the menu");
+	Check(rest.Allowed(2100000, kThirty), "network rest: back at 30, it may be asked for at once");
+	Check(rest.Allowed(2200000, kSixty), "network rest: once allowed, it is");
+	// ---- of use for long, then not: the first rest again
+	rest.Reset();
+	rest.GivenBack(1000000, kThirty);
+	Check(rest.Allowed(70000000, kThirty), "network rest: after a minute");
+	rest.GivenBack(int64_t{ 3600 } * 1000000, kThirty);
+	Check(rest.RestUs() == 60000000, "network rest: what goes wrong after an hour is something new");
 }
 
 void CheckTimeline()
@@ -2890,6 +3277,9 @@ int main()
 		CheckDisplayPacing();
 		std::printf("Display pacing checks passed\n");
 		CheckNetworkPlan();
+		CheckPairPace();
+		CheckOwnPlan();
+		CheckNetworkRest();
 		std::printf("Network plan checks passed\n");
 		CheckTimeline();
 		std::printf("Frame generation timeline checks passed\n");

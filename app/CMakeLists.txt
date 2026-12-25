@@ -1,7 +1,7 @@
 # Distalink.exe -- native host: window, WebView2 interface, Direct3D 11 video
 # pipeline, audio, controllers. Built with MSVC; dependencies come from vcpkg.
 cmake_minimum_required(VERSION 3.24)
-project(Distalink VERSION 0.8.3 LANGUAGES CXX)
+project(Distalink VERSION 0.8.4 LANGUAGES CXX)
 
 if(NOT MSVC)
 	message(FATAL_ERROR "Distalink.exe is built with MSVC. Use scripts/build.ps1.")
@@ -70,10 +70,11 @@ function(psr_shader_group group)
 endfunction()
 
 psr_shader_group(video VSMain PSConvert PSBilinear PSNearest PSBicubic PSLanczos PSFinal
-	PSLumaReduce PSLumaChange PSPeak PSAround PSAroundBlur PSClean PSShrink PSJoin)
-psr_shader_group(framegen VSMain CSPlace CSHide PSSeen PSRank PSDetail PSFixed PSMerge PSCompose)
-psr_shader_group(motion VSMain PSLuma PSDown PSSoften PSGradient PSTensor PSBlurH PSBlurV
-	PSProducts PSSolve PSProductsCubic PSSearch PSChoose PSMark PSAgree PSMedian PSResidual PSConfidence PSSpread PSSmooth
+	PSLumaReduce PSLumaChange PSPeak PSAround PSAroundBlur PSClean PSShrink PSStir PSHold)
+psr_shader_group(framegen VSMain CSPlace CSHide PSSeen PSMatched PSJudge PSRank PSDetail PSFixed PSMerge PSCompose)
+psr_shader_group(guide VSMain PSDetail PSStill PSMoving PSMask PSHoles PSFill PSMemory PSCalm PSShare PSGuide PSFinish)
+psr_shader_group(motion VSMain PSLuma PSTint PSDown PSSoften PSGradient PSTensor PSBlurH PSBlurV
+	PSProducts PSSolve PSProductsCubic PSSearch PSChoose PSMark PSAgree PSBorder PSMedian PSResidual PSConfidence PSSpread PSSmooth
 	PSSettle PSMotion PSTrustRaw PSTrust PSGrey PSVisualize)
 
 target_include_directories(Distalink PRIVATE

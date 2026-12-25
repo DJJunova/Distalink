@@ -28,7 +28,7 @@ cbuffer Params : register(b0)
 
 Texture2D tex0 : register(t0);
 Texture2D tex1 : register(t1);
-Texture2D texAround : register(t2);  // final: the picture's luma, blurred and small (clarity)
+Texture2D texAround : register(t2);  // final: the picture's luma, blurred and small (clarity); hold: where something moves (PSStir)
 Texture3D texTable : register(t3);   // final: a colour table (.cube)
 SamplerState sampLinear : register(s0);
 SamplerState sampPoint : register(s1);
@@ -245,28 +245,64 @@ float4 PSShrink(VSOut i) : SV_Target
 	return float4(saturate(sum / weights), 1);
 }
 
-// One instant made twice: tex0 by Distalink's own generator, at the full size and read from the
-// real pictures (alpha: how sure of itself it is, see PSCompose), tex1 by NVIDIA's network, smaller
-// (srcSize). The network says what is there. The other is taken wherever it is sure (from extra.x to
-// extra.y), but with no colour the network does not have right there: next to the pixel, or past
-// that by a little (extra.z, and extra.w of what those colours span). A hole in something that
-// moves, or a crumb of it beside it, does not pass; the detail of what is really there does.
-float4 PSJoin(VSOut i) : SV_Target
+// Where something moves, or did a moment ago. tex0: the motion estimated, in pixels of the stream,
+// tex1: the answer for the picture before. (A console sends each picture of a game at 30 twice: the
+// second has no motion, and is no other picture for all that.)
+float4 PSStir(VSOut i) : SV_Target
 {
-	float4 own = tex0.SampleLevel(sampPoint, i.uv, 0);
-	float3 lo = 1, hi = 0;
+	float moves = 0.0;
+	[unroll] for(int k = 0; k < 4; k++)
+	{
+		float2 p = i.uv + (float2(k & 1, k >> 1) - 0.5) * 0.5 * dstSize.zw;
+		moves = max(moves, smoothstep(0.1, 0.5, length(tex0.SampleLevel(sampLinear, p, 0).xy)));
+	}
+	return float4(max(moves, tex1.SampleLevel(sampPoint, i.uv, 0).r - 0.05), 0, 0, 1);
+}
+
+// What DLSS, FSR or XeSS made of a picture (tex0), held to that very picture, enlarged (tex1).
+//
+// They gather their picture from those before, along a motion that is only estimated here: what
+// moves can leave a trail behind it, and loses some of its fine detail. The picture of now says
+// what is there. So no colour goes further past those it has right there than extra.x, and extra.y
+// of what they span; and where something moves (texAround) and the detail is weaker than in the
+// picture of now, that one's own is taken instead. What does not move keeps all that they bring: it
+// no longer flickers.
+float4 PSHold(VSOut i) : SV_Target
+{
+	static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
+	float3 lo = 1, hi = 0, made = 0, now = 0;
+	float madeLo = 1, madeHi = 0, nowLo = 1, nowHi = 0;
+	[unroll]
 	for(int y = -1; y <= 1; y++)
 	{
+		[unroll]
 		for(int x = -1; x <= 1; x++)
 		{
-			float3 c = tex1.SampleLevel(sampPoint, i.uv + float2(x, y) * srcSize.zw, 0).rgb;
-			lo = min(lo, c);
-			hi = max(hi, c);
+			float2 uv = i.uv + float2(x, y) * srcSize.zw;
+			float3 a = tex0.SampleLevel(sampPoint, uv, 0).rgb, b = tex1.SampleLevel(sampPoint, uv, 0).rgb;
+			lo = min(lo, b);
+			hi = max(hi, b);
+			float la = dot(a, kLuma), lb = dot(b, kLuma);
+			madeLo = min(madeLo, la);
+			madeHi = max(madeHi, la);
+			nowLo = min(nowLo, lb);
+			nowHi = max(nowHi, lb);
+			if(x == 0 && y == 0)
+			{
+				made = a;
+				now = b;
+			}
 		}
 	}
-	float3 network = clamp(SampleCatmullRom(tex1, i.uv, srcSize.xy).rgb, lo, hi);
-	float3 margin = extra.z + extra.w * (hi - lo);
-	return float4(saturate(lerp(network, clamp(own.rgb, lo - margin, hi + margin), smoothstep(extra.x, extra.y, own.a))), 1);
+	float3 margin = extra.x + extra.y * (hi - lo);
+	float3 held = clamp(made, lo - margin, hi + margin);
+	// (what the encoder leaves on a plain place is no detail: it is what they are there to take away)
+	float there = nowHi - nowLo, left = madeHi - madeLo;
+	float weaker = saturate((there * extra.z - left) / max(there * extra.w, 1e-4)) * smoothstep(0.03, 0.08, there);
+	weaker *= texAround.SampleLevel(sampLinear, i.uv, 0).r;
+	float3 off = abs(made - held);
+	float strayed = smoothstep(0.02, 0.10, max(off.r, max(off.g, off.b)));
+	return float4(saturate(lerp(held, now, max(weaker, strayed))), 1);
 }
 
 float LanczosWeight(float x)

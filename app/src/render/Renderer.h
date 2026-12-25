@@ -9,6 +9,7 @@
 #include "render/MotionEstimator.h"
 #include "render/MotionTimeline.h"
 #include "render/NetworkPlan.h"
+#include "render/PictureGuide.h"
 #include "render/Reflex.h"
 #include "render/ReflexWatch.h"
 #include "render/RtxVideo.h"
@@ -418,15 +419,38 @@ private:
 	double RefreshLeadUs() const;
 	double MadePictureMs() const;
 	// (the pictures made between two of the stream: RendererPictures.cpp)
+	/// How far apart the two pictures of now are, and those of this game as a rule.
+	struct PairTimes
+	{
+		double gapUs = 0;
+		double nearUs = 0;  // as a rule, or the nearer ones for a game without a rule (see PairPace)
+		bool even = true;   // the game has a rule
+		double shownUs = 1; // from one picture shown to the next
+		/// How many go between two pictures so far apart.
+		double Between(double us) const { return std::max(0.0, us / shownUs - 1.0); }
+		/// Is one shorter than the other?
+		static bool Shorter(double us, double than) { return us < than * 0.99; }
+	};
 	bool WantNetwork(const RenderConfig &config, const Target &shown);
-	void PlanNetwork(const RenderConfig &config, double gapUs, double pictures);
+	void PlanNetwork(const RenderConfig &config, const PairTimes &times);
 	NetworkPlan::Costs NetworkCosts() const;
-	bool GiveNetworkPair(const Target &shown, bool follows);
+	bool ReadyPair(const Target &shown, const Target *stream, bool follows);
+	void TakeScreenOff(bool follows, double gapUs);
+	bool ReadyCurrent(const Target &shown, const Target *stream);
+	bool ReadyOwnPair(const Target &shown, const Target *stream, bool pair, const PairTimes &times);
+	/// The motion is estimated whatever is made with it.
+	bool MotionAnyway(const RenderConfig &config) const { return config.frameGenBridge || config.frameGenCarry > 0.0 || sharedMotionMs_ > 0.0; }
+	void WaitForCard(std::unique_lock<std::recursive_mutex> &d3d);
+	bool GiveNetworkPair(bool follows, std::unique_lock<std::recursive_mutex> &d3d);
+	/// The two pictures the networks are given.
+	ID3D11Texture2D *PairBefore() const;
+	ID3D11Texture2D *PairCurrent() const;
 	bool AskNetwork(float phase);
 	bool MakePicture(float phase, bool network);
 	bool ShrinkPicture(const Target &picture, Target &reduced);
 	void ReleaseNetworks();
 	void ReleaseNetworkPictures();
+	void ForgetPlans();
 	void ServeRefreshes(int64_t untilUs);
 	int64_t NextServeUs() const;
 	bool ShowRefresh(double refreshUs);
@@ -470,7 +494,8 @@ private:
 	void UpdateColorMatrix(const AVFrame *frame, bool tenBit);
 	/// blend: the result is laid over what the target holds, by its alpha.
 	void RunPass(ID3D11PixelShader *shader, ID3D11ShaderResourceView *tex0, ID3D11ShaderResourceView *tex1, ID3D11RenderTargetView *target,
-			int targetWidth, int targetHeight, const ShaderParams &params, const D3D11_VIEWPORT *viewport = nullptr, bool blend = false);
+			int targetWidth, int targetHeight, const ShaderParams &params, const D3D11_VIEWPORT *viewport = nullptr, bool blend = false,
+			ID3D11ShaderResourceView *tex2 = nullptr);
 	std::string EffectiveUpscaler(const RenderConfig &config, int sourceWidth, int sourceHeight, int outWidth, int outHeight) const;
 
 	// RTX Video Super Resolution (or Intel VPE) through the Direct3D 11 video processor.
@@ -498,6 +523,8 @@ private:
 	/// just enlarged into scaled_ (which then holds the result).
 	bool RunTemporalPass(const RenderConfig &config, const std::string &method, int width, int height, int outWidth, int outHeight,
 			int64_t picture);
+	void HoldToPicture(const Target &now);
+	bool EnlargePlain(int width, int height, Target &to);
 	/// A window being resized: a technology set up for one size would be rebuilt at
 	/// every size it goes through. false: the size changed too recently, it waits.
 	bool TemporalSizeSettled(int outWidth, int outHeight);
@@ -594,7 +621,8 @@ private:
 	wil::com_ptr<ID3D11PixelShader> psAroundBlur_;
 	wil::com_ptr<ID3D11PixelShader> psClean_;
 	wil::com_ptr<ID3D11PixelShader> psShrink_;
-	wil::com_ptr<ID3D11PixelShader> psJoin_;
+	wil::com_ptr<ID3D11PixelShader> psHold_;
+	wil::com_ptr<ID3D11PixelShader> psStir_;
 	wil::com_ptr<ID3D11SamplerState> samplerLinear_;
 	wil::com_ptr<ID3D11SamplerState> samplerPoint_;
 	wil::com_ptr<ID3D11RasterizerState> rasterizer_;
@@ -757,6 +785,10 @@ private:
 	MotionEstimator motion_;
 	Target dlssOutput_; // when DLSS works at another size than the output
 	Target temporal_;       // what DLSS, FSR or XeSS writes when it follows the enlargement (then swapped with scaled_)
+	Target held_;           // the same held to the picture of now (see HoldToPicture, then swapped with scaled_)
+	Target plainStage_;     // (that picture enlarged along one axis only: see EnlargePlain)
+	Target stirred_[2];     // where something moves, or did a moment ago (see PSStir), in turn
+	int stirredNow_ = 0;
 	Target temporalMotion_; // the motion at the size of the enlarged picture
 	bool temporalOff_ = false; // too slow on this card during this stream: given up
 	int temporalSlowFrames_ = 0;
@@ -814,13 +846,26 @@ private:
 		GpuQuery queries[4];
 		int index = 0;
 		bool open = false;
-		double ms = 0; // smoothed
+		double ms = 0; // smoothed (0: not known yet)
+		int leave = 0; // the next ones say nothing yet
+		/// What it times is not what it was, or it was long ago: measured anew. (What is still to
+		/// be read says nothing of it, nor do the first two.)
+		void Forget()
+		{
+			ms = 0;
+			leave = 2 + (open ? 1 : 0);
+			for(const GpuQuery &query : queries)
+				leave += query.pending ? 1 : 0;
+		}
 	};
 	void BeginGpu(GpuTimer &timer);
 	void EndGpu(GpuTimer &timer);
 	void PollGpu(GpuTimer &timer);
 	GpuTimer fgMotionTimer_;  // what frame generation does once per interval: the motion (unless DLSS had it estimated) and the generator's set-up
-	GpuTimer fgPictureTimer_; // one generated picture
+	GpuTimer fgPictureTimer_;  // one generated picture, made at once at the full size
+	GpuTimer fgFinishedTimer_; // ...or made small, then finished
+	double fgPictureMs_ = 0;   // the last known of the two, for those made now
+	GpuTimer &PictureTimer() { return finishing_ && fgOwnMotion_ ? fgFinishedTimer_ : fgPictureTimer_; }
 	/// The motion estimate when DLSS asks for it and frame generation builds on
 	/// it too (it is then made for both, at four times the cost): timed apart,
 	/// so that it is not held against DLSS.
@@ -837,15 +882,25 @@ private:
 	bool fgOwnMotion_ = false; // Distalink's own generator is ready to go from the two of now
 	Target fgPrevious_;  // the previous picture of the stream, as it was shown
 	Target fgPicture_;   // the picture being generated
-	// NVIDIA's networks and Distalink's own generator together (see RendererPictures.cpp):
+	// NVIDIA's networks, and what goes around the pictures whoever makes them (see RendererPictures.cpp):
 	VideoFrameGen vfgFinest_;    // the finest network, for the one picture half-way between two
-	Target vfgBefore_;           // the two pictures of the pair, at the size the networks are given
-	Target vfgCurrent_;
+	PictureGuide guide_;         // takes the HUD off the pictures they are made from, and finishes them
+	bool screenOff_ = false;     // it is off those of now
+	OwnPlan ownPlan_;            // whether there is time to have Distalink's own pictures finished that way too
+	bool finishing_ = false;     // the pictures between the two of now are made small, then finished
+	bool ownReady_ = false;      // the two of now are there at that size for Distalink's own, whether there is time to finish those between them or not
+	bool ownFollows_ = false;    // so was the last pair, which ended with the picture kept in fgPrevious_
+	bool motionReduced_ = false; // the motion was last estimated from the pictures at that size
+	double motionGapUs_ = 0;     // ...and how far apart the two were
+	PairPace pairPace_;          // how far apart the pictures of this game come
+	bool madeByNetwork_ = false; // who made the last pictures in between
+	Target pairBefore_;          // the two pictures of the pair, at the size the ones between them are made at
+	Target pairCurrent_;
 	Target vfgHalfWay_;          // the one half-way
-	Target vfgMade_;             // the last one the network made
+	Target pairMade_;            // the last one made at that size
 	const Target *vfgSource_ = nullptr; // which of the two the picture being made comes from
-	Target vfgFine_;             // the same instant by Distalink's own generator, at the full size
-	Target vfgNarrow_;           // (a picture brought down along one axis only)
+	Target pairOwn_;             // that instant by Distalink's own generator, with how sure of itself it is
+	Target pairNarrow_;          // (a picture brought down along one axis only)
 	enum class Side
 	{
 		Whole,  // the network was given the two pictures of the pair
@@ -856,14 +911,16 @@ private:
 	Side vfgSide_ = Side::Whole;
 	bool vfgKeeps_ = false;         // it still has the current picture from the pair before
 	bool vfgFinestFollows_ = false; // so does the finest one
+	bool vfgGivenOff_ = false;      // that pair was given without what is fixed on the screen
 	NetworkPlan vfgPlan_;           // what there is time for
-	bool vfgDetail_ = false;        // the fine detail
+	bool vfgDetail_ = false;        // what goes around the networks
 	bool vfgHalfWayPlanned_ = false; // and the picture half-way
+	bool vfgFinestReady_ = false;    // its network is there, for pictures like those of now
 	bool vfgNoRoom_ = false;        // not enough memory for both networks (told once)
 	int64_t vfgFinestWantedUs_ = 0; // when there last was time for it
+	NetworkRest vfgFinestRest_;     // given back for want of time: when it may be asked for again
 	double vfgPictures_ = 0;        // how many pictures go between the two of now
 	double vfgMotionMs_ = 0;        // what each thing takes, as last measured
-	double vfgDetailMs_ = 0;
 	double vfgFinestMs_ = 0;
 	uint64_t vfgPairs_ = 0;         // (for the log)
 	uint64_t vfgPairsHalfWay_ = 0;

@@ -1297,7 +1297,8 @@ bool Renderer::CreatePipeline()
 		{ video::PSAroundBlur, std::addressof(psAroundBlur_) },
 		{ video::PSClean, std::addressof(psClean_) },
 		{ video::PSShrink, std::addressof(psShrink_) },
-		{ video::PSJoin, std::addressof(psJoin_) },
+		{ video::PSHold, std::addressof(psHold_) },
+		{ video::PSStir, std::addressof(psStir_) },
 	};
 	for(const auto &entry : shaders)
 	{
@@ -1357,6 +1358,9 @@ void Renderer::ReleaseSizeDependent()
 	shotSourceReady_ = false;
 	dlssOutput_ = {};
 	temporal_ = {};
+	held_ = {};
+	plainStage_ = {};
+	stirred_[0] = stirred_[1] = {};
 	temporalMotion_ = {};
 	dlssDepth_.reset();
 	dlssDepthWidth_ = dlssDepthHeight_ = 0;
@@ -1401,7 +1405,8 @@ void Renderer::ReleasePipeline()
 	psAroundBlur_.reset();
 	psClean_.reset();
 	psShrink_.reset();
-	psJoin_.reset();
+	psHold_.reset();
+	psStir_.reset();
 	tableView_.reset();
 	tableHeld_.reset();
 	samplerLinear_.reset();
@@ -1420,6 +1425,8 @@ void Renderer::ReleasePipeline()
 	upscaleGpuMs_ = 0;
 	fgMotionTimer_ = {};
 	fgPictureTimer_ = {};
+	fgFinishedTimer_ = {};
+	sharedMotionTimer_ = {};
 }
 
 void Renderer::ApplyPendingResize()
@@ -2990,7 +2997,7 @@ void Renderer::UpdateColorMatrix(const AVFrame *frame, bool tenBit)
 
 void Renderer::RunPass(ID3D11PixelShader *shader, ID3D11ShaderResourceView *tex0, ID3D11ShaderResourceView *tex1,
 		ID3D11RenderTargetView *target, int targetWidth, int targetHeight, const ShaderParams &params, const D3D11_VIEWPORT *viewport,
-		bool blend)
+		bool blend, ID3D11ShaderResourceView *tex2)
 {
 	ID3D11DeviceContext *context = device_->Context();
 
@@ -3019,8 +3026,12 @@ void Renderer::RunPass(ID3D11PixelShader *shader, ID3D11ShaderResourceView *tex0
 	context->PSSetSamplers(0, 2, samplers);
 	ID3D11ShaderResourceView *resources[2] = { tex0, tex1 };
 	context->PSSetShaderResources(0, 2, resources);
+	if(tex2)
+		context->PSSetShaderResources(2, 1, &tex2);
 	context->Draw(3, 0);
 	context->PSSetShaderResources(0, 2, none);
+	if(tex2)
+		context->PSSetShaderResources(2, 1, none);
 	ID3D11RenderTargetView *noTarget = nullptr;
 	context->OMSetRenderTargets(1, &noTarget, nullptr);
 }
@@ -3397,6 +3408,11 @@ void Renderer::PollGpu(GpuTimer &timer)
 		query.pending = false;
 		if(disjoint.Disjoint || !disjoint.Frequency || end < begin)
 			continue;
+		if(timer.leave > 0)
+		{
+			timer.leave--;
+			continue;
+		}
 		const double ms = static_cast<double>(end - begin) * 1000.0 / static_cast<double>(disjoint.Frequency);
 		timer.ms = timer.ms <= 0.0 ? ms : timer.ms * 0.9 + ms * 0.1;
 	}
@@ -3587,9 +3603,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 	{
 		fgChoiceSeen_ = choices;
 		fgStepMore_ = 0;
-		vfgPlan_.Reset();
-		vfgFinestMs_ = 0.0;
-		vfgNoRoom_ = false;
+		ForgetPlans();
 		fgGivenUp_ = false;
 		fgLateCycles_ = 0;
 		if(motion_.Light())
@@ -3959,6 +3973,8 @@ void Renderer::DrawFrame(AVFrame *frame)
 					: RunModuleUpscaler(config, method, width, height, outWidth, outHeight, frame->pts);
 			if(!upscaled)
 				technologyFailed();
+			else if(temporalNow && config.debugView.empty() && EnlargePlain(width, height, temporal_))
+				HoldToPicture(temporal_);
 		}
 	}
 
@@ -4059,8 +4075,9 @@ void Renderer::DrawFrame(AVFrame *frame)
 			effectiveUpscaler_ = method;
 		}
 		upscalerStill_.clear();
-		// (what the pass after the enlargement kept for itself)
-		temporal_ = {};
+		// (what the pass after the enlargement kept for itself, and what holds it to the picture)
+		if(!temporalNow)
+			temporal_ = held_ = plainStage_ = stirred_[0] = stirred_[1] = {};
 		temporalMotion_ = {};
 	}
 
@@ -4264,27 +4281,51 @@ void Renderer::DrawFrame(AVFrame *frame)
 				&& EnsureTarget(fgPicture_, outWidth, outHeight, false, shown.format);
 		// What makes the pictures between the two: NVIDIA's network when it was chosen and
 		// is ready (it takes a moment to load, and Distalink's own does it meanwhile).
-		const bool network = WantNetwork(config, shown) && pair;
+		const bool networkThere = WantNetwork(config, shown);
+		bool network = networkThere && pair;
+		const double gapUs = streamUs * static_cast<double>(std::max<int64_t>(1, index - fgNewest_));
+		const double displayUs = 1.0e6 / (config.displayHz > 0 ? config.displayHz : 60);
+		if(pair)
+			pairPace_.Add(static_cast<int>(std::clamp<int64_t>(index - fgNewest_, 1, 100)), timeline_.GapInUse(), turnUs);
+		PairTimes times;
+		times.gapUs = gapUs;
+		times.nearUs = streamUs * pairPace_.Near();
+		times.even = pairPace_.Even();
+		times.shownUs = (fgPeriodUs_ > 0.0 ? fgPeriodUs_ : displayUs) * RefreshStep(config, streamUs);
 		if(network)
 		{
-			const double displayUs = 1.0e6 / (config.displayHz > 0 ? config.displayHz : 60);
-			const double gapUs = streamUs * static_cast<double>(std::max<int64_t>(1, index - fgNewest_));
-			vfgPictures_ = std::max(0.0, gapUs / ((fgPeriodUs_ > 0.0 ? fgPeriodUs_ : displayUs) * RefreshStep(config, streamUs)) - 1.0);
-			PlanNetwork(config, gapUs, vfgPictures_);
+			vfgPictures_ = times.Between(gapUs);
+			PlanNetwork(config, times);
+			network = ReadyPair(shown, hdrMade ? nullptr : &rgb_, vfgFollows_);
 		}
-		// Distalink's own generator, which alone can go past the newest picture, and which has the
-		// fine detail the network's pictures lack: left out when neither is needed.
+		// Distalink's own generator, which alone can go past the newest picture, and whose motion
+		// tells where in the two real ones to look for what the network made: left out when neither
+		// is needed.
 		// (timed as one: the motion, unless an upscaler already had it estimated, and what
 		// is worked out from it once for all the pictures to come)
 		BeginGpu(fgMotionTimer_);
 		if(PassTimer *timer = PassTimer::Get(device_->Device(), context))
 			timer->Begin();
-		fgOwnMotion_ = false;
+		// (what is made small, and finished: with the networks, all that goes with them)
+		ownReady_ = false;
+		finishing_ = network ? vfgDetail_ : !networkThere && config.debugView.empty() && ReadyOwnPair(shown, hdrMade ? nullptr : &rgb_, pair, times);
+		ownFollows_ = ownReady_;
 		if(!motionThisFrame_ && (!network || vfgDetail_ || config.frameGenBridge || config.frameGenCarry > 0.0))
 		{
 			lastMotionUs_ = turnUs;
 			MotionEstimator::Result estimate;
-			if((motion_.Ready() || motion_.Init(device_->Device(), context)) && rgb_.resource && motion_.Estimate(rgb_.resource.get(), width, height, estimate, true))
+			// (Distalink's own pictures: from the one they are made from, the motion of what is behind the
+			// texts and the bars being the one wanted, not theirs; as it is for those made at once, which
+			// have them. Always at that size, as long as that is the rule: the estimate starts anew
+			// whenever the size of what it is given changes.)
+			const bool reduced = ownReady_;
+			// (RTX Video HDR: the one is HDR10, the other is not)
+			if(hdrMade && reduced != motionReduced_)
+				motion_.Reset();
+			motionReduced_ = reduced;
+			ID3D11ShaderResourceView *from = !reduced ? rgb_.resource.get() : finishing_ && screenOff_ ? guide_.CurrentView() : pairCurrent_.resource.get();
+			const int fromWidth = reduced ? pairCurrent_.width : width, fromHeight = reduced ? pairCurrent_.height : height;
+			if((motion_.Ready() || motion_.Init(device_->Device(), context)) && rgb_.resource && motion_.Estimate(from, fromWidth, fromHeight, estimate, true))
 			{
 				motionThisFrame_ = true;
 				LoadExactMotion(frame->pts);
@@ -4293,19 +4334,39 @@ void Renderer::DrawFrame(AVFrame *frame)
 			}
 			lastMotionPts_ = frame->pts;
 		}
-		if(pair && motionThisFrame_)
-			fgOwnMotion_ = frameGen_.Begin(motion_.LastField(), fgPrevious_.resource.get(), shown.resource.get(), outWidth, outHeight);
+		else if(!motionThisFrame_)
+			motion_.Reset(); // (the next one would be from this picture's place to one seen long before it)
+		if(network)
+		{
+			screenOff_ = false;
+			if(vfgDetail_ && motionThisFrame_)
+				TakeScreenOff(vfgFollows_, gapUs);
+		}
+		if(motionThisFrame_)
+			motionGapUs_ = gapUs;
+		fgOwnMotion_ = pair && motionThisFrame_
+				&& (finishing_ ? frameGen_.Begin(motion_.LastField(), screenOff_ ? guide_.BeforeView() : pairBefore_.resource.get(), screenOff_ ? guide_.CurrentView() : pairCurrent_.resource.get(),
+									   pairCurrent_.width, pairCurrent_.height)
+							   : frameGen_.Begin(motion_.LastField(), fgPrevious_.resource.get(), shown.resource.get(), outWidth, outHeight));
 		if(PassTimer *timer = PassTimer::Get(device_->Device(), context))
 			timer->End();
 		EndGpu(fgMotionTimer_);
 		if(fgOwnMotion_)
 			vfgMotionMs_ = sharedMotionMs_ + fgMotionTimer_.ms;
+		else if(network)
+			screenOff_ = false; // (nothing to lay it back with)
 		// (the network after that work was sent: it begins once the card has done it, and holds
 		// this thread while it makes the picture half-way)
 		context->Flush();
-		vfgInUse_ = network && GiveNetworkPair(shown, vfgFollows_);
+		vfgInUse_ = network && GiveNetworkPair(vfgFollows_, d3d);
 		vfgFollows_ = vfgInUse_;
 		const bool generating = vfgInUse_ || fgOwnMotion_;
+		if(generating && std::exchange(madeByNetwork_, vfgInUse_) != vfgInUse_)
+		{
+			// (one of the network's and one of Distalink's own do not take the same)
+			fgPictureTimer_.Forget();
+			fgFinishedTimer_.Forget();
+		}
 		frameGen_.SetDebugView(config.debugView == "fg:vectors" ? 1 : config.debugView == "fg:sides" ? 2 : config.debugView == "fg:fixed" ? 3 : 0);
 
 		if(!fgLive_)
@@ -4349,7 +4410,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 				}
 				// (and, with the last one, what the generation costs the graphics card)
 				if(seriesOffset / seriesStep == config.shotSeriesCount - 1)
-					LogInfo("render", "Frame generation timers: motion {:.2f} ms, one picture {:.2f} ms", fgMotionTimer_.ms, fgPictureTimer_.ms);
+					LogInfo("render", "Frame generation timers: motion {:.2f} ms, one picture {:.2f} ms", fgMotionTimer_.ms, fgPictureMs_);
 			}
 			d3d.unlock();
 		}
@@ -5049,8 +5110,77 @@ bool Renderer::RunTemporalPass(const RenderConfig &config, const std::string &me
 		moduleInUse_ = true;
 		upscalerModel_ = upscalers_.Name(technology);
 	}
-	// What the technology wrote is the picture from here on.
+	// What the technology wrote is the picture from here on, held to the one it was given.
 	std::swap(scaled_, temporal_);
+	HoldToPicture(temporal_);
+	return true;
+}
+
+/// scaled_, which DLSS, FSR or XeSS made from several pictures, held to the picture of now (the
+/// same size): see PSHold. Left as it is when there is no memory for it.
+void Renderer::HoldToPicture(const Target &now)
+{
+	// ---- where something moves, or did a moment ago
+	const int across = std::max(1, rgb_.width / 4), down = std::max(1, rgb_.height / 4);
+	const bool anew = stirred_[0].width != across || stirred_[0].height != down;
+	if(!EnsureTarget(held_, scaled_.width, scaled_.height, scaled_.unorderedAccess, scaled_.format) || !EnsureTarget(stirred_[0], across, down, false, DXGI_FORMAT_R8_UNORM)
+			|| !EnsureTarget(stirred_[1], across, down, false, DXGI_FORMAT_R8_UNORM))
+		return;
+	if(anew)
+	{
+		const float nothing[4] = {};
+		device_->Context()->ClearRenderTargetView(stirred_[0].view.get(), nothing);
+		device_->Context()->ClearRenderTargetView(stirred_[1].view.get(), nothing);
+	}
+	{
+		ShaderParams stir{};
+		stir.dstSize[0] = static_cast<float>(across);
+		stir.dstSize[1] = static_cast<float>(down);
+		stir.dstSize[2] = 1.0f / stir.dstSize[0];
+		stir.dstSize[3] = 1.0f / stir.dstSize[1];
+		const Target &before = stirred_[stirredNow_];
+		stirredNow_ ^= 1;
+		RunPass(psStir_.get(), motion_.LastMotion(), before.resource.get(), stirred_[stirredNow_].view.get(), across, down, stir);
+	}
+	ShaderParams params{};
+	params.srcSize[0] = params.dstSize[0] = static_cast<float>(scaled_.width);
+	params.srcSize[1] = params.dstSize[1] = static_cast<float>(scaled_.height);
+	params.srcSize[2] = params.dstSize[2] = 1.0f / static_cast<float>(scaled_.width);
+	params.srcSize[3] = params.dstSize[3] = 1.0f / static_cast<float>(scaled_.height);
+	// (measured on a walk whose every picture is known: what they left wrong goes from 0.2 to 0.02 %
+	// of the picture, the detail they lost comes back, and a still picture stays as steady)
+	params.extra[0] = 0.02f;
+	params.extra[1] = 0.15f;
+	params.extra[2] = 0.95f;
+	params.extra[3] = 0.35f;
+	RunPass(psHold_.get(), scaled_.resource.get(), now.resource.get(), held_.view.get(), held_.width, held_.height, params, nullptr, false, stirred_[stirredNow_].resource.get());
+	std::swap(scaled_, held_);
+}
+
+/// The stream's picture brought to the size shown by the Lanczos filter, for nothing but to say
+/// what is there (see HoldToPicture).
+bool Renderer::EnlargePlain(int width, int height, Target &to)
+{
+	if(!EnsureTarget(to, scaled_.width, scaled_.height, scaled_.unorderedAccess, scaled_.format) || !EnsureTarget(plainStage_, scaled_.width, height, false, workFormat_))
+		return false;
+	ShaderParams scale{};
+	scale.srcSize[0] = static_cast<float>(width);
+	scale.srcSize[1] = static_cast<float>(height);
+	scale.dstSize[0] = static_cast<float>(scaled_.width);
+	scale.dstSize[1] = static_cast<float>(scaled_.height);
+	for(int i = 0; i < 2; i++)
+	{
+		scale.srcSize[i + 2] = 1.0f / scale.srcSize[i];
+		scale.dstSize[i + 2] = 1.0f / scale.dstSize[i];
+	}
+	scale.dir[0] = 1.0f;
+	scale.dir[2] = 0.8f; // anti-ringing
+	RunPass(psLanczos_.get(), rgb_.resource.get(), nullptr, plainStage_.view.get(), scaled_.width, height, scale);
+	scale.srcSize[0] = scale.dstSize[0];
+	scale.srcSize[2] = scale.dstSize[2];
+	scale.dir[0] = 0.0f;
+	scale.dir[1] = 1.0f;
+	RunPass(psLanczos_.get(), plainStage_.resource.get(), nullptr, to.view.get(), scaled_.width, scaled_.height, scale);
 	return true;
 }
 

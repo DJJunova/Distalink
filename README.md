@@ -80,19 +80,19 @@ Requirements: 64-bit Windows 10 (1809 or later) or Windows 11, the Microsoft Edg
 
 Neither a PlayStation nor an Xbox sends more than 1080p over remote play, whatever the application. Distalink asks for 1080p at the highest bitrate and enlarges it on your PC; it always shows the resolution it really receives.
 
-DLSS, FSR and XeSS are made for games: they assemble pictures a game shifts by a fraction of a pixel every time, with their exact motion and depth. A video stream has none of that, so Distalink enlarges the picture first (RTX Video Super Resolution when it is there, the Lanczos filter otherwise), then hands it to the chosen technology at its own size, to steady it from one picture to the next. Measured on a game-like test scene whose exact picture is known at every instant (960 x 540, HEVC at 8 Mb/s, enlarged to 1080p; RTX 5080, DLSS 4.5, FSR 3.1.6, XeSS 2.0.2):
+DLSS, FSR and XeSS are made for games: they assemble pictures a game shifts by a fraction of a pixel every time, with their exact motion and depth. A video stream has none of that, so Distalink enlarges the picture first (RTX Video Super Resolution when it is there, the Lanczos filter otherwise), then hands it to the chosen technology at its own size, to steady it from one picture to the next. Since 0.8.4 what it gives back is held to the picture of the moment: no colour strays from those that picture has at the same place, and what moves gets back the detail it lost. Measured on a game-like test scene whose exact picture is known at every instant (960 x 540, HEVC at 8 Mb/s, enlarged to 1080p; RTX 5080, DLSS 4.5, FSR 3.1.6, XeSS 2.0.2):
 
 | Method | Fidelity (PSNR) | Share of the picture visibly wrong | Detail kept | Cost from 1080p to 4K |
 | --- | --- | --- | --- | --- |
 | RTX Video Super Resolution (quality 4) | 31.7 dB | 1.9 % | 0.90 | 3.7 ms |
-| RTX VSR then DLSS 4.5 (model M) | 31.2 dB | 2.4 % | 0.74 | 8.8 ms |
-| RTX VSR then FSR 3.1.6 | 31.2 dB | 2.4 % | 0.78 | 5.5 ms |
-| RTX VSR then XeSS 2.0.2 | 31.2 dB | 2.7 % | 0.60 | 5.8 ms |
+| RTX VSR then DLSS 4.5 (model M) | 31.4 dB | 2.1 % | 0.76 | 8.9 ms |
+| RTX VSR then FSR 3.1.6 | 31.4 dB | 2.1 % | 0.80 | 5.7 ms |
+| RTX VSR then XeSS 2.0.2 | 31.5 dB | 2.2 % | 0.67 | 5.9 ms |
 | Lanczos | 30.0 dB | 4.9 % | 0.51 | 0.13 ms |
-| Lanczos then FSR 3.1.6 | 29.8 dB | 5.1 % | 0.52 | 2.7 ms |
-| Lanczos then XeSS 2.0.2 | 29.5 dB | 6.2 % | 0.42 | 3.0 ms |
+| Lanczos then FSR 3.1.6 | 29.9 dB | 5.0 % | 0.52 | 2.8 ms |
+| Lanczos then XeSS 2.0.2 | 29.6 dB | 5.8 % | 0.43 | 3.2 ms |
 
-RTX Video Super Resolution alone stays the most faithful; it is what the "Quality" express setting takes. Automatic uses the Lanczos filter, a sharp picture for hardly any work, or RTX VSR when **Evenness of motion** is set to **Maximum smoothness**. After it, the three technologies are level in fidelity and halve the flicker of a still picture (the change from one picture to the next goes from 1.0 level with RTX VSR alone to 0.43 to 0.53), for some detail and 2 to 5 ms of graphics card. Without RTX VSR, none of them does better than the Lanczos filter alone on this scene; enlarging by themselves, as in a game, all three are below it. DLSS 5 is not there because NVIDIA has not published its SDK; AMD's AFMF is a driver feature an application cannot drive; XeSS Frame Generation needs what only a game engine has. More measurements, and their limits, are in the [French README](README.fr.md#à-propos-de-la-4k).
+RTX Video Super Resolution alone stays the most faithful; it is what the "Quality" express setting takes. Automatic uses the Lanczos filter, a sharp picture for hardly any work, or RTX VSR when **Evenness of motion** is set to **Maximum smoothness**. After it, the three technologies are level in fidelity and halve the flicker of a still picture (the change from one picture to the next goes from 0.53 level with RTX VSR alone to 0.23 to 0.30), for some detail and 2 to 5 ms of graphics card. Without RTX VSR, none of them does better than the Lanczos filter alone on this scene; enlarging by themselves, as in a game, all three are below it. DLSS 5 is not there because NVIDIA has not published its SDK; AMD's AFMF is a driver feature an application cannot drive; XeSS Frame Generation needs what only a game engine has. More measurements, and their limits, are in the [French README](README.fr.md#à-propos-de-la-4k).
 
 ## Even motion on the display
 
@@ -119,7 +119,7 @@ During a stream the window has square corners: Windows 11 then sends the picture
 
 ## Frame generation
 
-**Picture and 4K > Smoothness > Frame generation** (off by default, also in the quick menu and with Ctrl+Shift+F). It is not DLSS Frame Generation, which needs what only a game engine has: Distalink estimates the motion between two pictures of the stream on the graphics card and draws every point where its own motion puts it at the instant wanted. What is in front wins, and what is fixed on screen (a HUD) is recognised from the pictures themselves and left alone.
+**Picture and 4K > Smoothness > Frame generation** (off by default, also in the quick menu and with Ctrl+Shift+F). It is not DLSS Frame Generation, which needs what only a game engine has: Distalink estimates the motion between two pictures of the stream on the graphics card and draws every point where its own motion puts it at the instant wanted. What is in front wins, and what is fixed on screen (a HUD) is recognised from the pictures themselves and left alone. Since 0.8.4, with either engine, a picture is first made at 1920 x 1080 without the game's texts and bars, then finished: wherever the two real pictures show the same thing, it is read from them, at their full size and as sharp as they are. A change of scene is told from a sudden fall in what is found again from one picture to the other, and nothing is shown in between.
 
 Up to 0.7, pictures were computed at set places between two pictures of the stream and shown when they were ready. Since 0.8 the display's refreshes are what is fixed: the motion follows the game's own by a constant delay, each refresh has its instant, and the console's own pictures are shown as they are when they fall on one. To show what lies between two pictures, the second must be there; part of that wait is spared by carrying the motion of the last picture received on for a few milliseconds. **What generation favours** says how far. Measured from a picture's arrival to the screen (as above, DLSS 4.5 by itself, irregular stream):
 
@@ -130,11 +130,11 @@ Up to 0.7, pictures were computed at set places between two pictures of the stre
 | x4 | 28.6 ms | 21.8 ms | 18.5 ms | 13.3 ms | 8.8 ms |
 | x4, game at 30 frames per second | 44.7 ms | | 31.1 ms | | 22.7 ms |
 
-The 240 pictures per second asked for are shown, one refresh each. At x4 this takes 8 % of a processor core instead of 23 % with 0.7.4, and 97 W for the whole graphics card instead of 138.
+The 240 pictures per second asked for are shown, one refresh each. At x4 this takes a little over a tenth of a processor core, and 140 W for the whole graphics card (RTX 5080; 88 W with 0.8.3, which did not finish its pictures, 35 W without frame generation). The delay is 0.3 to 1.5 ms longer than in the table, which was measured with 0.8.0.
 
-On a game-like test scene whose every instant is known exactly (game at 60, HEVC at 30 Mb/s), 0.9 % of a picture made between two of the console's is visibly wrong and 0.2 % plainly wrong; 1.5 % and 0.3 % with the motion carried on by a third of a picture, 3.2 % and 0.9 % by two thirds. With a game at 30, whose pictures the console sends twice each, the motion is computed from one real picture of the game to the next: 2.2 % and 0.7 % in between, 2.8 % and 0.9 % a quarter of a picture on.
+On a game-like test scene whose every instant is known exactly (game at 60, HEVC at 30 Mb/s), 0.9 % of a picture made between two of the console's is visibly wrong and 0.1 % plainly wrong; 1.6 % and 0.4 % with the motion carried on by a third of a picture, 3.4 % and 1.1 % by two thirds. With a game at 30, whose pictures the console sends twice each, the motion is computed from one real picture of the game to the next: 2.1 % and 0.6 % in between, 3.1 % and 1.0 % a quarter of a picture on.
 
-**NVIDIA Video Frame Generation** (GeForce RTX 40 series and later) can make the pictures between two of the console's instead; Distalink then gives them back their fine detail and keeps the texts of the game sharp. Its files are NVIDIA's and come neither with this repository nor with the installer: Distalink fetches them from NVIDIA's server when you ask for them and have accepted NVIDIA's licence, checks each one, and deletes them when you want.
+**NVIDIA Video Frame Generation** (GeForce RTX 40 series and later) can make the pictures between two of the console's instead; Distalink finishes them as it does its own, and leaves out what the graphics card has no time for. Its files are NVIDIA's and come neither with this repository nor with the installer: Distalink fetches them from NVIDIA's server when you ask for them and have accepted NVIDIA's licence, checks each one, and deletes them when you want.
 
 ## NVIDIA Reflex
 

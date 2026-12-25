@@ -75,6 +75,12 @@ public:
 	/// What one of them takes, the usual one of the last fifteen (0: not known yet). Direct3D's own
 	/// timers see nothing of the network's work; the caller is held for as long as it takes.
 	double PictureMs() const;
+	/// ...measured anew: what it took a while ago says nothing any more.
+	void ForgetTime()
+	{
+		took_.clear();
+		made_ = 0;
+	}
 
 private:
 	/// Takes in the network whose loading is over, if there is one: `wanted` keeps it when it

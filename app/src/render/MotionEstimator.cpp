@@ -133,6 +133,12 @@ struct Tuning
 	float agreeOther = 0.06f;
 	float agreeAlike = 0.15f;
 	float agreeReach = 16.0f;
+	/// What a difference of colour weighs against one of brightness, in the search and between the
+	/// two fields.
+	float tint = 1.5f;
+	/// What leaves the picture, or enters it, goes with what is further inside (see PSBorder): how
+	/// far inside is looked, in texels; 0: not at all.
+	float border = 64.0f;
 	/// The coarser field from the first picture (see SetLight), for a test run.
 	float light = 0;
 	/// Test clips with one known motion: Summarize measures the distance to it.
@@ -201,6 +207,8 @@ Tuning LoadTuning()
 		{ "agreeOther", &tuning.agreeOther },
 		{ "agreeAlike", &tuning.agreeAlike },
 		{ "agreeReach", &tuning.agreeReach },
+		{ "border", &tuning.border },
+		{ "tint", &tuning.tint },
 		{ "light", &tuning.light },
 		{ "expect", &tuning.expect },
 		{ "expectX", &tuning.expectX },
@@ -305,6 +313,7 @@ bool MotionEstimator::Init(ID3D11Device *device, ID3D11DeviceContext *context)
 		wil::com_ptr<ID3D11PixelShader> *shader;
 	};
 	const PixelShader shaders[] = {
+		{ "PSTint", motion::PSTint, std::addressof(psTint_) },
 		{ "PSLuma", motion::PSLuma, std::addressof(psLuma_) },         { "PSDown", motion::PSDown, std::addressof(psDown_) },
 		{ "PSSoften", motion::PSSoften, std::addressof(psSoften_) },
 		{ "PSGradient", motion::PSGradient, std::addressof(psGradient_) }, { "PSTensor", motion::PSTensor, std::addressof(psTensor_) },
@@ -313,6 +322,7 @@ bool MotionEstimator::Init(ID3D11Device *device, ID3D11DeviceContext *context)
 		{ "PSProductsCubic", motion::PSProductsCubic, std::addressof(psProductsCubic_) },
 		{ "PSSearch", motion::PSSearch, std::addressof(psSearch_) },     { "PSChoose", motion::PSChoose, std::addressof(psChoose_) },
 		{ "PSMark", motion::PSMark, std::addressof(psMark_) },         { "PSAgree", motion::PSAgree, std::addressof(psAgree_) },
+		{ "PSBorder", motion::PSBorder, std::addressof(psBorder_) },
 		{ "PSMedian", motion::PSMedian, std::addressof(psMedian_) },     { "PSResidual", motion::PSResidual, std::addressof(psResidual_) },
 		{ "PSConfidence", motion::PSConfidence, std::addressof(psConfidence_) }, { "PSSpread", motion::PSSpread, std::addressof(psSpread_) },
 		{ "PSSmooth", motion::PSSmooth, std::addressof(psSmooth_) },
@@ -365,6 +375,7 @@ void MotionEstimator::Release()
 	ReleaseSurfaces();
 	vertexShader_.reset();
 	psLuma_.reset();
+	psTint_.reset();
 	psDown_.reset();
 	psSoften_.reset();
 	psGradient_.reset();
@@ -378,6 +389,7 @@ void MotionEstimator::Release()
 	psChoose_.reset();
 	psMark_.reset();
 	psAgree_.reset();
+	psBorder_.reset();
 	psMedian_.reset();
 	psConfidence_.reset();
 	psSpread_.reset();
@@ -435,6 +447,7 @@ void MotionEstimator::ReleaseSurfaces()
 	field_ = {};
 	width_ = height_ = 0;
 	havePrevious_ = false;
+	tintKnown_[0] = tintKnown_[1] = false;
 }
 
 bool MotionEstimator::CreateSurface(Surface &surface, int width, int height, DXGI_FORMAT format, bool mipChain)
@@ -508,7 +521,9 @@ bool MotionEstimator::EnsureSurfaces(int width, int height)
 				&& CreateSurface(level.luma[1], level.width, level.height, DXGI_FORMAT_R16_UNORM);
 		if(ok && l >= finest_)
 		{
-			ok = CreateSurface(level.match[0], level.width, level.height, DXGI_FORMAT_R16_UNORM)
+			ok = CreateSurface(level.tint[0], level.width, level.height, DXGI_FORMAT_R16G16_UNORM)
+					&& CreateSurface(level.tint[1], level.width, level.height, DXGI_FORMAT_R16G16_UNORM)
+					&& CreateSurface(level.match[0], level.width, level.height, DXGI_FORMAT_R16_UNORM)
 					&& CreateSurface(level.match[1], level.width, level.height, DXGI_FORMAT_R16_UNORM)
 					&& CreateSurface(level.gradient, level.width, level.height, DXGI_FORMAT_R16G16_FLOAT)
 					&& CreateSurface(level.tensor, level.width, level.height, DXGI_FORMAT_R16G16B16A16_FLOAT)
@@ -588,6 +603,8 @@ void MotionEstimator::Pass(ID3D11PixelShader *shader, ID3D11RenderTargetView *ta
 	constants.args3[0] = wide_;
 	constants.args3[1] = span_;
 	constants.args3[2] = wideStep_;
+	// (the colours of the other picture may not be known: it was one estimated without them)
+	constants.args3[3] = tintKnown_[0] && tintKnown_[1] ? GetTuning().tint : 0.0f;
 	D3D11_MAPPED_SUBRESOURCE mapped{};
 	if(SUCCEEDED(context_->Map(constants_.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
 	{
@@ -599,8 +616,8 @@ void MotionEstimator::Pass(ID3D11PixelShader *shader, ID3D11RenderTargetView *ta
 		timer->Mark(std::string(names_[shader]) + " " + std::to_string(targetWidth));
 
 	// A surface is never read and written at the same time.
-	ID3D11ShaderResourceView *none[4] = { nullptr, nullptr, nullptr, nullptr };
-	context_->PSSetShaderResources(0, 4, none);
+	ID3D11ShaderResourceView *none[6] = {};
+	context_->PSSetShaderResources(0, 6, none);
 	context_->OMSetRenderTargets(1, &target, nullptr);
 	const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, static_cast<float>(targetWidth), static_cast<float>(targetHeight), 0.0f, 1.0f };
 	context_->RSSetViewports(1, &viewport);
@@ -615,10 +632,10 @@ void MotionEstimator::Pass(ID3D11PixelShader *shader, ID3D11RenderTargetView *ta
 	context_->PSSetConstantBuffers(0, 1, buffers);
 	ID3D11SamplerState *samplers[2] = { samplerLinear_.get(), samplerPoint_.get() };
 	context_->PSSetSamplers(0, 2, samplers);
-	ID3D11ShaderResourceView *resources[4] = { t0, t1, t2, t3 };
-	context_->PSSetShaderResources(0, 4, resources);
+	ID3D11ShaderResourceView *resources[6] = { t0, t1, t2, t3, tint_ ? tint_->resource.get() : nullptr, tintOther_ ? tintOther_->resource.get() : nullptr };
+	context_->PSSetShaderResources(0, 6, resources);
 	context_->Draw(3, 0);
-	context_->PSSetShaderResources(0, 4, none);
+	context_->PSSetShaderResources(0, 6, none);
 	ID3D11RenderTargetView *noTarget = nullptr;
 	context_->OMSetRenderTargets(1, &noTarget, nullptr);
 }
@@ -672,6 +689,16 @@ bool MotionEstimator::Estimate(ID3D11ShaderResourceView *color, int width, int h
 		const Level &above = levels_[static_cast<size_t>(l) - 1];
 		Pass(psDown_.get(), levels_[static_cast<size_t>(l)].luma[current_], above.width, above.height, above.luma[current_].resource.get());
 	}
+	tintKnown_[current_] = bothSides;
+	if(bothSides)
+	{
+		for(int l = finest_; l < count; l++)
+		{
+			Level &level = levels_[static_cast<size_t>(l)];
+			const Surface *above = l > finest_ ? &levels_[static_cast<size_t>(l) - 1].tint[current_] : nullptr;
+			Pass(psTint_.get(), level.tint[current_], above ? above->width : width, above ? above->height : height, above ? above->resource.get() : color, nullptr, nullptr, nullptr, above ? 1.0f : 0.0f);
+		}
+	}
 	const bool soften = tuning.soften > 0.5f;
 	if(soften)
 	{
@@ -715,13 +742,30 @@ bool MotionEstimator::Estimate(ID3D11ShaderResourceView *color, int width, int h
 		ID3D11ShaderResourceView *lumaPrevious = fine.luma[current_ ^ 1].resource.get();
 		ID3D11ShaderResourceView *lumaCurrent = fine.luma[current_].resource.get();
 		const int w = fine.width, h = fine.height;
+		const auto sides = [&](bool previous) {
+			tint_ = &fine.tint[previous ? current_ ^ 1 : current_];
+			tintOther_ = &fine.tint[previous ? current_ : current_ ^ 1];
+		};
 		// (this field in tex3, the other one in tex1; -1: the previous picture's points)
+		sides(true);
 		Pass(psMark_.get(), fine.flow[0], w, h, lumaPrevious, fields_[1].resource.get(), lumaCurrent, fields_[0].resource.get(), -1.0f);
+		sides(false);
 		Pass(psMark_.get(), fine.flow[1], w, h, lumaCurrent, fields_[0].resource.get(), lumaPrevious, fields_[1].resource.get(), 1.0f);
+		sides(true);
 		Pass(psAgree_.get(), fine.flow[2], w, h, lumaPrevious, fields_[1].resource.get(), lumaCurrent, fine.flow[0].resource.get(), -1.0f,
 				tuning.agreeOther, tuning.agreeAlike, tuning.agreeReach);
+		sides(false);
 		Pass(psAgree_.get(), fine.scratch, w, h, lumaCurrent, fields_[0].resource.get(), lumaPrevious, fine.flow[1].resource.get(), 1.0f,
 				tuning.agreeOther, tuning.agreeAlike, tuning.agreeReach);
+		context_->CopyResource(fields_[0].texture.get(), fine.flow[2].texture.get());
+		context_->CopyResource(fields_[1].texture.get(), fine.scratch.texture.get());
+	}
+	tint_ = tintOther_ = nullptr;
+	if(bothSides && tuning.border > 0.5f && tuning.agree > 0.5f)
+	{
+		ID3D11ShaderResourceView *lumaPrevious = fine.luma[current_ ^ 1].resource.get(), *lumaCurrent = fine.luma[current_].resource.get();
+		Pass(psBorder_.get(), fine.flow[2], fine.width, fine.height, lumaPrevious, fields_[1].resource.get(), lumaCurrent, fields_[0].resource.get(), -1.0f, tuning.border);
+		Pass(psBorder_.get(), fine.scratch, fine.width, fine.height, lumaCurrent, fields_[0].resource.get(), lumaPrevious, fields_[1].resource.get(), 1.0f, tuning.border);
 		context_->CopyResource(fields_[0].texture.get(), fine.flow[2].texture.get());
 		context_->CopyResource(fields_[1].texture.get(), fine.scratch.texture.get());
 	}
@@ -826,8 +870,11 @@ void MotionEstimator::Solve(int target, const Surface *prior, float priorMode, b
 			wide_ = round == 0 && l >= static_cast<int>(tuning.searchWideLevel) ? tuning.searchWide : 0.0f;
 			span_ = known ? tuning.searchLanding : 0.0f;
 			wideStep_ = tuning.searchWideStep;
+			tint_ = &level.tint[target];
+			tintOther_ = &level.tint[target ^ 1];
 			Pass(psSearch_.get(), level.flow[to], w, h, cur, known ? prior->resource.get() : nullptr, prev, flow->resource.get(), scaleX, scaleY,
 					known ? priorMode : 0.0f, known ? static_cast<float>(w) / static_cast<float>(prior->width) : 0.0f);
+			tint_ = tintOther_ = nullptr;
 			extra_[0] = extra_[1] = extra_[2] = extra_[3] = 0.0f;
 			wide_ = span_ = 0.0f;
 			took(to);

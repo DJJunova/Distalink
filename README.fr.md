@@ -24,7 +24,7 @@ Version 0.8, en cours de développement.
 | Décodage H.264 / HEVC / HEVC 10 bits sur la carte graphique, repli processeur | fait, vérifié sur flux de test jusqu'à 110 Mb/s |
 | Mise à l'échelle : RTX Video Super Resolution (SDK), super résolution du pilote, Lanczos, bicubique… | fait, vérifié (1080p → 4K à 60 i/s) |
 | Technologies de NVIDIA (DLSS, RTX VSR piloté par l'application, RTX Video HDR), d'AMD (FSR) et d'Intel (XeSS) dans des modules à part (dossiers `nvidia` et `upscalers`), chargés par Distalink quand ils sont là ; un seul installeur, où chacune est un composant | fait, vérifié : chaque fonction passe par son module, et sans lui l'application le signale dans « Image et 4K » ; installeur essayé avec chaque choix de composants (`scripts\test-installer.ps1`) |
-| DLSS 4.5 (modèles M et L) et DLSS 4 (modèle K), AMD FSR (FSR 4 sur les Radeon qui l'ont, FSR 3.1 ailleurs), Intel XeSS, au choix dans un sélecteur : l'image est agrandie d'abord (RTX VSR, sinon Lanczos), puis la technologie la stabilise d'une image à l'autre, avec le mouvement estimé par l'application | fait, mesuré avec DLSS 4.5, FSR 3.1.6 et XeSS 2.0.2 sur une scène d'essai dont chaque image exacte est connue (voir « À propos de la 4K ») |
+| DLSS 4.5 (modèles M et L) et DLSS 4 (modèle K), AMD FSR (FSR 4 sur les Radeon qui l'ont, FSR 3.1 ailleurs), Intel XeSS, au choix dans un sélecteur : l'image est agrandie d'abord (RTX VSR, sinon Lanczos), puis la technologie la stabilise d'une image à l'autre, avec le mouvement estimé par l'application, et reste tenue à l'image du moment | fait, mesuré avec DLSS 4.5, FSR 3.1.6 et XeSS 2.0.2 sur une scène d'essai dont chaque image exacte est connue (voir « À propos de la 4K ») |
 | Génération d'images, de x2 jusqu'à une nouvelle image à chaque rafraîchissement de l'écran : images calculées par l'application à partir du mouvement | son principe a été refait en 0.8 (chaque rafraîchissement reçoit l'image de son instant précis) ; mesurée sur l'écran lui-même, et sur une scène d'essai façon jeu dont chaque instant est connu exactement (voir « Génération d'images ») |
 | Génération d'images calée sur le jeu : un jeu à 30 (ou 20) images par seconde dans un flux à 60 est reconnu, un jeu irrégulier (45, 50) aussi, et le mouvement est calculé d'une vraie image du jeu à la suivante | fait ; cadence d'un jeu à 30 images par seconde reconnue sur une vraie PS5 (copies strictement identiques) |
 | NVIDIA Video Frame Generation comme moteur de la génération d'images (au choix, GeForce RTX série 40 et plus récentes) ; ses fichiers viennent du serveur de NVIDIA, à ta demande | fait en 0.8 : téléchargement, vérification et suppression essayés |
@@ -107,41 +107,41 @@ Ce que chaque méthode coûte à la carte graphique, par image, de 1080p vers la
 | Léger (bilinéaire) | 0,04 ms |
 | Lanczos | 0,13 ms |
 | RTX Video Super Resolution, qualité 4 | 3,7 ms |
-| RTX VSR puis FSR 3.1.6 | 5,5 ms |
-| RTX VSR puis XeSS 2.0.2 | 5,8 ms |
-| RTX VSR puis DLSS 4 (modèle K) | 5,3 ms |
-| RTX VSR puis DLSS 4.5 (modèle M, le choix par défaut) | 8,8 ms |
-| RTX VSR puis DLSS 4.5 (modèle L) | 10,0 ms |
-| Lanczos puis FSR 3.1.6 / XeSS 2.0.2 / DLSS 4.5 (M) | 2,7 / 3,0 / 5,2 ms |
+| RTX VSR puis FSR 3.1.6 | 5,7 ms |
+| RTX VSR puis XeSS 2.0.2 | 5,9 ms |
+| RTX VSR puis DLSS 4.5 (modèle M, le choix par défaut) | 8,9 ms |
+| RTX VSR puis DLSS 4.5 (modèle L) | 8,8 ms |
+| Lanczos puis FSR 3.1.6 / XeSS 2.0.2 / DLSS 4.5 (M) | 2,8 / 3,2 / 5,4 ms |
 
 **DLSS, FSR et XeSS** sont faits pour les jeux : ils assemblent des images que le jeu décale d'une fraction de pixel à chaque fois, et dont il donne le mouvement exact et la profondeur. Un flux vidéo n'apporte rien de cela. Distalink estime donc lui-même le mouvement entre deux images, sur la carte graphique, et s'en sert là où ces technologies aident : l'image est **agrandie d'abord** (par RTX Video Super Resolution quand il est là, sinon par le filtre Lanczos), puis la technologie choisie reçoit l'image agrandie, à sa propre taille (DLAA pour DLSS, « Native AA » pour FSR, « Anti-aliasing » pour XeSS), pour la stabiliser d'une image à l'autre. **Image et 4K > Technologie** les propose dans le même sélecteur que les autres méthodes ; « Agrandissement avant DLSS, FSR ou XeSS » (réglage avancé) choisit ce qui agrandit.
+
+Ces technologies composent leur image à partir des précédentes, le long d'un mouvement qui n'est ici qu'estimé : ce qui bouge peut laisser une traînée derrière lui, et perdre de son détail. Depuis la 0.8.4, ce qu'elles rendent est donc **tenu à l'image du moment**, simplement agrandie : aucune couleur ne s'écarte plus de celles que cette image a au même endroit, et ce qui bouge reprend le détail qui lui manque. Ce qui ne bouge pas garde tout ce qu'elles apportent.
 
 Mesuré sur une scène d'essai façon jeu dont l'image exacte est connue à chaque instant : réduite à 960 x 540, compressée en HEVC à 8 Mb/s, agrandie en 1080p par chaque méthode, puis comparée à l'original (carte RTX 5080, DLSS 4.5, FSR 3.1.6, XeSS 2.0.2).
 
 | Méthode | Fidélité (PSNR) | Part de l'image visiblement fausse | Détail conservé | Coût à cette taille |
 | --- | --- | --- | --- | --- |
 | RTX Video Super Resolution (qualité 4) | 31,7 dB | 1,9 % | 0,90 | 1,0 ms |
-| RTX VSR puis DLSS 4.5, modèle M | 31,2 dB | 2,4 % | 0,74 | 3,2 ms |
-| RTX VSR puis DLSS 4.5, modèle L | 31,1 dB | 2,4 % | 0,74 | 3,5 ms |
-| RTX VSR puis DLSS 4, modèle K | 30,2 dB | 3,4 % | 0,66 | 2,1 ms |
-| RTX VSR puis FSR 3.1.6 | 31,2 dB | 2,4 % | 0,78 | 2,1 ms |
-| RTX VSR puis XeSS 2.0.2 | 31,2 dB | 2,7 % | 0,60 | 2,5 ms |
+| RTX VSR puis DLSS 4.5, modèle M | 31,4 dB | 2,1 % | 0,76 | 3,2 ms |
+| RTX VSR puis DLSS 4.5, modèle L | 31,4 dB | 2,1 % | 0,76 | 3,3 ms |
+| RTX VSR puis FSR 3.1.6 | 31,4 dB | 2,1 % | 0,80 | 2,1 ms |
+| RTX VSR puis XeSS 2.0.2 | 31,5 dB | 2,2 % | 0,67 | 2,5 ms |
 | Lanczos | 30,0 dB | 4,9 % | 0,51 | 0,03 ms |
-| Lanczos puis FSR 3.1.6 | 29,8 dB | 5,1 % | 0,52 | 1,0 ms |
-| Lanczos puis XeSS 2.0.2 | 29,5 dB | 6,2 % | 0,42 | 1,5 ms |
-| Lanczos puis DLSS 4.5, modèle M | 29,2 dB | 5,6 % | 0,53 | 2,1 ms |
-| DLSS 4.5 seul (modèle M) | 29,7 dB | 5,2 % | 0,60 | 1,0 ms |
-| XeSS 2.0.2 seul | 29,2 dB | 6,2 % | 0,68 | 1,4 ms |
-| FSR 3.1.6 seul | 28,0 dB | 9,0 % | 0,54 | 0,8 ms |
+| Lanczos puis FSR 3.1.6 | 29,9 dB | 5,0 % | 0,52 | 1,1 ms |
+| Lanczos puis XeSS 2.0.2 | 29,6 dB | 5,8 % | 0,43 | 1,5 ms |
+| Lanczos puis DLSS 4.5, modèle M | 29,5 dB | 5,3 % | 0,54 | 2,2 ms |
+| DLSS 4.5 seul (modèle M) | 29,7 dB | 5,0 % | 0,59 | 1,1 ms |
+| XeSS 2.0.2 seul | 29,4 dB | 5,6 % | 0,64 | 1,5 ms |
+| FSR 3.1.6 seul | 28,7 dB | 7,0 % | 0,54 | 0,9 ms |
 
 Ce que ces mesures disent :
 
 - **RTX Video Super Resolution seul reste le plus fidèle** ; c'est aussi ce que prend le réglage express « Qualité ». C'est la technologie que NVIDIA a conçue pour la vidéo compressée.
-- **Après RTX VSR, les trois technologies se valent en fidélité** (31,2 dB) et font ce pour quoi Distalink les emploie : sur une image fixe, la variation d'une image à la suivante (ce qui se voit comme un scintillement du grain de compression) passe de 1,0 niveau en moyenne avec RTX VSR seul à 0,53 avec DLSS, 0,45 avec FSR et 0,43 avec XeSS. Le prix : un peu de détail (0,90 → 0,60 à 0,78) et 2 à 6 ms de carte graphique de plus en 4K.
+- **Après RTX VSR, les trois technologies se valent en fidélité** (31,4 à 31,5 dB, 31,2 avant la 0.8.4) et font ce pour quoi Distalink les emploie : sur une image fixe, la variation d'une image à la suivante (ce qui se voit comme un scintillement du grain de compression) passe de 0,53 niveau en moyenne avec RTX VSR seul à 0,30 avec DLSS, 0,24 avec XeSS et 0,23 avec FSR (flux à 12 Mb/s, fenêtre de 3132 × 1760). Le prix : un peu de détail (0,90 → 0,67 à 0,80) et 2 à 5 ms de carte graphique de plus en 4K.
 - **Sans RTX VSR** (agrandissement par Lanczos, ce qu'obtient une carte sans RTX Video), aucune des trois ne fait mieux que le filtre Lanczos seul sur cette scène.
 - **Seules**, c'est-à-dire en agrandissant elles-mêmes l'image comme dans un jeu, elles sont toutes en dessous du filtre Lanczos : le choix « Aucun : la technologie agrandit seule » n'existe que pour comparer.
-- Pour DLSS, le modèle M (DLSS 4.5) donne la meilleure image pour le moindre coût et devient le choix par défaut ; le modèle K (DLSS 4) est le plus léger et le moins fidèle. Jusqu'à la version 0.6, le mode DLSS montrait DLSS par-dessus RTX VSR zone par zone : sur la même scène il donnait 30,6 dB, 3,6 % de l'image visiblement fausse et 0,63 de détail conservé. La nouvelle organisation fait mieux sur les trois (31,2 dB, 2,4 %, 0,74).
-- À 3 Mb/s, le classement est le même : Lanczos 28,7 dB, RTX VSR 29,9 dB, RTX VSR puis FSR 29,7 dB, puis XeSS 29,6 dB, puis DLSS 29,6 dB.
+- Pour DLSS, le modèle M (DLSS 4.5) donne la meilleure image pour le moindre coût et devient le choix par défaut ; le modèle K (DLSS 4) est le plus léger et le moins fidèle (mesuré avec la 0.7 : 30,2 dB, 3,4 %, 0,66, pour 2,1 ms). Jusqu'à la version 0.6, le mode DLSS montrait DLSS par-dessus RTX VSR zone par zone : sur la même scène il donnait 30,6 dB, 3,6 % de l'image visiblement fausse et 0,63 de détail conservé. L'organisation actuelle fait mieux sur les trois (31,4 dB, 2,1 %, 0,76).
+- À 3 Mb/s, le classement est le même : Lanczos 28,7 dB, RTX VSR 29,9 dB, RTX VSR puis FSR, XeSS ou DLSS 29,7 dB.
 
 Une technologie qui prend plus de 12,5 ms par image sur ta carte graphique (les trois quarts d'une image d'un flux à 60 images par seconde) est retirée pour le flux en cours, et l'application le dit ; ce qui agrandit l'image reste. Pendant qu'une fenêtre change de taille, la technologie attend que la taille soit stable.
 
@@ -181,22 +181,24 @@ Les 240 images par seconde demandées sont affichées, chacune pendant un rafra�
 - **Chaque point va où son mouvement le mène.** Chaque point des deux images est dessiné là où son propre mouvement le place à l'instant voulu, et ce qui arrive sur un pixel est ce que ce pixel montre. Demander à l'inverse à chaque pixel « quel mouvement t'explique ? », comme le faisaient les versions jusqu'à la 0.6, efface une ligne fine, un bras ou un poteau qui *passent* sur lui entre les deux images, et laisse le décor emporter un texte fixe du HUD.
 - **Quand deux choses arrivent au même endroit, celle qui est devant gagne.** Ce qu'une seule des deux images montre est derrière (l'autre ne le montre pas parce que quelque chose le cache) ; ce qui cache, dans une image, quelque chose que l'autre montrait est devant ; à défaut, ce qui bouge le plus (quand la caméra tourne ou glisse, ce qui est près défile plus vite). Le décor qu'un objet découvre ou recouvre est lu dans la seule image qui le montre, le long du mouvement du décor.
 - **Le mouvement est cherché, pas seulement suivi.** Suivre la pente de l'image ne trouve un mouvement que jusqu'à la taille d'un détail. Des mouvements sont donc proposés (ceux des voisins, celui du même endroit une image plus tôt, celui trouvé dans l'autre sens, aucun, quelques essais autour) et celui qui rapproche le mieux les deux images est gardé, puis affiné. Il est estimé deux fois, pour les points de l'image d'avant et pour ceux de l'image d'après, puis les deux champs sont confrontés : ce que l'autre image ne montre pas prend le mouvement de ce qui lui ressemble autour (le sol derrière un personnage bouge avec le sol, pas avec le personnage).
-- **Ce qui est fixe à l'écran est reconnu dans les images elles-mêmes.** Un détail qui montre le même motif, au même endroit, dans les deux images, image après image, ne bouge pas : il est recopié tel quel et n'est jamais emporté ailleurs. C'est ce qui garde les textes et les cadres d'un HUD intacts même quand tout défile derrière (le trait d'une lettre fait deux pixels : aucun champ de mouvement ne le sépare du décor).
-- **Quand rien ne permet de trancher**, le pixel prend, couleur par couleur, la valeur du milieu entre ses deux lectures et le simple mélange des deux images : jamais une couleur inventée, jamais une seconde image posée sur la première. Et entre deux images sans rapport (changement de plan), aucune image intermédiaire n'est montrée.
+- **Ce qui est fixe à l'écran est reconnu dans les images elles-mêmes.** Un détail qui montre le même motif, au même endroit, image après image, alors qu'il aurait bougé s'il allait avec ce qui l'entoure, est posé sur l'écran : il est montré tel quel et n'est jamais emporté ailleurs. C'est ce qui garde les textes et les cadres d'un HUD intacts même quand tout défile derrière (le trait d'une lettre fait deux pixels : aucun champ de mouvement ne le sépare du décor). Quand la caméra ne bouge pas (une cinématique), tout le décor est aussi fixe que le HUD : rien n'est alors appris.
+- **Quand rien ne permet de trancher**, le pixel prend, couleur par couleur, la valeur du milieu entre ses deux lectures et le simple mélange des deux images : jamais une couleur inventée, jamais une seconde image posée sur la première.
+- **Entre deux plans, il n'y a rien à montrer.** Un changement de plan se reconnaît à la chute soudaine de ce que l'on retrouve d'une image à l'autre dans les deux sens : moins de la moitié, contre 94 % au moins quand la caméra bouge, même vite. Les deux vraies images sont alors montrées telles quelles. Une pluie ou des étincelles sur tout l'écran, qui ne se retrouvent pas non plus, durent : elles ne sont pas prises pour un changement de plan.
+- **Elle est faite petite, puis finie** (depuis la 0.8.4, quel que soit le moteur). Les images intermédiaires sont calculées en 1920 × 1080, à partir des deux images de la console sans les textes, les barres ni les icônes du jeu : ce qui est derrière eux est pris dans l'autre image, où le décor a défilé. Elles disent où est chaque chose à cet instant. L'image montrée, elle, est lue dans les deux vraies images, à leur pleine taille et aussi nettes qu'elles, partout où l'on y retrouve la même chose, de petits morceaux comparés un à un ; puis ce qui est fixe à l'écran est reposé à sa place. Une carte graphique qui n'en a pas le temps les calcule en une fois, comme avant.
 
 Part de l'image visiblement fausse (blocs de 16 pixels dont l'écart à l'image exacte se voit, un pixel de décalage toléré, flocons de neige à part), et, après la barre, part franchement fausse, sur cette scène encodée en HEVC à 30 Mb/s :
 
 | Instant montré | Jeu à 60 images par seconde | Jeu à 30, cadence suivie |
 | --- | --- | --- |
-| Entre deux images de la console | 0,9 % / 0,2 % | 2,2 % / 0,7 % |
-| Mouvement prolongé d'un tiers d'image (un quart à 30) | 1,5 % / 0,3 % | 2,8 % / 0,9 % |
-| Mouvement prolongé de deux tiers (une moitié à 30) | 3,2 % / 0,9 % | 5,9 % / 2,2 % |
+| Entre deux images de la console | 0,9 % / 0,1 % | 2,1 % / 0,6 % |
+| Mouvement prolongé d'un tiers d'image (un quart à 30) | 1,6 % / 0,4 % | 3,1 % / 1,0 % |
+| Mouvement prolongé de deux tiers (une moitié à 30) | 3,4 % / 1,1 % | 6,5 % / 2,6 % |
 
 Une vraie image du flux est à 0,05 %. « Équilibrée » ne prolonge le mouvement que d'un quart d'image, « Qualité » jamais (sauf pour combler un retard). Ce qui reste, et qui se voit encore dans un virage rapide à 30 images par seconde : un poteau fin devant un fond chargé peut être en partie rongé, ce qui entre ou sort par le bord de l'écran est approximatif, l'intérieur d'un panneau translucide du HUD se brouille quand le décor file derrière, et ce qui ne va pas à vitesse constante entre deux images est placé là où une vitesse constante l'aurait mis.
 
-**NVIDIA Video Frame Generation.** Sur une GeForce RTX série 40 ou plus récente, **Moteur de génération > NVIDIA VFG** confie les images entre deux images de la console à un réseau de neurones de NVIDIA (Video Effects SDK) ; Distalink calcule toujours celles qui prolongent le mouvement, ce que ce réseau ne fait pas. Il demande nettement plus de travail à la carte graphique. Ses fichiers sont à NVIDIA : ils ne sont ni dans ce dépôt ni dans l'installeur. Distalink les télécharge sur le serveur de NVIDIA (188 Mo) quand tu le demandes et que tu as accepté sa licence, vérifie chacun d'eux (SHA-256) à son arrivée et avant de s'en servir, attend la fin d'un flux en cours pour le faire, et les supprime quand tu veux.
+**NVIDIA Video Frame Generation.** Sur une GeForce RTX série 40 ou plus récente, **Moteur de génération > NVIDIA VFG** confie les images entre deux images de la console à un réseau de neurones de NVIDIA (Video Effects SDK) ; Distalink les finit comme les siennes, et calcule toujours celles qui prolongent le mouvement, ce que ce réseau ne fait pas. Il demande nettement plus de travail à la carte graphique ; ce qu'elle n'a pas le temps de faire est laissé de côté, puis réessayé un peu plus tard. Ses fichiers sont à NVIDIA : ils ne sont ni dans ce dépôt ni dans l'installeur. Distalink les télécharge sur le serveur de NVIDIA (188 Mo) quand tu le demandes et que tu as accepté sa licence, vérifie chacun d'eux (SHA-256) à son arrivée et avant de s'en servir, attend la fin d'un flux en cours pour le faire, et les supprime quand tu veux.
 
-**Ce que cela coûte.** En x4 dans une fenêtre de 3132 × 1760 : 8 % d'un cœur de processeur au lieu de 23 % avec la 0.7.4, et 97 W pour toute la carte graphique au lieu de 138. Sur un écran fixe (une pause, un menu), presque rien n'est calculé ; un réglage ou une taille de fenêtre qui change s'y voit quand même tout de suite (15 à 18 ms). Si la carte graphique ne suit pas, le champ de mouvement est d'abord calculé deux fois moins fin, puis une nouvelle image est montrée tous les deux rafraîchissements, tous les trois, et l'application le dit ; un autre choix (niveau, moteur, agrandissement) est jugé à neuf. Le réglage avancé « S'adapter à la carte graphique » permet de l'en empêcher.
+**Ce que cela coûte.** En x4 dans une fenêtre de 3132 × 1760 : un peu plus d'un dixième d'un cœur de processeur, et 140 W pour toute la carte graphique (RTX 5080), contre 88 avec la 0.8.3, qui ne finissait pas ses images, et 35 sans génération d'images. Le retard, lui, ne change presque pas (0,3 à 1,5 ms de plus que dans le tableau). Sur un écran fixe (une pause, un menu), presque rien n'est calculé ; un réglage ou une taille de fenêtre qui change s'y voit quand même tout de suite (15 à 18 ms). Si la carte graphique ne suit pas, le champ de mouvement est d'abord calculé deux fois moins fin, puis une nouvelle image est montrée tous les deux rafraîchissements, tous les trois, et l'application le dit ; un autre choix (niveau, moteur, agrandissement) est jugé à neuf. Le réglage avancé « S'adapter à la carte graphique » permet de l'en empêcher.
 
 **Quand le jeu tourne moins vite que le flux.** Une console envoie 60 images par seconde quel que soit le jeu : un jeu à 30 images par seconde arrive donc en double. Entre une image et sa copie il n'y a rien à calculer, et tout le mouvement se retrouverait entre la copie et l'image suivante. **Suivre la cadence du jeu** (activé) reconnaît les copies et calcule le mouvement d'une vraie image du jeu à la suivante.
 

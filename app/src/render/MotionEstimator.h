@@ -110,6 +110,8 @@ public:
 		bool valid = false;
 	};
 	Field LastField() const { return field_; }
+	/// The last motion as Estimate gives it, in pixels of the picture it was given. nullptr: none.
+	ID3D11ShaderResourceView *LastMotion() const { return havePrevious_ ? motion_.resource.get() : nullptr; }
 
 	bool Init(ID3D11Device *device, ID3D11DeviceContext *context);
 	/// Frees everything Init and Estimate created (shaders, surfaces, read-backs):
@@ -171,6 +173,7 @@ private:
 		int height = 0;
 		Surface luma[2];  // this picture and the previous one, swapped every frame
 		Surface match[2]; // the same, smoothed: what the two pictures are compared on
+		Surface tint[2];  // what colour they have (see PSTint): what the search compares as well
 		Surface gradient;
 		Surface tensor;
 		Surface scratch;
@@ -211,6 +214,7 @@ private:
 
 	wil::com_ptr<ID3D11VertexShader> vertexShader_;
 	wil::com_ptr<ID3D11PixelShader> psLuma_;
+	wil::com_ptr<ID3D11PixelShader> psTint_;
 	wil::com_ptr<ID3D11PixelShader> psDown_;
 	wil::com_ptr<ID3D11PixelShader> psSoften_;
 	wil::com_ptr<ID3D11PixelShader> psGradient_;
@@ -224,6 +228,7 @@ private:
 	wil::com_ptr<ID3D11PixelShader> psChoose_;
 	wil::com_ptr<ID3D11PixelShader> psMark_;
 	wil::com_ptr<ID3D11PixelShader> psAgree_;
+	wil::com_ptr<ID3D11PixelShader> psBorder_;
 	wil::com_ptr<ID3D11PixelShader> psMedian_;
 	wil::com_ptr<ID3D11PixelShader> psConfidence_;
 	wil::com_ptr<ID3D11PixelShader> psSpread_;
@@ -265,6 +270,9 @@ private:
 	float wide_ = 0;                  // and its third (args3.x, args3.y, args3.z)
 	float span_ = 0;
 	float wideStep_ = 1;
+	const Surface *tint_ = nullptr;   // the colours of this picture and of the other one, for the next pass
+	const Surface *tintOther_ = nullptr;
+	bool tintKnown_[2] = {};          // they were taken from the picture of that turn
 
 	struct Readback
 	{

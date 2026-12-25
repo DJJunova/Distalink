@@ -14,6 +14,11 @@ namespace psr {
 
 namespace {
 
+/// The size of what says how much of the two pictures is found again both ways (kMatchedSize in
+/// framegen.hlsl): powers of two, whose smaller copies are true means whatever the graphics card.
+constexpr int kMatchedWidth = 128;
+constexpr int kMatchedHeight = 64;
+
 /// Everything that can be tuned, as numbers. The defaults are what the
 /// application uses; a test run can replace any of them through the
 /// DISTALINK_FG environment variable ("name=value;name=value").
@@ -46,6 +51,12 @@ struct Tuning
 	/// one that moves least.
 	float nearFirst = 1.0f;
 	float fixed = 1.0f;
+	/// Two pictures are of two scenes when less than `scene` of them is found again both ways, and
+	/// less than `sceneFall` of what usually is (see PSMatched, PSJudge). Measured: 0 to 0.49 on
+	/// changes of scene, never under 0.94 otherwise, a fast turn and a blurred one included; 0.51 to
+	/// 0.57 all the time under a storm of sparks.
+	float scene = 0.6f;
+	float sceneFall = 0.6f;
 	float fixedAlike = 0.55f;
 	float fixedAlikeHigh = 0.85f;
 	float fixedDetail = 0.02f;
@@ -76,7 +87,8 @@ Tuning LoadTuning()
 		{ "plain", &tuning.plain },       { "fixed", &tuning.fixed },       { "fixedAlike", &tuning.fixedAlike },
 		{ "nearFirst", &tuning.nearFirst },
 		{ "fixedAlikeHigh", &tuning.fixedAlikeHigh }, { "fixedDetail", &tuning.fixedDetail }, { "fixedRise", &tuning.fixedRise },
-		{ "again", &tuning.again },       { "beyond", &tuning.beyond },
+		{ "again", &tuning.again },       { "beyond", &tuning.beyond },   { "scene", &tuning.scene },
+		{ "sceneFall", &tuning.sceneFall },
 	};
 	std::string rest = text;
 	while(!rest.empty())
@@ -140,6 +152,8 @@ bool FrameGenerator::Init(ID3D11Device *device, ID3D11DeviceContext *context)
 	};
 	const PixelShader shaders[] = {
 		{ framegen::PSSeen, std::addressof(psSeen_) },
+		{ framegen::PSMatched, std::addressof(psMatched_) },
+		{ framegen::PSJudge, std::addressof(psJudge_) },
 		{ framegen::PSRank, std::addressof(psRank_) },
 		{ framegen::PSDetail, std::addressof(psDetail_) },
 		{ framegen::PSFixed, std::addressof(psFixed_) },
@@ -188,6 +202,8 @@ void FrameGenerator::Release()
 {
 	vertexShader_.reset();
 	psSeen_.reset();
+	psMatched_.reset();
+	psJudge_.reset();
 	psRank_.reset();
 	psDetail_.reset();
 	psFixed_.reset();
@@ -216,6 +232,9 @@ void FrameGenerator::ReleaseSurfaces()
 		land_[i] = {};
 		fixed_[i] = {};
 	}
+	matched_ = {};
+	scene_[0] = scene_[1] = {};
+	sceneKnown_ = false;
 	vectors_ = {};
 	detail_ = {};
 	fixedKnown_ = false;
@@ -225,28 +244,31 @@ void FrameGenerator::ReleaseSurfaces()
 void FrameGenerator::Reset()
 {
 	open_ = false;
-	// (what was fixed on the screen is not known across a pause or another kind of picture)
-	fixedKnown_ = false;
+	// (what was fixed on the screen is not known across a pause or another kind of picture, nor how
+	// much of two pictures is usually found again)
+	fixedKnown_ = sceneKnown_ = false;
 	// (what Begin was given may be freed meanwhile, the estimator's surfaces included)
 	field_ = {};
 	previous_ = current_ = nullptr;
 }
 
-bool FrameGenerator::CreateSurface(Surface &surface, int width, int height, DXGI_FORMAT format, bool compute)
+bool FrameGenerator::CreateSurface(Surface &surface, int width, int height, DXGI_FORMAT format, bool compute, bool mips)
 {
 	surface = {};
 	D3D11_TEXTURE2D_DESC desc{};
 	desc.Width = static_cast<UINT>(width);
 	desc.Height = static_cast<UINT>(height);
-	desc.MipLevels = 1;
+	desc.MipLevels = mips ? 0 : 1;
 	desc.ArraySize = 1;
+	desc.MiscFlags = mips ? D3D11_RESOURCE_MISC_GENERATE_MIPS : 0;
 	desc.Format = format;
 	desc.SampleDesc.Count = 1;
 	desc.Usage = D3D11_USAGE_DEFAULT;
 	desc.BindFlags = (compute ? D3D11_BIND_UNORDERED_ACCESS : D3D11_BIND_RENDER_TARGET) | D3D11_BIND_SHADER_RESOURCE;
+	const CD3D11_RENDER_TARGET_VIEW_DESC whole(D3D11_RTV_DIMENSION_TEXTURE2D, format, 0);
 	if(FAILED(device_->CreateTexture2D(&desc, nullptr, &surface.texture))
 			|| FAILED(compute ? device_->CreateUnorderedAccessView(surface.texture.get(), nullptr, &surface.writable)
-									: device_->CreateRenderTargetView(surface.texture.get(), nullptr, &surface.view))
+									: device_->CreateRenderTargetView(surface.texture.get(), &whole, &surface.view))
 			|| FAILED(device_->CreateShaderResourceView(surface.texture.get(), nullptr, &surface.resource)))
 	{
 		surface = {};
@@ -266,6 +288,8 @@ bool FrameGenerator::EnsureSurfaces(int width, int height)
 		return false;
 	ReleaseSurfaces();
 	bool ok = CreateSurface(vectors_, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT)
+			&& CreateSurface(matched_, kMatchedWidth, kMatchedHeight, DXGI_FORMAT_R16G16_FLOAT, false, true)
+			&& CreateSurface(scene_[0], 1, 1, DXGI_FORMAT_R16G16B16A16_FLOAT) && CreateSurface(scene_[1], 1, 1, DXGI_FORMAT_R16G16B16A16_FLOAT)
 			&& CreateSurface(detail_, width * 2, height * 2, DXGI_FORMAT_R16G16_FLOAT)
 			&& CreateSurface(fixed_[0], width * 2, height * 2, DXGI_FORMAT_R8_UNORM)
 			&& CreateSurface(fixed_[1], width * 2, height * 2, DXGI_FORMAT_R8_UNORM);
@@ -305,6 +329,7 @@ void FrameGenerator::SetConstants(float t, bool current, float share)
 	constants.args2[0] = current ? 1.0f : 0.0f;
 	constants.args2[1] = static_cast<float>(debugView_);
 	constants.args2[2] = tuning.square;
+	constants.args2[3] = tuning.scene;
 	constants.args3[0] = tuning.agreeLow;
 	constants.args3[1] = tuning.agreeHigh;
 	constants.args3[2] = tuning.cubic;
@@ -320,6 +345,7 @@ void FrameGenerator::SetConstants(float t, bool current, float share)
 	constants.args4[0] = tuning.edgeHigh;
 	constants.args4[1] = tuning.plain;
 	constants.args4[2] = tuning.nearFirst;
+	constants.args4[3] = tuning.sceneFall;
 	D3D11_MAPPED_SUBRESOURCE mapped{};
 	if(SUCCEEDED(context_->Map(constants_.get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped)))
 	{
@@ -333,7 +359,7 @@ void FrameGenerator::BindResources(const Surface *writing, bool computeStage)
 	const auto readable = [writing](const Surface &surface) -> ID3D11ShaderResourceView * {
 		return &surface == writing ? nullptr : surface.resource.get();
 	};
-	ID3D11ShaderResourceView *resources[19] = {
+	ID3D11ShaderResourceView *resources[21] = {
 		field_.flow,
 		field_.flowPrevious,
 		field_.lumaCurrent,
@@ -353,11 +379,13 @@ void FrameGenerator::BindResources(const Surface *writing, bool computeStage)
 		readable(fixed_[fixedNow_ ^ 1]),
 		readable(rank_[0]),
 		readable(rank_[1]),
+		readable(matched_),
+		readable(scene_[sceneNow_]),
 	};
 	if(computeStage)
-		context_->CSSetShaderResources(0, 19, resources);
+		context_->CSSetShaderResources(0, 21, resources);
 	else
-		context_->PSSetShaderResources(0, 19, resources);
+		context_->PSSetShaderResources(0, 21, resources);
 }
 
 void FrameGenerator::Pass(ID3D11PixelShader *shader, const Surface *writing, ID3D11RenderTargetView *target, int targetWidth, int targetHeight,
@@ -365,11 +393,11 @@ void FrameGenerator::Pass(ID3D11PixelShader *shader, const Surface *writing, ID3
 {
 	if(PassTimer *timer = PassTimer::Get(device_, context_))
 		timer->Mark(shader == psCompose_.get() ? "generate: compose" : shader == psMerge_.get() ? "generate: merge" : shader == psDetail_.get() ? "begin: detail"
-				: shader == psFixed_.get() ? "begin: fixed" : shader == psSeen_.get() ? "begin: seen" : "begin: rank");
+				: shader == psFixed_.get() ? "begin: fixed" : shader == psSeen_.get() || shader == psMatched_.get() || shader == psJudge_.get() ? "begin: seen" : "begin: rank");
 	SetConstants(t, current, 0.0f);
 	// A surface is never read and written at the same time.
-	ID3D11ShaderResourceView *none[19] = {};
-	context_->PSSetShaderResources(0, 19, none);
+	ID3D11ShaderResourceView *none[21] = {};
+	context_->PSSetShaderResources(0, 21, none);
 	context_->OMSetRenderTargets(1, &target, nullptr);
 	const D3D11_VIEWPORT viewport{ 0.0f, 0.0f, static_cast<float>(targetWidth), static_cast<float>(targetHeight), 0.0f, 1.0f };
 	context_->RSSetViewports(1, &viewport);
@@ -386,7 +414,7 @@ void FrameGenerator::Pass(ID3D11PixelShader *shader, const Surface *writing, ID3
 	context_->PSSetSamplers(0, 2, samplers);
 	BindResources(writing, false);
 	context_->Draw(3, 0);
-	context_->PSSetShaderResources(0, 19, none);
+	context_->PSSetShaderResources(0, 21, none);
 	ID3D11RenderTargetView *noTarget = nullptr;
 	context_->OMSetRenderTargets(1, &noTarget, nullptr);
 }
@@ -399,8 +427,8 @@ void FrameGenerator::Place(bool current, float share, bool hiding, const Surface
 	// A surface is never read and written at the same time.
 	ID3D11RenderTargetView *noTarget = nullptr;
 	context_->OMSetRenderTargets(1, &noTarget, nullptr);
-	ID3D11ShaderResourceView *none[19] = {};
-	context_->CSSetShaderResources(0, 19, none);
+	ID3D11ShaderResourceView *none[21] = {};
+	context_->CSSetShaderResources(0, 21, none);
 	if(hiding)
 	{
 		const float nothing[4] = { 0, 0, 0, 0 };
@@ -420,7 +448,7 @@ void FrameGenerator::Place(bool current, float share, bool hiding, const Surface
 	context_->Dispatch((static_cast<UINT>(fieldWidth_) + 7) / 8, (static_cast<UINT>(fieldHeight_) + 7) / 8, 1);
 	ID3D11UnorderedAccessView *noWrites[2] = {};
 	context_->CSSetUnorderedAccessViews(0, 2, noWrites, nullptr);
-	context_->CSSetShaderResources(0, 19, none);
+	context_->CSSetShaderResources(0, 21, none);
 	context_->CSSetShader(nullptr, nullptr, 0);
 }
 
@@ -460,6 +488,16 @@ bool FrameGenerator::Begin(const MotionEstimator::Field &field, ID3D11ShaderReso
 	// which points both show, and which ones cover something the other showed.
 	Pass(psSeen_.get(), &seen_[0], seen_[0].view.get(), fieldWidth_, fieldHeight_, 0.0f, false);
 	Pass(psSeen_.get(), &seen_[1], seen_[1].view.get(), fieldWidth_, fieldHeight_, 0.0f, true);
+	Pass(psMatched_.get(), &matched_, matched_.view.get(), matched_.width, matched_.height, 0.0f);
+	context_->GenerateMips(matched_.resource.get());
+	if(!sceneKnown_)
+	{
+		const float nothing[4] = { 0, 0, 0, 0 };
+		context_->ClearRenderTargetView(scene_[sceneNow_].view.get(), nothing);
+		sceneKnown_ = true;
+	}
+	Pass(psJudge_.get(), &scene_[sceneNow_ ^ 1], scene_[sceneNow_ ^ 1].view.get(), 1, 1, 0.0f);
+	sceneNow_ ^= 1;
 	// (a point of the previous picture is at p - f in the current one; one of the current picture was at p + f)
 	Place(false, -1.0f, true, hides_[1]);
 	Place(true, 1.0f, true, hides_[0]);
@@ -469,15 +507,22 @@ bool FrameGenerator::Begin(const MotionEstimator::Field &field, ID3D11ShaderReso
 	return true;
 }
 
-bool FrameGenerator::Generate(float t, ID3D11RenderTargetView *target)
+ID3D11ShaderResourceView *FrameGenerator::Motion(float t)
 {
-	if(!open_ || !target || t <= 0.0f || t > kFurthest)
-		return false;
+	if(!open_ || t <= 0.0f || t > kFurthest)
+		return nullptr;
 	// Every point of both pictures where it is at this instant, then what each
-	// texel of the in-between picture shows, then the picture.
+	// texel of the in-between picture shows.
 	Place(false, -t, false, land_[0]);
 	Place(true, 1.0f - t, false, land_[1]);
 	Pass(psMerge_.get(), &vectors_, vectors_.view.get(), fieldWidth_, fieldHeight_, t);
+	return vectors_.resource.get();
+}
+
+bool FrameGenerator::Generate(float t, ID3D11RenderTargetView *target)
+{
+	if(!target || !Motion(t))
+		return false;
 	Pass(psCompose_.get(), nullptr, target, outWidth_, outHeight_, t);
 	for(int again = static_cast<int>(GetTuning().again); again > 0; again--)
 		Pass(psCompose_.get(), nullptr, target, outWidth_, outHeight_, t);

@@ -3,9 +3,9 @@ cbuffer FrameGenParams : register(b0)
 	float4 fieldSize; // xy: size of the motion field in texels, zw: 1 / size
 	float4 outSize;   // same for the picture produced
 	float4 args;      // x: t, y: 1 - t, z: (placing texels) share of its motion a texel is moved by, w: leftover that tells a change of scene
-	float4 args2;     // x: 1 for the current picture's grid, 0 for the previous one's, y: debug view, z: half size of the square a texel covers, w: unused
+	float4 args2;     // x: 1 for the current picture's grid, 0 for the previous one's, y: debug view, z: half size of the square a texel covers, w: under what share of the two pictures found again both ways they may be of two scenes (PSJudge)
 	float4 args3;     // x: agreeLow, y: agreeHigh, z: cubic, w: edgeLow (for PSFixed: xy: how alike the two patterns must be, z: how strong a detail, w: what a pixel gains per interval)
-	float4 args4;     // x: edgeHigh, y: what to show where nothing can be believed (0: the middle of the three readings, 1: the plain mix), z: 1 when, of two things nothing tells apart, the one that moves most is in front, w: unused
+	float4 args4;     // x: edgeHigh, y: what to show where nothing can be believed (0: the middle of the three readings, 1: the plain mix), z: 1 when, of two things nothing tells apart, the one that moves most is in front, w: and under which part of what that share was before
 };
 
 // Both fields hold the same thing, the motion from the current picture towards
@@ -14,7 +14,7 @@ cbuffer FrameGenParams : register(b0)
 // for the points of the previous picture (a point at p will be at p - f).
 Texture2D texFlow : register(t0);
 Texture2D texFlowPrev : register(t1);
-Texture2D texLumaCur : register(t2);   // luma of the two pictures at the size of the field (not read by these passes)
+Texture2D texLumaCur : register(t2);   // luma of the two pictures at the size of the field
 Texture2D texLumaPrev : register(t3);
 Texture2D texPrev : register(t4);     // the previous picture as shown
 Texture2D texCur : register(t5);      // the current one
@@ -31,6 +31,8 @@ Texture2D texDetail : register(t15);   // at the same size: what each pixel stan
 Texture2D texFixedBefore : register(t16); // texFixed one interval earlier
 Texture2D texRankPrev : register(t17); // per texel of the previous picture: how far in front it is drawn (see PSRank)
 Texture2D texRankCur : register(t18);  // the same for the current picture
+Texture2D texMatched : register(t19);    // its smallest mip: how much of the two pictures is found again both ways (see PSMatched)
+Texture2D texScene : register(t20);      // one texel: are the two pictures of one scene (see PSJudge)
 SamplerState sampLinear : register(s0);
 SamplerState sampPoint : register(s1);
 
@@ -109,6 +111,43 @@ float4 PSSeen(VSOut i) : SV_Target
 		apart = min(apart, Apart(g, f));
 	}
 	return float4(1.0 - apart, 0.0, 0.0, 1.0);
+}
+
+// ------------------------------------------------------------------------
+// Another scene, or the same one a moment later? The mean difference the motion leaves does not
+// always tell: two views of one place have the same colours, and something alike is found for
+// everything. But not twice the same: what a point of the one finds in the other seldom finds it
+// back. x: this place is found again both ways, y: it counts (what leaves the picture does not, nor
+// what is black in both: the bars of a film are found again whatever is shown between them). Where the
+// motion leaves too much, nothing is found.
+static const float2 kMatchedSize = float2(128.0, 64.0); // (see kMatchedWidth in FrameGen.cpp)
+
+float4 PSMatched(VSOut i) : SV_Target
+{
+	if(texChange.SampleLevel(sampPoint, float2(0.5, 0.5), 16.0).r > args.w)
+		return float4(0.0, 1.0, 0.0, 1.0);
+	float2 found = 0.0;
+	[unroll]
+	for(int k = 0; k < 4; k++)
+	{
+		float2 p = i.uv + float2((k & 1) ? 0.25 : -0.25, (k & 2) ? 0.25 : -0.25) / kMatchedSize;
+		float shown = max(texLumaPrev.SampleLevel(sampPoint, p, 0).r, texLumaCur.SampleLevel(sampPoint, p, 0).r) > 0.02 ? 0.125 : 0.0;
+		float4 a = texSeenPrev.SampleLevel(sampPoint, p, 0), b = texSeenCur.SampleLevel(sampPoint, p, 0);
+		found += float2(a.x >= 0.5 ? 1.0 : 0.0, 1.0) * (a.y > 0.5 ? 0.0 : shown) + float2(b.x >= 0.5 ? 1.0 : 0.0, 1.0) * (b.y > 0.5 ? 0.0 : shown);
+	}
+	return float4(found, 0.0, 1.0);
+}
+
+// The answer, for the whole picture. x: 1 when the two are of one scene, y: what that share usually is
+// by now, z: what it is this time. Rain, a storm of sparks, a fire all over the screen find little
+// again either, picture after picture: a change of scene is a sudden fall.
+float4 PSJudge(VSOut i) : SV_Target
+{
+	float2 matched = texMatched.SampleLevel(sampPoint, float2(0.5, 0.5), 16.0).xy;
+	float now = matched.y > 1.0e-4 ? matched.x / matched.y : 1.0; // (a black screen: nothing to tell)
+	float usual = texScene.Load(int3(0, 0, 0)).y; // (0: not known)
+	bool another = now < args2.w && (usual <= 0.0 || now < usual * args4.w);
+	return float4(another ? 0.0 : 1.0, max(usual > 0.0 ? lerp(usual, now, 0.5) : now, 1.0e-3), now, 1.0);
 }
 
 // ------------------------------------------------------------------------
@@ -413,10 +452,10 @@ float4 PSCompose(VSOut i) : SV_Target
 	float tw = saturate(t);
 	float uw = beyond ? 1.0e-3 : u;
 
-	// Two pictures that have nothing in common: no in-between, the nearer one. (alpha: nothing
-	// sure about it, see the end of this pass)
-	float left = texChange.SampleLevel(sampPoint, float2(0.5, 0.5), 16.0).r;
-	if(left > args.w)
+	// Two pictures that have nothing in common: no in-between, the nearer one. (alpha: how sure of
+	// itself each pixel is, see the end of this pass: nothing here says anything of what a network
+	// made of them)
+	if(texScene.Load(int3(0, 0, 0)).x < 0.5)
 	{
 		if(t < 0.5)
 			return float4(texPrev.SampleLevel(sampPoint, i.uv, 0).rgb, 0.0);
@@ -524,7 +563,7 @@ float4 PSCompose(VSOut i) : SV_Target
 	float3 middle = max(min(a, b), min(max(a, b), plain));
 	if(!inA || !inB)
 		middle = color;
-	color = lerp(color, args4.y > 0.5 ? plain : middle, lost);
+	color = lerp(color, args4.y > 1.5 ? lerp(a, b, tw) : args4.y > 0.5 ? plain : middle, lost);
 	// Both readings were of fixed things: nothing of what moves is known here.
 	color = lerp(color, plain, fixedA * fixedB);
 	// And what is fixed at this very place is shown as it is.
@@ -546,10 +585,10 @@ float4 PSCompose(VSOut i) : SV_Target
 	}
 	if(args2.y > 0.5)
 		return float4(Hue(f, 16.0), 1.0);
-	// (alpha: how sure this is, for whoever has another making of this instant to compare with, see
-	// PSJoin of video.hlsl. Sure where both pictures show this point, the same thing along its
-	// motion, and where each one's own motion says so too.)
-	float sure = agree * min(okA, okB) * (1.0 - saturate(abs(side)));
-	sure = max(sure, fixedHere);
-	return float4(saturate(color), sure);
+	// (Sure where both pictures show this point, the same thing along its motion, and where each one's
+	// own motion says so too, or where only one shows it and that one's says so, as long as what was
+	// read there was believed; and of what is fixed: see PSCalm of guide.hlsl.)
+	float sure = lerp(agree * min(okA, okB), side < 0.0 ? okA : okB, saturate(abs(side)));
+	float believed = max(uw > 0.0 ? wa / uw : 0.0, tw > 0.0 ? wb / tw : 0.0);
+	return float4(saturate(color), max(sure * saturate(believed * 4.0), fixedHere));
 }

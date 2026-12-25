@@ -64,10 +64,19 @@ public:
 			int height);
 	/// The picture at instant t into target, of the size given to Begin. Between the
 	/// two (0 < t < 1), or beyond the current one (1 < t <= kFurthest): every point is
-	/// then carried on along its motion, as if it went on moving as it did. The target's alpha
-	/// says how sure of itself each pixel is, for whoever has another making of that instant.
+	/// then carried on along its motion, as if it went on moving as it did.
 	bool Generate(float t, ID3D11RenderTargetView *target);
 	static constexpr float kFurthest = 3.0f;
+	/// The motion of each place of that picture alone, for whoever has another way of making it
+	/// (see PictureGuide): from the current picture towards the previous one, in texels of the
+	/// field. nullptr: none. Good until the next call.
+	ID3D11ShaderResourceView *Motion(float t);
+	/// The one the last picture was made with.
+	ID3D11ShaderResourceView *LastMotion() const { return vectors_.resource.get(); }
+	/// One texel, x: 1 when the two pictures are of one scene, 0 when they are not (see PSJudge).
+	ID3D11ShaderResourceView *Scene() const { return scene_[sceneNow_].resource.get(); }
+	int FieldWidth() const { return fieldWidth_; }
+	int FieldHeight() const { return fieldHeight_; }
 	/// Development aid (DISTALINK_FG="beyond=1"): pictures beyond the current one wanted in a series.
 	static bool TestBeyond();
 	/// Once per stream picture, after the last Generate (or instead of any).
@@ -101,7 +110,8 @@ private:
 		float args4[4];
 	};
 
-	bool CreateSurface(Surface &surface, int width, int height, DXGI_FORMAT format, bool compute = false);
+	/// mips: with its smaller copies, down to one texel (not with compute).
+	bool CreateSurface(Surface &surface, int width, int height, DXGI_FORMAT format, bool compute = false, bool mips = false);
 	bool EnsureSurfaces(int width, int height);
 	void ReleaseSurfaces();
 	void SetConstants(float t, bool current, float share);
@@ -120,6 +130,8 @@ private:
 
 	wil::com_ptr<ID3D11VertexShader> vertexShader_;
 	wil::com_ptr<ID3D11PixelShader> psSeen_;
+	wil::com_ptr<ID3D11PixelShader> psMatched_;
+	wil::com_ptr<ID3D11PixelShader> psJudge_;
 	wil::com_ptr<ID3D11PixelShader> psRank_;
 	wil::com_ptr<ID3D11PixelShader> psDetail_;
 	wil::com_ptr<ID3D11PixelShader> psFixed_;
@@ -139,6 +151,10 @@ private:
 	Surface hides_[2];     // is something the other picture shows behind it?
 	Surface rank_[2];      // how far in front it is drawn, from the two
 	Surface land_[2];      // what lands on each texel of the in-between picture, from that picture (see CSPlace)
+	Surface matched_;      // how much of the two is found again both ways: its smallest mip, for the whole picture
+	Surface scene_[2];     // are they of one scene: this interval's answer and the one before, in turn
+	int sceneNow_ = 0;
+	bool sceneKnown_ = false;
 	Surface vectors_;      // the in-between picture's motion, from the two
 	// What is fixed on the screen (see PSFixed), at twice the field's size:
 	Surface detail_;       // what each pixel stands out by in the two pictures

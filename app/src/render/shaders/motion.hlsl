@@ -11,6 +11,10 @@ Texture2D tex0 : register(t0);
 Texture2D tex1 : register(t1);
 Texture2D tex2 : register(t2);
 Texture2D tex3 : register(t3);
+// (the search only) What colour this picture and the other one have, apart from how bright they are,
+// a little blurred. Two things as bright as each other are told apart by it: a grey leg from grass.
+Texture2D texTint : register(t4);
+Texture2D texTintOther : register(t5);
 SamplerState sampLinear : register(s0);
 SamplerState sampPoint : register(s1);
 
@@ -33,6 +37,25 @@ float4 PSLuma(VSOut i) : SV_Target
 {
 	float3 c = tex0.SampleLevel(sampLinear, i.uv, 0).rgb;
 	return float4(dot(c, float3(0.2126, 0.7152, 0.0722)), 0, 0, 1);
+}
+
+// tex0: the picture, or the level above. Blue and red as they stand out from the luma.
+float4 PSTint(VSOut i) : SV_Target
+{
+	float2 o = size0.zw * 0.75;
+	float3 c = 0.25 * (tex0.SampleLevel(sampLinear, i.uv + float2(-o.x, -o.y), 0).rgb + tex0.SampleLevel(sampLinear, i.uv + float2(o.x, -o.y), 0).rgb
+			+ tex0.SampleLevel(sampLinear, i.uv + float2(-o.x, o.y), 0).rgb + tex0.SampleLevel(sampLinear, i.uv + float2(o.x, o.y), 0).rgb);
+	if(args.x > 0.5)
+		return float4(c.xy, 0, 1);
+	float y = dot(c, float3(0.2126, 0.7152, 0.0722));
+	return float4(0.5 + 0.5 * float2(c.b - y, c.r - y), 0, 1);
+}
+
+// How far the other picture's colour at a place is from this one's here. args3.w: what it weighs.
+float TintApart(float2 here, float2 uv)
+{
+	float2 d = abs(here - texTintOther.SampleLevel(sampLinear, uv, 0).xy);
+	return args3.w * (d.x + d.y);
 }
 
 // tex0: luma of the level above (twice the size). Four bilinear fetches make
@@ -203,6 +226,7 @@ float4 PSSolve(VSOut i) : SV_Target
 struct Nine
 {
 	float3 a, b, c;
+	float2 tint;
 };
 
 Nine Around(float2 uv)
@@ -212,6 +236,7 @@ Nine Around(float2 uv)
 	n.a = float3(tex0.SampleLevel(sampPoint, uv + float2(-o.x, -o.y), 0).r, tex0.SampleLevel(sampPoint, uv + float2(0, -o.y), 0).r, tex0.SampleLevel(sampPoint, uv + float2(o.x, -o.y), 0).r);
 	n.b = float3(tex0.SampleLevel(sampPoint, uv + float2(-o.x, 0), 0).r, tex0.SampleLevel(sampPoint, uv, 0).r, tex0.SampleLevel(sampPoint, uv + float2(o.x, 0), 0).r);
 	n.c = float3(tex0.SampleLevel(sampPoint, uv + float2(-o.x, o.y), 0).r, tex0.SampleLevel(sampPoint, uv + float2(0, o.y), 0).r, tex0.SampleLevel(sampPoint, uv + float2(o.x, o.y), 0).r);
+	n.tint = texTint.SampleLevel(sampPoint, uv, 0).xy;
 	return n;
 }
 
@@ -237,7 +262,7 @@ float Cost(Nine here, float2 uv, float2 v)
 	float3 r2 = lerp(float3(bl.w, bl.z, br.w), float3(bl.z, br.w, br.z), f.x);
 	float3 r3 = lerp(float3(bl.x, bl.y, br.x), float3(bl.y, br.x, br.y), f.x);
 	float3 sum = abs(here.a - lerp(r0, r1, f.y)) + abs(here.b - lerp(r1, r2, f.y)) + abs(here.c - lerp(r2, r3, f.y));
-	return dot(sum, float3(1.0, 1.0, 1.0)) / 9.0;
+	return dot(sum, float3(1.0, 1.0, 1.0)) / 9.0 + TintApart(here.tint, pos * size0.zw);
 }
 
 float Hash(float2 p, float seed)
@@ -378,6 +403,7 @@ struct Five
 {
 	float e;
 	float4 next;
+	float2 tint;
 };
 
 Five Next(float2 uv)
@@ -387,6 +413,7 @@ Five Next(float2 uv)
 	n.e = tex0.SampleLevel(sampPoint, uv, 0).r;
 	n.next = float4(tex0.SampleLevel(sampPoint, uv + float2(o.x, 0), 0).r, tex0.SampleLevel(sampPoint, uv - float2(o.x, 0), 0).r,
 			tex0.SampleLevel(sampPoint, uv + float2(0, o.y), 0).r, tex0.SampleLevel(sampPoint, uv - float2(0, o.y), 0).r);
+	n.tint = texTint.SampleLevel(sampPoint, uv, 0).xy;
 	return n;
 }
 
@@ -406,7 +433,17 @@ float2 Worth(Five here, float2 uv, float2 f)
 	// (one of the four texels around the place it lands on moves the same way)
 	float4 x = tex1.GatherRed(sampPoint, land), y = tex1.GatherGreen(sampPoint, land);
 	float apart = min(min(Apart(float2(x.x, y.x), f), Apart(float2(x.y, y.y), f)), min(Apart(float2(x.z, y.z), f), Apart(float2(x.w, y.w), f)));
-	return float2(m / 6.0, apart);
+	return float2(m / 6.0 + TintApart(here.tint, land), apart);
+}
+
+// The other field's disagreement alone.
+float Worth(float e, float2 uv, float2 f)
+{
+	float2 land = uv + args.x * f * size0.zw;
+	if(any(land < 0.0) || any(land > 1.0))
+		return 1.0;
+	float4 x = tex1.GatherRed(sampPoint, land), y = tex1.GatherGreen(sampPoint, land);
+	return min(min(Apart(float2(x.x, y.x), f), Apart(float2(x.y, y.y), f)), min(Apart(float2(x.z, y.z), f), Apart(float2(x.w, y.w), f)));
 }
 
 // tex3: this field. Marks each texel: z the difference left along its motion,
@@ -465,7 +502,8 @@ float4 PSAgree(VSOut i) : SV_Target
 				worth = bestWorth;
 			else
 				worth = Worth(here, i.uv, n.xy);
-			float alike = abs(tex0.SampleLevel(sampPoint, q, 0).r - here.e);
+			float2 tint = abs(texTint.SampleLevel(sampPoint, q, 0).xy - here.tint);
+			float alike = abs(tex0.SampleLevel(sampPoint, q, 0).r - here.e) + args3.w * (tint.x + tint.y);
 			// (a motion taken from a texel whose own point the other picture does not show is worth less)
 			float cost = worth.x * (1.0 - 0.75 * worth.y) + args.y * worth.y + args.z * alike + 0.25 * args.y * n.w;
 			if(cost < best)
@@ -478,6 +516,53 @@ float4 PSAgree(VSOut i) : SV_Target
 	}
 	// (z: the difference left, w: 1 where it moves, as the field has them)
 	return float4(bestV, bestWorth.x, any(bestV != 0.0) ? 1.0 : 0.0);
+}
+
+// tex3: this field. What is about to leave the picture, or has just come into it, is nowhere in the
+// other one: whatever was found for it is a chance likeness. When the nearest place further inside
+// whose motion both pictures confirm goes out of the picture from here, this one goes with it,
+// and as much faster as it gets faster on the way there (the sides of a view that turns do).
+// args.y: how far inside is looked (texels).
+float4 PSBorder(VSOut i) : SV_Target
+{
+	float4 own = tex3.SampleLevel(sampPoint, i.uv, 0);
+	float2 at = i.uv * size0.xy, other = size0.xy - at;
+	[branch]
+	if(min(min(at.x, at.y), min(other.x, other.y)) > args.y)
+		return own;
+	[branch]
+	if(Worth(Next(i.uv), i.uv, own.xy).y < 0.3)
+		return own;
+	static const float steps[8] = { 1.0, 3.0, 6.0, 10.0, 16.0, 26.0, 42.0, 64.0 };
+	static const float2 inward[4] = { float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1) };
+	float nearest = 1.0e6;
+	float2 found = own.xy;
+	[loop]
+	for(int k = 0; k < 4; k++)
+	{
+		float edge = k == 0 ? at.x : k == 1 ? other.x : k == 2 ? at.y : other.y;
+		if(edge > args.y)
+			continue;
+		[loop]
+		for(int n = 0; n < 8 && steps[n] < nearest; n++)
+		{
+			float2 q = i.uv + inward[k] * steps[n] * size0.zw;
+			float2 g = tex3.SampleLevel(sampPoint, q, 0).xy;
+			if(Worth(tex0.SampleLevel(sampPoint, q, 0).r, q, g) > 0.3)
+				continue;
+			float2 further = q + inward[k] * 16.0 * size0.zw, g2 = tex3.SampleLevel(sampPoint, further, 0).xy;
+			if(length(g - g2) < 0.2 * length(g) && Worth(tex0.SampleLevel(sampPoint, further, 0).r, further, g2) < 0.3)
+				g += clamp((g - g2) * steps[n] / 16.0, -0.35 * length(g), 0.35 * length(g));
+			float2 land = i.uv + args.x * g * size0.zw;
+			if(any(land < 0.0) || any(land > 1.0))
+			{
+				nearest = steps[n];
+				found = g;
+			}
+			break;
+		}
+	}
+	return float4(found, own.z, any(found != 0.0) ? 1.0 : 0.0);
 }
 
 #define SORT2(a, b) { float2 lo = min(a, b); b = max(a, b); a = lo; }

@@ -280,7 +280,7 @@ void Renderer::ReadRefreshes(const RenderConfig &config)
 /// How long before a refresh its picture has to be handed over to be shown at that one.
 double Renderer::RefreshLeadUs() const
 {
-	return std::clamp(std::max(fgPictureTimer_.ms * 1300.0, MadePictureMs() * 1050.0), 150.0, 14000.0) + fgGuardUs_ + (fgComposed_ ? fgPeriodUs_ : 0.0);
+	return std::clamp(std::max(fgPictureMs_ * 1300.0, MadePictureMs() * 1050.0), 150.0, 14000.0) + fgGuardUs_ + (fgComposed_ ? fgPeriodUs_ : 0.0);
 }
 
 /// Gives its picture to every refresh that has to have it before untilUs, and to those further
@@ -302,8 +302,9 @@ void Renderer::ServeRefreshes(int64_t untilUs)
 			std::lock_guard d3d(device_->Lock());
 			ReadRefreshes(config);
 			PollGpu(fgPictureTimer_);
-			if(vfgInUse_ && vfgDetail_ && fgOwnMotion_)
-				vfgDetailMs_ = fgPictureTimer_.ms;
+			PollGpu(fgFinishedTimer_);
+			if(const double ms = PictureTimer().ms; ms > 0.0)
+				fgPictureMs_ = ms;
 		}
 		const int64_t now = NowUs();
 		if(now < fgFullUntilUs_)
@@ -420,17 +421,19 @@ bool Renderer::ShowRefresh(double refreshUs)
 			// (NVIDIA's network first: Direct3D's timers see nothing of what it does)
 			const float phase = static_cast<float>(show.phase);
 			const bool network = show.kind == Kind::Between && AskNetwork(phase);
-			// (one in a few is timed: they all cost the same)
-			const bool timed = (fgTimed_++ & 7) == 0;
+			// (one in a few is timed: they all cost the same. All of them as long as nothing is known:
+			// it was begun on a guess.)
+			GpuTimer &pictureTimer = PictureTimer();
+			const bool timed = pictureTimer.ms <= 0.0 || (fgTimed_++ & 7) == 0;
 			if(timed)
-				BeginGpu(fgPictureTimer_);
+				BeginGpu(pictureTimer);
 			if(PassTimer *timer = PassTimer::Get(device_->Device(), device_->Context()))
 				timer->Begin();
 			drawn = MakePicture(phase, network) && DrawToWindow(fgPicture_);
 			if(PassTimer *timer = PassTimer::Get(device_->Device(), device_->Context()))
 				timer->End();
 			if(timed)
-				EndGpu(fgPictureTimer_);
+				EndGpu(pictureTimer);
 		}
 		// (the card starts on it now, whatever is still to be waited for)
 		device_->Context()->Flush();
@@ -537,10 +540,13 @@ void Renderer::JudgePace(const RenderConfig &config, double streamUs)
 	// The card's own account of its work for one picture of the game: nearly all the time there
 	// is for it, and it cannot keep up, whatever this thread sees of it.
 	// (NVIDIA's networks: what there is no time for was left out before that, see NetworkPlan)
-	const double cardUs = 1000.0 * (vfgInUse_ ? NetworkPlan::CostMs(NetworkCosts(), pictures, vfgDetail_, vfgSide_ != Side::Whole, config.frameGenBridge || config.frameGenCarry > 0.0)
+	const double cardUs = 1000.0 * (vfgInUse_ ? NetworkPlan::CostMs(NetworkCosts(), pictures, vfgDetail_, vfgSide_ != Side::Whole, MotionAnyway(config))
 			: upscaleGpuMs_ + fgMotionTimer_.ms + pictures * MadePictureMs());
 	const bool late = cardUs > gapUs * 0.92 || fgMissed_ > fgMissedBefore_;
 	fgMissedBefore_ = fgMissed_;
+	// (something was just begun to see what it takes: if that is too much, it is what goes)
+	if((finishing_ && fgOwnMotion_ && fgFinishedTimer_.ms <= 0.0) || (vfgInUse_ && vfgSide_ != Side::Whole && vfgFinestMs_ <= 0.0))
+		return;
 	fgLateCycles_ = late ? fgLateCycles_ + 1 : std::max(0, fgLateCycles_ - 2);
 	if(fgLateCycles_ <= kLateCycles || !config.frameGenAdapt)
 		return;
@@ -589,12 +595,12 @@ void Renderer::ReportRefreshes()
 		{
 			LogInfo("render", "Refreshes: NVIDIA's network takes {:.1f} ms for a picture, Distalink {:.1f} for its fine detail{} and {:.1f} for the motion of one of the game; "
 					"the finest network made the picture half-way for {:.0f} % of them{}",
-					vfg_.PictureMs(), vfgDetailMs_, vfgDetail_ ? "" : " (no time for it now)", vfgMotionMs_, vfgPairs_ > 0 ? 100.0 * static_cast<double>(vfgPairsHalfWay_) / static_cast<double>(vfgPairs_) : 0.0,
+					vfg_.PictureMs(), fgFinishedTimer_.ms, vfgDetail_ ? "" : " (no time for it now)", vfgMotionMs_, vfgPairs_ > 0 ? 100.0 * static_cast<double>(vfgPairsHalfWay_) / static_cast<double>(vfgPairs_) : 0.0,
 					vfgFinestMs_ > 0.0 ? std::format(", in {:.1f} ms", vfgFinestMs_) : std::string());
 			vfgPairs_ = vfgPairsHalfWay_ = 0;
 		}
 		else
-			LogInfo("render", "Refreshes: a picture made in between takes {:.1f} ms, the motion {:.1f} ms per picture of the stream", fgPictureTimer_.ms, fgMotionTimer_.ms);
+			LogInfo("render", "Refreshes: a picture made in between takes {:.1f} ms{}, the motion {:.1f} ms per picture of the stream", fgPictureMs_, finishing_ ? "" : " (made at once)", fgMotionTimer_.ms);
 	}
 	fgReported_ = now;
 	fgReportedMissed_ = fgMissed_;
