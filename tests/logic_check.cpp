@@ -6,6 +6,7 @@
 //  - the pacer that shows each picture at a refresh of the display chosen for it (render/DisplayPacer),
 //    alone, then with all that the renderer's thread does around it (pacing_rig.h);
 //  - what each refresh of the display shows with frame generation (render/MotionTimeline);
+//  - what the graphics card is given to do when NVIDIA's networks make the pictures (render/NetworkPlan);
 //  - the colour tables read from .cube files (render/ColorTable);
 //  - the watch kept on NVIDIA Reflex's wait, which must never hold the stream back (render/ReflexWatch).
 // Built on demand: cmake --build <build folder> --target psr_logic_check
@@ -16,6 +17,7 @@
 #include "render/ColorTable.h"
 #include "render/DisplayPacer.h"
 #include "render/MotionTimeline.h"
+#include "render/NetworkPlan.h"
 #include "render/RefreshClock.h"
 #include "render/ReflexWatch.h"
 
@@ -2301,6 +2303,81 @@ TimelineResult PlayTimeline(const TimelineRun &run)
 	return out;
 }
 
+// ------------------------------------------------------------------ what the graphics card is given to do
+
+void CheckNetworkPlan()
+{
+	using psr::NetworkPlan;
+	constexpr double kSixty = 1000.0 / 59.94, kThirty = 2.0 * kSixty;
+	NetworkPlan::Costs fast; // a card that has time for a good deal
+	fast.enlarging = 0.1;
+	fast.motion = 2.2;
+	fast.detail = 0.4;
+	fast.network = 2.5;
+	fast.finest = 12.0;
+	const auto after = [](const NetworkPlan::Costs &costs, double gapMs, double pictures, bool wanted) {
+		NetworkPlan plan;
+		for(int i = 0; i < 50; i++)
+			plan.Decide(costs, gapMs, pictures, wanted, false);
+		return plan;
+	};
+	Check(after(fast, kThirty, 3.0, true).Detail() && after(fast, kThirty, 3.0, true).HalfWay(), "network: a game at 30 has time for the picture half-way");
+	Check(!after(fast, kThirty, 3.0, false).HalfWay(), "network: a picture half-way nobody asked for");
+	Check(after(fast, kSixty, 1.0, true).Detail() && !after(fast, kSixty, 1.0, true).HalfWay(), "network: a game at 60 has no time for the picture half-way");
+	Check(after(fast, kThirty, 7.0, true).Detail() && !after(fast, kThirty, 7.0, true).HalfWay(), "network: x4 on a game at 30: the detail, not the picture half-way");
+	NetworkPlan::Costs faster = fast;
+	faster.finest = 7.0;
+	Check(after(faster, kSixty, 1.0, true).HalfWay(), "network: a faster card has the picture half-way at 60 too");
+	NetworkPlan::Costs slow = fast;
+	slow.motion = 7.5;
+	slow.detail = 1.6;
+	slow.network = 4.0;
+	slow.finest = 25.0;
+	Check(!after(slow, kSixty, 1.0, true).Detail() && !after(slow, kSixty, 1.0, true).HalfWay(), "network: a slow card is spared");
+	Check(after(slow, kThirty, 3.0, true).Detail(), "network: that card has time for the detail of a game at 30");
+	// ---- never measured: tried, then left out when it turns out too long, and not tried again
+	{
+		NetworkPlan plan;
+		NetworkPlan::Costs learned;
+		plan.Decide(learned, kThirty, 3.0, true, false);
+		Check(plan.Detail() && !plan.HalfWay(), "network: the finest one is not tried before the other has shown how fast the card is");
+		learned.network = 2.5;
+		plan.Decide(learned, kThirty, 3.0, true, false);
+		Check(plan.HalfWay(), "network: what was never measured is tried");
+		learned.finest = 28.0;
+		int used = 0;
+		for(int i = 0; i < 100; i++)
+		{
+			plan.Decide(learned, kThirty, 3.0, true, false);
+			used += plan.HalfWay() ? 1 : 0;
+		}
+		Check(used == 0, "network: what takes too long goes on");
+		learned = {};
+		learned.network = 9.0; // (four times that has no chance)
+		Check(!after(learned, kThirty, 1.0, true).HalfWay(), "network: the finest one is tried on a card that cannot have the time");
+	}
+	// ---- what things take varies: the choice does not change its mind all the time
+	{
+		Random random;
+		NetworkPlan plan;
+		int changes = 0;
+		bool before = false;
+		for(int i = 0; i < 3000; i++)
+		{
+			NetworkPlan::Costs now = fast;
+			now.finest = random.Around(16.9, 0.05); // right at the limit for a game at 30
+			plan.Decide(now, kThirty, 3.0, true, false);
+			changes += plan.HalfWay() != before ? 1 : 0;
+			before = plan.HalfWay();
+		}
+		Check(changes == 1, "network: the picture half-way comes and goes: " + std::to_string(changes) + " times");
+	}
+	// ---- no time at all, no picture at all between the two: nothing goes wrong
+	Check(!after(fast, 4.0, 0.0, true).HalfWay(), "network: no picture half-way when none goes between");
+	std::printf("  what the card is given to do: a game at 30 %.0f %% busy, at 60 %.0f %%\n", 100.0 * NetworkPlan::CostMs(fast, 3.0, true, true, false) / kThirty,
+			100.0 * NetworkPlan::CostMs(fast, 1.0, true, false, false) / kSixty);
+}
+
 void CheckTimeline()
 {
 	Random random;
@@ -2371,7 +2448,13 @@ void CheckTimeline()
 		busy.fromUs = 11.0e6; // (the trouble is over at 8.0, what had piled up by then nearly two seconds later)
 		play("a game at 30, the card busy until just now", busy, 0.6, 45.0, 117.0);
 		busy.busy = {};
-		play("...never busy, late pictures not filled in", busy, 0.4, 40.0, 119.0);
+		const TimelineResult light = play("...never busy, late pictures not filled in", busy, 0.4, 40.0, 119.0);
+		// (every picture of the game kept waiting for the one half-way: that much later, as even)
+		busy.carry = 0.0;
+		const TimelineResult plain = play("...nothing carried on", busy, 0.4, 48.0, 119.0);
+		busy.workUs = 5500.0 + 11500.0;
+		const TimelineResult halfWay = play("...and a picture half-way made first", busy, 0.4, 60.0, 119.0);
+		Check(plain.delayMs > light.delayMs && halfWay.delayMs < plain.delayMs + 13.0, "timeline: the picture half-way costs more than what it takes");
 	}
 	// ---- pictures lost on the way: the motion goes on over them
 	run.fresh = [](int) { return true; };
@@ -2806,6 +2889,8 @@ int main()
 		CheckPilingUp();
 		CheckDisplayPacing();
 		std::printf("Display pacing checks passed\n");
+		CheckNetworkPlan();
+		std::printf("Network plan checks passed\n");
 		CheckTimeline();
 		std::printf("Frame generation timeline checks passed\n");
 		CheckColorTables();

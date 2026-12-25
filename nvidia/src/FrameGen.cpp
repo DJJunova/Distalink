@@ -344,6 +344,16 @@ PsrNvFrameGen *Create(ID3D11Device *device, const wchar_t *folder, int width, in
 			&& generator->Good(libraries.SetImage(generator->effect, "DstImage0", &generator->result), "setting it up")
 			// (0: every picture is asked for by its instant)
 			&& generator->Good(libraries.SetU32(generator->effect, "FrameMultiplier", 0), "setting it up");
+	// The first pictures of a network take longer than all the others: they are made here, from
+	// nothing and for nobody, on the thread it is loaded on, rather than during the stream.
+	for(int i = 0; ok && i < 2; i++)
+	{
+		ok = generator->Good(libraries.SetImage(generator->effect, "SrcImage0", &generator->pictures[0]), "a first try")
+				&& generator->Good(libraries.SetImage(generator->effect, "SrcImage1", &generator->pictures[1]), "a first try")
+				&& generator->Good(libraries.SetU32(generator->effect, "ShotChange", 0), "a first try")
+				&& generator->Good(libraries.SetF32(generator->effect, "Timestep", 0.5f), "a first try")
+				&& generator->Good(libraries.Run(generator->effect, 0), "a first try");
+	}
 	if(!ok)
 	{
 		Destroy(generator);

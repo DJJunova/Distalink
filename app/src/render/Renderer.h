@@ -8,6 +8,7 @@
 #include "render/FrameGen.h"
 #include "render/MotionEstimator.h"
 #include "render/MotionTimeline.h"
+#include "render/NetworkPlan.h"
 #include "render/Reflex.h"
 #include "render/ReflexWatch.h"
 #include "render/RtxVideo.h"
@@ -416,6 +417,16 @@ private:
 	void ReadRefreshes(const RenderConfig &config);
 	double RefreshLeadUs() const;
 	double MadePictureMs() const;
+	// (the pictures made between two of the stream: RendererPictures.cpp)
+	bool WantNetwork(const RenderConfig &config, const Target &shown);
+	void PlanNetwork(const RenderConfig &config, double gapUs, double pictures);
+	NetworkPlan::Costs NetworkCosts() const;
+	bool GiveNetworkPair(const Target &shown, bool follows);
+	bool AskNetwork(float phase);
+	bool MakePicture(float phase, bool network);
+	bool ShrinkPicture(const Target &picture, Target &reduced);
+	void ReleaseNetworks();
+	void ReleaseNetworkPictures();
 	void ServeRefreshes(int64_t untilUs);
 	int64_t NextServeUs() const;
 	bool ShowRefresh(double refreshUs);
@@ -582,6 +593,8 @@ private:
 	wil::com_ptr<ID3D11PixelShader> psAround_;
 	wil::com_ptr<ID3D11PixelShader> psAroundBlur_;
 	wil::com_ptr<ID3D11PixelShader> psClean_;
+	wil::com_ptr<ID3D11PixelShader> psShrink_;
+	wil::com_ptr<ID3D11PixelShader> psJoin_;
 	wil::com_ptr<ID3D11SamplerState> samplerLinear_;
 	wil::com_ptr<ID3D11SamplerState> samplerPoint_;
 	wil::com_ptr<ID3D11RasterizerState> rasterizer_;
@@ -824,14 +837,42 @@ private:
 	bool fgOwnMotion_ = false; // Distalink's own generator is ready to go from the two of now
 	Target fgPrevious_;  // the previous picture of the stream, as it was shown
 	Target fgPicture_;   // the picture being generated
+	// NVIDIA's networks and Distalink's own generator together (see RendererPictures.cpp):
+	VideoFrameGen vfgFinest_;    // the finest network, for the one picture half-way between two
+	Target vfgBefore_;           // the two pictures of the pair, at the size the networks are given
+	Target vfgCurrent_;
+	Target vfgHalfWay_;          // the one half-way
+	Target vfgMade_;             // the last one the network made
+	const Target *vfgSource_ = nullptr; // which of the two the picture being made comes from
+	Target vfgFine_;             // the same instant by Distalink's own generator, at the full size
+	Target vfgNarrow_;           // (a picture brought down along one axis only)
+	enum class Side
+	{
+		Whole,  // the network was given the two pictures of the pair
+		None,   // there is one half-way, and it was given nothing yet
+		Before, // the previous picture and the one half-way
+		After   // the one half-way and the current picture
+	};
+	Side vfgSide_ = Side::Whole;
+	bool vfgKeeps_ = false;         // it still has the current picture from the pair before
+	bool vfgFinestFollows_ = false; // so does the finest one
+	NetworkPlan vfgPlan_;           // what there is time for
+	bool vfgDetail_ = false;        // the fine detail
+	bool vfgHalfWayPlanned_ = false; // and the picture half-way
+	bool vfgNoRoom_ = false;        // not enough memory for both networks (told once)
+	int64_t vfgFinestWantedUs_ = 0; // when there last was time for it
+	double vfgPictures_ = 0;        // how many pictures go between the two of now
+	double vfgMotionMs_ = 0;        // what each thing takes, as last measured
+	double vfgDetailMs_ = 0;
+	double vfgFinestMs_ = 0;
+	uint64_t vfgPairs_ = 0;         // (for the log)
+	uint64_t vfgPairsHalfWay_ = 0;
 	bool fgHavePrevious_ = false;
 	bool fgPreviousHdr_ = false; // fgPrevious_ holds HDR10 values (PQ, BT.2020), not SDR ones
 	bool fgFailed_ = false;      // could not start on this graphics card: not tried again
 	bool fgGivenUp_ = false;     // the card has no time for it during this stream
 	int fgStepMore_ = 0;         // more refreshes from one picture to the next than asked: the card could not keep up
 	int fgLateCycles_ = 0;
-	bool vfgLighter_ = false;    // NVIDIA's finest network takes longer than there is: the next one instead
-	int vfgLateCycles_ = 0;
 	UINT fgToldNumber_ = 0;      // the presentation Windows last told of, and the refresh that showed it
 	double fgToldUs_ = 0;
 	std::atomic<bool> fgSlowNotice_{ false };

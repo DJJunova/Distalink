@@ -21,6 +21,8 @@ extern "C" {
 
 #include <algorithm>
 #include <cmath>
+#include <format>
+#include <string>
 
 namespace psr {
 
@@ -41,10 +43,6 @@ constexpr double kGuardMostUs = 4000.0;
 constexpr double kSpareUs = 600.0;
 /// Pictures of the game in a row the graphics card had no time for, before it is given less.
 constexpr int kLateCycles = 90;
-/// The same, for NVIDIA's finest network: its time is measured, not guessed. Past this share of
-/// the time there is, pictures begin to come late.
-constexpr int kVfgLateCycles = 12;
-constexpr double kVfgShare = 0.85;
 /// How far the motion is carried on at most: as a rule, and when a picture is late.
 constexpr double kCarryUs = 16700.0;
 constexpr double kBridgeUs = 25000.0;
@@ -279,12 +277,6 @@ void Renderer::ReadRefreshes(const RenderConfig &config)
 		LogInfo("render", "Refreshes: presentation {} was shown {} refresh(es) {} than meant", statistics.PresentCount, std::abs(off), off > 0 ? "later" : "sooner");
 }
 
-/// What one of the pictures made in between takes.
-double Renderer::MadePictureMs() const
-{
-	return vfgInUse_ ? std::max(fgPictureTimer_.ms, vfg_.PictureMs()) : fgPictureTimer_.ms;
-}
-
 /// How long before a refresh its picture has to be handed over to be shown at that one.
 double Renderer::RefreshLeadUs() const
 {
@@ -310,6 +302,8 @@ void Renderer::ServeRefreshes(int64_t untilUs)
 			std::lock_guard d3d(device_->Lock());
 			ReadRefreshes(config);
 			PollGpu(fgPictureTimer_);
+			if(vfgInUse_ && vfgDetail_ && fgOwnMotion_)
+				vfgDetailMs_ = fgPictureTimer_.ms;
 		}
 		const int64_t now = NowUs();
 		if(now < fgFullUntilUs_)
@@ -423,16 +417,16 @@ bool Renderer::ShowRefresh(double refreshUs)
 			drawn = fgHavePrevious_ && DrawToWindow(fgPrevious_);
 		else
 		{
+			// (NVIDIA's network first: Direct3D's timers see nothing of what it does)
+			const float phase = static_cast<float>(show.phase);
+			const bool network = show.kind == Kind::Between && AskNetwork(phase);
 			// (one in a few is timed: they all cost the same)
 			const bool timed = (fgTimed_++ & 7) == 0;
 			if(timed)
 				BeginGpu(fgPictureTimer_);
 			if(PassTimer *timer = PassTimer::Get(device_->Device(), device_->Context()))
 				timer->Begin();
-			const float phase = static_cast<float>(show.phase);
-			const bool made = show.kind == Kind::Between && vfgInUse_ ? vfg_.Picture(phase, fgPicture_.texture.get())
-					: fgOwnMotion_ && frameGen_.Generate(std::min(phase, FrameGenerator::kFurthest), fgPicture_.view.get());
-			drawn = made && DrawToWindow(fgPicture_);
+			drawn = MakePicture(phase, network) && DrawToWindow(fgPicture_);
 			if(PassTimer *timer = PassTimer::Get(device_->Device(), device_->Context()))
 				timer->End();
 			if(timed)
@@ -542,20 +536,9 @@ void Renderer::JudgePace(const RenderConfig &config, double streamUs)
 	const double pictures = std::max(0.0, gapUs / (period * step) - 1.0);
 	// The card's own account of its work for one picture of the game: nearly all the time there
 	// is for it, and it cannot keep up, whatever this thread sees of it.
-	const double cardUs = (upscaleGpuMs_ + fgMotionTimer_.ms + pictures * MadePictureMs()) * 1000.0;
-	// NVIDIA's finest network asks more of the card than the next one. When the time between two
-	// pictures of the game is not enough for all those asked for (a game at 30 needs more of them
-	// than one at 60), the next one makes them all: as many as were asked for, on time.
-	if(vfgInUse_ && vfg_.InUse().mode > PSR_NV_FRAMEGEN_MEDIUM && vfg_.PictureMs() > 0.0)
-	{
-		vfgLateCycles_ = cardUs > gapUs * kVfgShare ? vfgLateCycles_ + 1 : std::max(0, vfgLateCycles_ - 1);
-		if(vfgLateCycles_ >= kVfgLateCycles)
-		{
-			vfgLateCycles_ = 0;
-			vfgLighter_ = true;
-			LogInfo("render", "NVIDIA's finest network takes {:.1f} ms for a picture, too long for {:.0f} of them every {:.0f} ms: the medium one from now on", vfg_.PictureMs(), pictures, gapUs / 1000.0);
-		}
-	}
+	// (NVIDIA's networks: what there is no time for was left out before that, see NetworkPlan)
+	const double cardUs = 1000.0 * (vfgInUse_ ? NetworkPlan::CostMs(NetworkCosts(), pictures, vfgDetail_, vfgSide_ != Side::Whole, config.frameGenBridge || config.frameGenCarry > 0.0)
+			: upscaleGpuMs_ + fgMotionTimer_.ms + pictures * MadePictureMs());
 	const bool late = cardUs > gapUs * 0.92 || fgMissed_ > fgMissedBefore_;
 	fgMissedBefore_ = fgMissed_;
 	fgLateCycles_ = late ? fgLateCycles_ + 1 : std::max(0, fgLateCycles_ - 2);
@@ -602,6 +585,16 @@ void Renderer::ReportRefreshes()
 				static_cast<double>(now.beyond - before.beyond) * percent, static_cast<double>(now.bridged - before.bridged) * percent,
 				static_cast<double>(now.frozen - before.frozen) * percent, fgMissed_ - fgReportedMissed_, now.jumps - before.jumps, timeline_.DelayUs() / 1000.0,
 				timeline_.GapInUse(), fgBusyUs_ / 1000.0, timeline_.GetRules().handOverUs / 1000.0, fgComposed_ ? "the desktop composed" : "straight to the display");
+		if(vfgInUse_)
+		{
+			LogInfo("render", "Refreshes: NVIDIA's network takes {:.1f} ms for a picture, Distalink {:.1f} for its fine detail{} and {:.1f} for the motion of one of the game; "
+					"the finest network made the picture half-way for {:.0f} % of them{}",
+					vfg_.PictureMs(), vfgDetailMs_, vfgDetail_ ? "" : " (no time for it now)", vfgMotionMs_, vfgPairs_ > 0 ? 100.0 * static_cast<double>(vfgPairsHalfWay_) / static_cast<double>(vfgPairs_) : 0.0,
+					vfgFinestMs_ > 0.0 ? std::format(", in {:.1f} ms", vfgFinestMs_) : std::string());
+			vfgPairs_ = vfgPairsHalfWay_ = 0;
+		}
+		else
+			LogInfo("render", "Refreshes: a picture made in between takes {:.1f} ms, the motion {:.1f} ms per picture of the stream", fgPictureTimer_.ms, fgMotionTimer_.ms);
 	}
 	fgReported_ = now;
 	fgReportedMissed_ = fgMissed_;

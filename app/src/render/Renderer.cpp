@@ -1054,7 +1054,7 @@ void Renderer::ThreadMain()
 				StopDlss();
 				StopModuleUpscaler();
 				frameGen_.Release();
-				vfg_.Release();
+				ReleaseNetworks();
 				motion_.Release();
 				// (the next stream starts with the fine motion field again)
 				motion_.SetLight(false);
@@ -1078,11 +1078,11 @@ void Renderer::ThreadMain()
 				vsrGpuMsSum_ = 0;
 				redraw = true;
 			}
-			else if(vfg_.Loading())
+			else if(vfg_.Loading() || vfgFinest_.Loading())
 			{
 				// (a network that was still on its way when the stream ended)
 				std::lock_guard d3d(device_->Lock());
-				vfg_.Release();
+				ReleaseNetworks();
 			}
 			if(redraw)
 				DrawIdle();
@@ -1093,6 +1093,7 @@ void Renderer::ThreadMain()
 
 	StopReflex();
 	vfg_.Finish();
+	vfgFinest_.Finish();
 	{
 		std::lock_guard d3d(device_->Lock());
 		fgLive_ = false;
@@ -1102,7 +1103,7 @@ void Renderer::ThreadMain()
 		StopDlss();
 		StopModuleUpscaler();
 		frameGen_.Release();
-		vfg_.Release();
+		ReleaseNetworks();
 		motion_.Release();
 		motion_.SetLight(false);
 		ReleaseSizeDependent();
@@ -1295,6 +1296,8 @@ bool Renderer::CreatePipeline()
 		{ video::PSAround, std::addressof(psAround_) },
 		{ video::PSAroundBlur, std::addressof(psAroundBlur_) },
 		{ video::PSClean, std::addressof(psClean_) },
+		{ video::PSShrink, std::addressof(psShrink_) },
+		{ video::PSJoin, std::addressof(psJoin_) },
 	};
 	for(const auto &entry : shaders)
 	{
@@ -1359,6 +1362,7 @@ void Renderer::ReleaseSizeDependent()
 	dlssDepthWidth_ = dlssDepthHeight_ = 0;
 	fgPrevious_ = {};
 	fgPicture_ = {};
+	ReleaseNetworkPictures();
 	fgHavePrevious_ = false;
 	fgShown_ = nullptr;
 	windowPass_.usable = false;
@@ -1396,6 +1400,8 @@ void Renderer::ReleasePipeline()
 	psAround_.reset();
 	psAroundBlur_.reset();
 	psClean_.reset();
+	psShrink_.reset();
+	psJoin_.reset();
 	tableView_.reset();
 	tableHeld_.reset();
 	samplerLinear_.reset();
@@ -3581,8 +3587,9 @@ void Renderer::DrawFrame(AVFrame *frame)
 	{
 		fgChoiceSeen_ = choices;
 		fgStepMore_ = 0;
-		vfgLighter_ = false;
-		vfgLateCycles_ = 0;
+		vfgPlan_.Reset();
+		vfgFinestMs_ = 0.0;
+		vfgNoRoom_ = false;
 		fgGivenUp_ = false;
 		fgLateCycles_ = 0;
 		if(motion_.Light())
@@ -4257,37 +4264,23 @@ void Renderer::DrawFrame(AVFrame *frame)
 				&& EnsureTarget(fgPicture_, outWidth, outHeight, false, shown.format);
 		// What makes the pictures between the two: NVIDIA's network when it was chosen and
 		// is ready (it takes a moment to load, and Distalink's own does it meanwhile).
-		vfgInUse_ = false;
-		if(config.frameGenEngine == "nvidia" && !config.vfgFolder.empty() && config.debugView.empty())
+		const bool network = WantNetwork(config, shown) && pair;
+		if(network)
 		{
-			VideoFrameGen::Wanted wanted;
-			wanted.folder = config.vfgFolder;
-			wanted.width = outWidth;
-			wanted.height = outHeight;
-			wanted.tenBit = shown.format == kWideFormat;
-			wanted.mode = vfgLighter_ ? std::min<int>(config.vfgMode, PSR_NV_FRAMEGEN_MEDIUM) : config.vfgMode;
-			const VideoFrameGen::State state = vfg_.Want(device_->Device(), wanted);
-			vfgInUse_ = state == VideoFrameGen::State::Ready;
-			if(state == VideoFrameGen::State::Failed && !vfgFailed_)
-				vfgFailedNotice_ = true;
-			if(state == VideoFrameGen::State::Failed || state == VideoFrameGen::State::Ready)
-				vfgFailed_ = state == VideoFrameGen::State::Failed;
+			const double displayUs = 1.0e6 / (config.displayHz > 0 ? config.displayHz : 60);
+			const double gapUs = streamUs * static_cast<double>(std::max<int64_t>(1, index - fgNewest_));
+			vfgPictures_ = std::max(0.0, gapUs / ((fgPeriodUs_ > 0.0 ? fgPeriodUs_ : displayUs) * RefreshStep(config, streamUs)) - 1.0);
+			PlanNetwork(config, gapUs, vfgPictures_);
 		}
-		else
-			vfg_.Release();
+		// Distalink's own generator, which alone can go past the newest picture, and which has the
+		// fine detail the network's pictures lack: left out when neither is needed.
 		// (timed as one: the motion, unless an upscaler already had it estimated, and what
 		// is worked out from it once for all the pictures to come)
 		BeginGpu(fgMotionTimer_);
 		if(PassTimer *timer = PassTimer::Get(device_->Device(), context))
 			timer->Begin();
-		const bool network = vfgInUse_;
-		if(network)
-			vfgInUse_ = pair && vfg_.Pair(fgPrevious_.texture.get(), shown.texture.get(), vfgFollows_);
-		vfgFollows_ = vfgInUse_;
-		// Distalink's own generator, which alone can go past the newest picture: left out
-		// when the network makes the pictures and nothing is ever carried on.
 		fgOwnMotion_ = false;
-		if(!motionThisFrame_ && (!network || config.frameGenBridge || config.frameGenCarry > 0.0))
+		if(!motionThisFrame_ && (!network || vfgDetail_ || config.frameGenBridge || config.frameGenCarry > 0.0))
 		{
 			lastMotionUs_ = turnUs;
 			MotionEstimator::Result estimate;
@@ -4305,6 +4298,13 @@ void Renderer::DrawFrame(AVFrame *frame)
 		if(PassTimer *timer = PassTimer::Get(device_->Device(), context))
 			timer->End();
 		EndGpu(fgMotionTimer_);
+		if(fgOwnMotion_)
+			vfgMotionMs_ = sharedMotionMs_ + fgMotionTimer_.ms;
+		// (the network after that work was sent: it begins once the card has done it, and holds
+		// this thread while it makes the picture half-way)
+		context->Flush();
+		vfgInUse_ = network && GiveNetworkPair(shown, vfgFollows_);
+		vfgFollows_ = vfgInUse_;
 		const bool generating = vfgInUse_ || fgOwnMotion_;
 		frameGen_.SetDebugView(config.debugView == "fg:vectors" ? 1 : config.debugView == "fg:sides" ? 2 : config.debugView == "fg:fixed" ? 3 : 0);
 
@@ -4327,7 +4327,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 		{
 			d3d.lock();
 			const auto make = [&](float instant) {
-				return instant < 1.0f && vfgInUse_ ? vfg_.Picture(instant, fgPicture_.texture.get()) : fgOwnMotion_ && frameGen_.Generate(instant, fgPicture_.view.get());
+				return MakePicture(instant, AskNetwork(instant));
 			};
 			if(!shots.empty())
 			{
@@ -4355,12 +4355,13 @@ void Renderer::DrawFrame(AVFrame *frame)
 		}
 		if(generating)
 			JudgePace(config, streamUs);
-		generatedMs = (sharedMotionMs_ + fgMotionTimer_.ms + std::max(0.0, gap * streamUs / shownUs - 1.0) * MadePictureMs()) / gap;
+		generatedMs = (sharedMotionMs_ + fgMotionTimer_.ms + std::max(0.0, gap * streamUs / shownUs - 1.0) * MadePictureMs()
+				+ (vfgInUse_ && vfgSide_ != Side::Whole ? vfgFinestMs_ : 0.0)) / gap;
 	}
 	else
 	{
 		// (nothing to do as a rule: a network that was still being loaded is given back once it is there)
-		vfg_.Release();
+		ReleaseNetworks();
 		if(fgPrevious_.texture || frameGen_.Ready())
 		{
 			// Switched off: give the memory back, the generator's surfaces included, and
@@ -4376,6 +4377,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 			motion_.SetLight(false);
 			fgPrevious_ = {};
 			fgPicture_ = {};
+			ReleaseNetworkPictures();
 			fgHavePrevious_ = false;
 			fgTurnUs_ = 0;
 		}
@@ -4456,7 +4458,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 	stats_.fps = fps_;
 	stats_.displayFps = displayFps_ > 0 ? displayFps_ : fps_;
 	stats_.frameGen = generate && fgPeriodUs_ > 0.0 ? streamUs / (fgPeriodUs_ * RefreshStep(config, streamUs)) : 1.0;
-	stats_.frameGenDelayMs = generate ? timeline_.CostUs() / 1000.0 + fgMotionTimer_.ms + MadePictureMs() : 0.0;
+	stats_.frameGenDelayMs = generate ? timeline_.CostUs() / 1000.0 + fgMotionTimer_.ms + MadePictureMs() + (vfgInUse_ && vfgSide_ != Side::Whole ? vfgFinestMs_ : 0.0) : 0.0;
 	stats_.frameGenGpuMs = generatedMs;
 	stats_.frameGenCarried = generate ? fgCarried_ : 0.0;
 	stats_.frameGenFrozen = generate ? fgFrozen_ : 0.0;

@@ -413,13 +413,14 @@ float4 PSCompose(VSOut i) : SV_Target
 	float tw = saturate(t);
 	float uw = beyond ? 1.0e-3 : u;
 
-	// Two pictures that have nothing in common: no in-between, the nearer one.
+	// Two pictures that have nothing in common: no in-between, the nearer one. (alpha: nothing
+	// sure about it, see the end of this pass)
 	float left = texChange.SampleLevel(sampPoint, float2(0.5, 0.5), 16.0).r;
 	if(left > args.w)
 	{
 		if(t < 0.5)
-			return float4(texPrev.SampleLevel(sampPoint, i.uv, 0).rgb, 1.0);
-		return float4(texCur.SampleLevel(sampPoint, i.uv, 0).rgb, 1.0);
+			return float4(texPrev.SampleLevel(sampPoint, i.uv, 0).rgb, 0.0);
+		return float4(texCur.SampleLevel(sampPoint, i.uv, 0).rgb, 0.0);
 	}
 
 	// The motion of this pixel, from the four texels of the field around it:
@@ -434,33 +435,48 @@ float4 PSCompose(VSOut i) : SV_Target
 	float meanSide = 0.0;
 	float2 lo = float2(kBig, kBig);
 	float2 hi = float2(-kBig, -kBig);
-	for(int c = 0; c < 4; c++)
+	float4 corners[4];
+	float weights[4];
+	[unroll]
+	for(int n = 0; n < 4; n++)
 	{
-		float2 corner = float2(c & 1, c >> 1);
+		float2 corner = float2(n & 1, n >> 1);
 		float4 v = texVectors.Load(int3(clamp(base + corner, float2(0.0, 0.0), fieldSize.xy - 1.0), 0));
 		float w = (corner.x > 0.5 ? fr.x : 1.0 - fr.x) * (corner.y > 0.5 ? fr.y : 1.0 - fr.y);
+		corners[n] = v;
+		weights[n] = w;
 		mean += v.xy * w;
 		meanSide += v.w * w;
 		lo = min(lo, v.xy);
 		hi = max(hi, v.xy);
-		float2 d = v.xy * fieldSize.zw;
-		// (the nearest texel is this pixel's own: another one must be clearly better)
-		float cost = (1.0 - w) * 0.06;
-		if(v.w == 0.0)
-		{
-			float3 a = texPrev.SampleLevel(sampLinear, i.uv + t * d, 0).rgb;
-			float3 b = texCur.SampleLevel(sampLinear, i.uv - u * d, 0).rgb;
-			cost += dot(abs(a - b), float3(1.0, 1.0, 1.0)) / 3.0;
-		}
-		else
-			cost += 0.02;
-		if(cost < pickCost)
-		{
-			pickCost = cost;
-			pick = v;
-		}
 	}
 	float edge = smoothstep(args3.w, args4.x, max(hi.x - lo.x, hi.y - lo.y));
+	// (most of the picture: the four agree, and there is nothing to choose)
+	[branch]
+	if(edge > 0.0)
+	{
+		[unroll]
+		for(int c = 0; c < 4; c++)
+		{
+			float4 v = corners[c];
+			float2 d = v.xy * fieldSize.zw;
+			// (the nearest texel is this pixel's own: another one must be clearly better)
+			float cost = (1.0 - weights[c]) * 0.06;
+			if(v.w == 0.0)
+			{
+				float3 a = texPrev.SampleLevel(sampLinear, i.uv + t * d, 0).rgb;
+				float3 b = texCur.SampleLevel(sampLinear, i.uv - u * d, 0).rgb;
+				cost += dot(abs(a - b), float3(1.0, 1.0, 1.0)) / 3.0;
+			}
+			else
+				cost += 0.02;
+			if(cost < pickCost)
+			{
+				pickCost = cost;
+				pick = v;
+			}
+		}
+	}
 	float2 f = lerp(mean, pick.xy, edge);
 	float side = lerp(meanSide, pick.w, edge);
 
@@ -530,5 +546,10 @@ float4 PSCompose(VSOut i) : SV_Target
 	}
 	if(args2.y > 0.5)
 		return float4(Hue(f, 16.0), 1.0);
-	return float4(saturate(color), 1.0);
+	// (alpha: how sure this is, for whoever has another making of this instant to compare with, see
+	// PSJoin of video.hlsl. Sure where both pictures show this point, the same thing along its
+	// motion, and where each one's own motion says so too.)
+	float sure = agree * min(okA, okB) * (1.0 - saturate(abs(side)));
+	sure = max(sure, fixedHere);
+	return float4(saturate(color), sure);
 }

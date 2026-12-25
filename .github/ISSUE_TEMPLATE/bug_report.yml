@@ -12,7 +12,7 @@ body:
     attributes:
       label: Distalink version
       description: Shown in About.
-      placeholder: "0.8.2"
+      placeholder: "0.8.3"
     validations:
       required: true
   - type: dropdown

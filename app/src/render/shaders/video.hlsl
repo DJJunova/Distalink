@@ -222,6 +222,53 @@ float4 PSBicubic(VSOut i) : SV_Target
 	return float4(saturate(c), 1);
 }
 
+// A picture brought to another size along one axis (dir.xy), smaller as a rule, as sharp as that
+// size can hold: Lanczos-2, as wide as one pixel of the result asks for.
+float4 PSShrink(VSOut i) : SV_Target
+{
+	float2 axis = dir.xy;
+	float ratio = max(dot(srcSize.xy * dstSize.zw, axis), 1.0); // pixels of the picture in one of the result
+	float along = dot(i.uv * srcSize.xy, axis) - 0.5;
+	float first = ceil(along - 2.0 * ratio);
+	float3 sum = 0;
+	float weights = 0;
+	for(int k = 0; k < 18; k++)
+	{
+		float x = abs(first + float(k) - along) / ratio;
+		if(x >= 2.0)
+			continue;
+		float px = 3.14159265358979 * max(x, 1.0e-4);
+		float w = 2.0 * sin(px) * sin(px * 0.5) / (px * px);
+		sum += w * tex0.SampleLevel(sampPoint, i.uv + axis * ((first + float(k) - along) * dot(srcSize.zw, axis)), 0).rgb;
+		weights += w;
+	}
+	return float4(saturate(sum / weights), 1);
+}
+
+// One instant made twice: tex0 by Distalink's own generator, at the full size and read from the
+// real pictures (alpha: how sure of itself it is, see PSCompose), tex1 by NVIDIA's network, smaller
+// (srcSize). The network says what is there. The other is taken wherever it is sure (from extra.x to
+// extra.y), but with no colour the network does not have right there: next to the pixel, or past
+// that by a little (extra.z, and extra.w of what those colours span). A hole in something that
+// moves, or a crumb of it beside it, does not pass; the detail of what is really there does.
+float4 PSJoin(VSOut i) : SV_Target
+{
+	float4 own = tex0.SampleLevel(sampPoint, i.uv, 0);
+	float3 lo = 1, hi = 0;
+	for(int y = -1; y <= 1; y++)
+	{
+		for(int x = -1; x <= 1; x++)
+		{
+			float3 c = tex1.SampleLevel(sampPoint, i.uv + float2(x, y) * srcSize.zw, 0).rgb;
+			lo = min(lo, c);
+			hi = max(hi, c);
+		}
+	}
+	float3 network = clamp(SampleCatmullRom(tex1, i.uv, srcSize.xy).rgb, lo, hi);
+	float3 margin = extra.z + extra.w * (hi - lo);
+	return float4(saturate(lerp(network, clamp(own.rgb, lo - margin, hi + margin), smoothstep(extra.x, extra.y, own.a))), 1);
+}
+
 float LanczosWeight(float x)
 {
 	const float a = 3.0;

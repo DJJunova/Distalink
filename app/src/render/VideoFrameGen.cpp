@@ -123,7 +123,7 @@ void VideoFrameGen::Release()
 
 double VideoFrameGen::PictureMs() const
 {
-	if(took_.size() < 8)
+	if(took_.size() < 5)
 		return 0.0;
 	std::vector<double> sorted(took_.begin(), took_.end());
 	std::nth_element(sorted.begin(), sorted.begin() + static_cast<ptrdiff_t>(sorted.size() / 2), sorted.end());
@@ -152,8 +152,8 @@ bool VideoFrameGen::Picture(float t, ID3D11Texture2D *output)
 	QueryPerformanceFrequency(&frequency);
 	if(made)
 	{
-		// (the first ones of a network take longer than all the others)
-		if(++made_ > 4)
+		// (the very first ones may still take longer than the others)
+		if(++made_ > 2)
 		{
 			took_.push_back(static_cast<double>(done.QuadPart - begun.QuadPart) * 1000.0 / static_cast<double>(frequency.QuadPart));
 			while(took_.size() > 15)

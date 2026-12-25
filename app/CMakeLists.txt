@@ -1,7 +1,7 @@
 # Distalink.exe -- native host: window, WebView2 interface, Direct3D 11 video
 # pipeline, audio, controllers. Built with MSVC; dependencies come from vcpkg.
 cmake_minimum_required(VERSION 3.24)
-project(Distalink VERSION 0.8.2 LANGUAGES CXX)
+project(Distalink VERSION 0.8.3 LANGUAGES CXX)
 
 if(NOT MSVC)
 	message(FATAL_ERROR "Distalink.exe is built with MSVC. Use scripts/build.ps1.")
@@ -70,7 +70,7 @@ function(psr_shader_group group)
 endfunction()
 
 psr_shader_group(video VSMain PSConvert PSBilinear PSNearest PSBicubic PSLanczos PSFinal
-	PSLumaReduce PSLumaChange PSPeak PSAround PSAroundBlur PSClean)
+	PSLumaReduce PSLumaChange PSPeak PSAround PSAroundBlur PSClean PSShrink PSJoin)
 psr_shader_group(framegen VSMain CSPlace CSHide PSSeen PSRank PSDetail PSFixed PSMerge PSCompose)
 psr_shader_group(motion VSMain PSLuma PSDown PSSoften PSGradient PSTensor PSBlurH PSBlurV
 	PSProducts PSSolve PSProductsCubic PSSearch PSChoose PSMark PSAgree PSMedian PSResidual PSConfidence PSSpread PSSmooth
@@ -302,7 +302,7 @@ target_link_libraries(psr_input_check PRIVATE SDL3::SDL3 WIL::WIL nlohmann_json:
 # by, the watch kept on NVIDIA Reflex's wait. tests/logic_check.cpp.
 add_executable(psr_logic_check EXCLUDE_FROM_ALL
 	../tests/logic_check.cpp src/app/StreamWatch.cpp src/render/ArrivalPace.cpp src/render/Cadence.cpp src/render/ColorTable.cpp src/render/DisplayPacer.cpp
-	src/render/MotionTimeline.cpp src/render/RefreshClock.cpp src/render/ReflexWatch.cpp
+	src/render/MotionTimeline.cpp src/render/NetworkPlan.cpp src/render/RefreshClock.cpp src/render/ReflexWatch.cpp
 	src/util/Log.cpp src/util/Strings.cpp)
 target_include_directories(psr_logic_check PRIVATE src)
 target_compile_definitions(psr_logic_check PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)

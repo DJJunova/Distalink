@@ -64,7 +64,8 @@ public:
 			int height);
 	/// The picture at instant t into target, of the size given to Begin. Between the
 	/// two (0 < t < 1), or beyond the current one (1 < t <= kFurthest): every point is
-	/// then carried on along its motion, as if it went on moving as it did.
+	/// then carried on along its motion, as if it went on moving as it did. The target's alpha
+	/// says how sure of itself each pixel is, for whoever has another making of that instant.
 	bool Generate(float t, ID3D11RenderTargetView *target);
 	static constexpr float kFurthest = 3.0f;
 	/// Development aid (DISTALINK_FG="beyond=1"): pictures beyond the current one wanted in a series.

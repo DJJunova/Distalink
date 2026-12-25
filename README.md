@@ -134,7 +134,7 @@ The 240 pictures per second asked for are shown, one refresh each. At x4 this ta
 
 On a game-like test scene whose every instant is known exactly (game at 60, HEVC at 30 Mb/s), 0.9 % of a picture made between two of the console's is visibly wrong and 0.2 % plainly wrong; 1.5 % and 0.3 % with the motion carried on by a third of a picture, 3.2 % and 0.9 % by two thirds. With a game at 30, whose pictures the console sends twice each, the motion is computed from one real picture of the game to the next: 2.2 % and 0.7 % in between, 2.8 % and 0.9 % a quarter of a picture on.
 
-**NVIDIA Video Frame Generation** (GeForce RTX 40 series and later) can make the pictures between two of the console's instead. Its files are NVIDIA's and come neither with this repository nor with the installer: Distalink fetches them from NVIDIA's server when you ask for them and have accepted NVIDIA's licence, checks each one, and deletes them when you want.
+**NVIDIA Video Frame Generation** (GeForce RTX 40 series and later) can make the pictures between two of the console's instead; Distalink then gives them back their fine detail and keeps the texts of the game sharp. Its files are NVIDIA's and come neither with this repository nor with the installer: Distalink fetches them from NVIDIA's server when you ask for them and have accepted NVIDIA's licence, checks each one, and deletes them when you want.
 
 ## NVIDIA Reflex
 

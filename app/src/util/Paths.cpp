@@ -127,6 +127,9 @@ const std::filesystem::path &Paths::UiDir()
 
 std::filesystem::path Paths::DefaultCapturesDir()
 {
+	// (a test run keeps its captures with the rest of its data, out of the user's pictures)
+	if(DataOverridden())
+		return State().localDir / L"captures";
 	std::filesystem::path pictures = KnownFolder(FOLDERID_Pictures);
 	if(pictures.empty())
 		pictures = State().configDir;
