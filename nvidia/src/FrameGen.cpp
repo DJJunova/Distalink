@@ -197,6 +197,11 @@ struct PsrNvFrameGen
 		NvImage image;
 	};
 	std::vector<Known *> known;
+	/// What the caller's pictures go through on their way to CUDA. They are never shared with it
+	/// themselves: a texture RTX Video writes to gets nothing new any more once CUDA knows it, and
+	/// the stream stays on that picture for good (measured, without any error from either).
+	ID3D11Texture2D *incoming = nullptr;
+	ID3D11DeviceContext *context = nullptr;
 	bool failed = false;
 
 	void Say(int level, const std::string &text) const
@@ -260,6 +265,13 @@ struct PsrNvFrameGen
 		const NvStatus back = libraries.ImageUnmap(shared, stream);
 		return Good(copied, "copying a picture") && Good(back, "handing a picture back");
 	}
+
+	/// One of the caller's pictures, into one of the pair's.
+	bool Take(ID3D11Texture2D *picture, NvImage &image)
+	{
+		context->CopyResource(incoming, picture);
+		return Copy(incoming, image, false);
+	}
 };
 
 namespace psr_framegen {
@@ -297,6 +309,21 @@ PsrNvFrameGen *Create(ID3D11Device *device, const wchar_t *folder, int width, in
 	generator->cudaDevice = cuda;
 	generator->width = width;
 	generator->height = height;
+	device->GetImmediateContext(&generator->context);
+	D3D11_TEXTURE2D_DESC incoming{};
+	incoming.Width = static_cast<UINT>(width);
+	incoming.Height = static_cast<UINT>(height);
+	incoming.MipLevels = incoming.ArraySize = 1;
+	incoming.Format = tenBit ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
+	incoming.SampleDesc.Count = 1;
+	incoming.Usage = D3D11_USAGE_DEFAULT;
+	incoming.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+	if(FAILED(device->CreateTexture2D(&incoming, nullptr, &generator->incoming)))
+	{
+		generator->Say(PSR_NV_LOG_WARNING, "NVIDIA Video Frame Generation: no room for the pictures on their way to it");
+		Destroy(generator);
+		return nullptr;
+	}
 
 	int pixelFormat = 0, componentType = 0;
 	unsigned char layout = 0;
@@ -337,6 +364,10 @@ void Destroy(PsrNvFrameGen *generator)
 	for(PsrNvFrameGen::Known *entry : generator->known)
 		generator->Forget(entry);
 	generator->known.clear();
+	if(generator->incoming)
+		generator->incoming->Release();
+	if(generator->context)
+		generator->context->Release();
 	if(generator->effect)
 		libraries.DestroyEffect(generator->effect);
 	for(NvImage *image : { &generator->pictures[0], &generator->pictures[1], &generator->result, &generator->scratch })
@@ -358,12 +389,12 @@ int Pair(PsrNvFrameGen *generator, ID3D11Texture2D *previous, ID3D11Texture2D *c
 	// The previous picture is the current one of the pair before: already on this side.
 	if(!follows || !generator->haveNewest)
 	{
-		if(!generator->Copy(previous, generator->pictures[generator->newest], false))
+		if(!generator->Take(previous, generator->pictures[generator->newest]))
 			return 0;
 	}
 	const int before = generator->newest;
 	generator->newest ^= 1;
-	if(!generator->Copy(current, generator->pictures[generator->newest], false))
+	if(!generator->Take(current, generator->pictures[generator->newest]))
 		return 0;
 	generator->haveNewest = true;
 	// (both have to be given anew for every pair, even when they are where they were)
