@@ -131,7 +131,7 @@ bool VideoDecoder::Open(bool hevc, bool preferHardware, D3DDevice *device, Frame
 	hevc_ = hevc;
 	header_.clear();
 	describedFormat_.clear();
-	pts_ = 0;
+	pts_ = -1; // (the first picture is number 0)
 	consecutiveErrors_ = 0;
 	needKeyframe_ = false;
 	decoded_ = 0;
@@ -322,7 +322,6 @@ bool VideoDecoder::SendLocked(const uint8_t *data, size_t size)
 	packet_->size = static_cast<int>(size);
 	packet_->pts = pts_;
 	packet_->dts = pts_;
-	pts_++;
 
 	int result = avcodec_send_packet(context_, packet_);
 	if(result == AVERROR(EAGAIN))
@@ -344,13 +343,15 @@ bool VideoDecoder::SendLocked(const uint8_t *data, size_t size)
 	return true;
 }
 
-bool VideoDecoder::Submit(const uint8_t *data, size_t size)
+bool VideoDecoder::Submit(const uint8_t *data, size_t size, int lost)
 {
 	if(!data || !size)
 		return false;
 	std::lock_guard lock(mutex_);
 	if(!context_)
 		return false;
+	// (a picture's number is its place in the stream, those that never came included)
+	pts_ += 1 + std::clamp(lost, 0, 600);
 
 	if(StartsWithParameterSets(data, size, hevc_))
 	{

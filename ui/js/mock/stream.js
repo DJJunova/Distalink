@@ -1,4 +1,5 @@
 // Mock commands: stream.* with a realistic session life cycle and statistics.
+import { isOn, stepOf, delayMs } from '../lib/framegen.js';
 import { resolveUpscaler, isAiUpscaler } from './core.js';
 import { RUNNING_APPS, thumbnail } from './seed.js';
 
@@ -90,21 +91,27 @@ export function registerStreamCommands(core) {
     acc.loss += loss;
     acc.bitrate += bitrate;
 
-    // Frame generation: the factor chosen, limited by what the display shows.
+    // Frame generation, in whole refreshes of the display (see lib/framegen.js).
     const refreshHz = (core.state.system.display && core.state.system.display.refreshHz) || 60;
-    const genAsked = Number(String(core.state.settings['image.frameGen'] || 'off').replace(/^x/, '')) || 1;
-    const gen = Math.max(1, Math.min(genAsked, Math.floor(refreshHz / targetFps + 0.05)));
-    // A game at half the stream's rate ("game30" in the test tools): the generation follows
-    // it when asked to, the pictures are computed between two pictures of the game.
-    const ratio = gen > 1 && core.flags.game30 && targetFps >= 50 && core.state.settings['image.frameGenCadence'] !== false ? 2 : 1;
-    const genSteps = gen * ratio;
+    const asked = core.state.settings['image.frameGen'] || 'off';
+    // A game at half the stream's rate ("game30" in the test tools): the generation follows it.
+    const slow = core.flags.game30 && targetFps >= 50 && core.state.settings['image.frameGenCadence'] !== false;
+    const shown = isOn(asked) && refreshHz > (slow ? targetFps / 2 : targetFps) * 1.2 ? Math.round(refreshHz / stepOf(asked, refreshHz, targetFps)) : targetFps;
+    const generating = isOn(asked) && (shown > targetFps || slow);
+    const gameFps = generating && slow ? targetFps / 2 : targetFps;
+    const added = delayMs({ value: asked, refreshHz, fps: targetFps, priority: core.state.settings['image.frameGenPriority'], gameFps }) + rnd(2.2, 2.8);
 
     core.emit('stream.stats', {
       fps,
-      displayFps: fps * gen,
-      frameGen: gen,
-      frameGenDelayMs: gen > 1 ? Math.round((((genSteps - 1) / genSteps) * ((1000 * ratio) / targetFps) + rnd(0.8, 1.6)) * 10) / 10 : 0,
-      gameFps: ratio > 1 ? Math.round((targetFps / ratio) * 10) / 10 : 0,
+      displayFps: generating ? shown : fps,
+      frameGen: generating ? Math.round((shown / targetFps) * 10) / 10 : 1,
+      frameGenDelayMs: generating ? Math.round(added * 10) / 10 : 0,
+      frameGenEngine: !generating ? '' : core.state.settings['image.frameGenEngine'] === 'nvidia' && core.state.app.vfg.state === 'ready' ? 'nvidia' : 'distalink',
+      frameGenCarried: generating ? 0.25 : 0,
+      frameGenFrozen: 0,
+      gameFps: generating && slow ? gameFps : 0,
+      displayDelayMs: Math.round((9 + (generating ? added : 0) + rnd(-0.4, 0.4)) * 10) / 10,
+      evenness: Math.round((1 - Math.min(0.2, jitter / 400)) * 1000) / 1000,
       bitrateMbps: Math.round(bitrate * 10) / 10,
       latencyMs: Math.round(latency * 10) / 10,
       jitterMs: Math.round(jitter * 10) / 10,

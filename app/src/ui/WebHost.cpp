@@ -1,6 +1,7 @@
 #include "ui/WebHost.h"
 
 #include "util/Log.h"
+#include "util/StartTrace.h"
 #include "util/Strings.h"
 
 #include <shlwapi.h>
@@ -15,6 +16,33 @@ namespace {
 
 constexpr wchar_t kHostName[] = L"distalink.app";
 constexpr wchar_t kOrigin[] = L"https://distalink.app/";
+
+constexpr wchar_t kStartTraceScript[] = LR"JS((() => {
+  const steps = [];
+  const note = (what, at) => steps.push({ what, at });
+  for (const type of ['paint', 'largest-contentful-paint']) {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        const el = e.element;
+        note(e.name || `painted ${e.size} px2: ${el ? `${el.tagName}.${el.className} "${(el.textContent || '').trim().slice(0, 30)}"` : '?'}`, e.startTime);
+      }
+    }).observe({ type, buffered: true });
+  }
+  document.addEventListener('DOMContentLoaded', () => note('document read', performance.now()));
+  setTimeout(() => {
+    const files = performance.getEntriesByType('resource');
+    const kinds = {};
+    for (const f of files) {
+      const kind = /\.(\w+)$/.exec(f.name)?.[1] || 'other';
+      const k = kinds[kind] ||= { n: 0, from: 1e9, to: 0 };
+      k.n += 1; k.from = Math.min(k.from, f.startTime); k.to = Math.max(k.to, f.responseEnd);
+    }
+    for (const [kind, k] of Object.entries(kinds)) { note(`first of ${k.n} ${kind} asked for`, k.from); note(`last of ${k.n} ${kind} there`, k.to); }
+    note('address opened', 0);
+    steps.sort((a, b) => a.at - b.at);
+    window.chrome.webview.postMessage({ id: 0, cmd: 'dev.start', args: { origin: performance.timeOrigin, steps } });
+  }, 1200);
+})();)JS";
 
 bool IsAppUrl(const wchar_t *uri)
 {
@@ -36,7 +64,6 @@ bool WebHost::Create(HWND parent, const Options &options, std::function<void(boo
 	options_ = options;
 	onReady_ = std::move(onReady);
 	destroyed_ = false;
-	environmentSettled_ = false;
 
 	// Transparent from the very first frame (AARRGGBB), before any page exists.
 	SetEnvironmentVariableW(L"WEBVIEW2_DEFAULT_BACKGROUND_COLOR", L"00000000");
@@ -58,7 +85,6 @@ bool WebHost::Create(HWND parent, const Options &options, std::function<void(boo
 	if(FAILED(hr))
 	{
 		LogError("web", "WebView2 runtime not available: {}", HresultText(hr));
-		environmentSettled_ = true;
 		return false;
 	}
 	return true;
@@ -66,7 +92,6 @@ bool WebHost::Create(HWND parent, const Options &options, std::function<void(boo
 
 HRESULT WebHost::OnEnvironmentCreated(HRESULT result, ICoreWebView2Environment *environment)
 {
-	environmentSettled_ = true;
 	if(destroyed_)
 		return S_OK;
 	if(FAILED(result) || !environment)
@@ -77,6 +102,7 @@ HRESULT WebHost::OnEnvironmentCreated(HRESULT result, ICoreWebView2Environment *
 		return S_OK;
 	}
 	environment_ = environment;
+	StartTrace("browser environment there");
 
 	wil::unique_cotaskmem_string version;
 	if(SUCCEEDED(environment_->get_BrowserVersionString(&version)) && version)
@@ -109,6 +135,7 @@ HRESULT WebHost::OnControllerCreated(HRESULT result, ICoreWebView2Controller *co
 		return S_OK;
 	}
 	controller_ = controller;
+	StartTrace("page's view there");
 	controller_->get_CoreWebView2(&webview_);
 	if(!webview_)
 	{
@@ -124,6 +151,7 @@ HRESULT WebHost::OnControllerCreated(HRESULT result, ICoreWebView2Controller *co
 	controller_->put_Bounds(bounds);
 	controller_->put_IsVisible(TRUE);
 	webview_->Navigate(options_.startUrl.c_str());
+	StartTrace("page asked for");
 	LogDebug("web", "The interface's view is ready; loading the page");
 
 	if(onReady_)
@@ -165,6 +193,10 @@ void WebHost::Configure()
 		if(auto settings9 = settings.try_query<ICoreWebView2Settings9>())
 			settings9->put_IsNonClientRegionSupportEnabled(TRUE);
 	}
+
+	// (development aid: the page tells when its own steps happened, see StartTrace)
+	if(StartTraceOn())
+		webview_->AddScriptToExecuteOnDocumentCreated(kStartTraceScript, nullptr);
 
 	if(auto webview3 = webview_.try_query<ICoreWebView2_3>())
 	{

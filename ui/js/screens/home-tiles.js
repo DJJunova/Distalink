@@ -10,7 +10,7 @@ import {
 } from '../lib/domain.js';
 import { href, navigate } from '../lib/router.js';
 import { startStream, scanConsoles, wakeConsole, updateConsole, runDiagnostic } from '../lib/actions.js';
-import { factorOf, usedFactor } from '../lib/framegen.js';
+import { shownFps } from '../lib/framegen.js';
 import { usePref } from '../lib/prefs.js';
 import { Button, ButtonLink, IconButton, Chip, Meter, Progress, Badge, Kbd } from '../components/ui.js';
 import { Icon } from '../components/icon.js';
@@ -199,8 +199,8 @@ export function ImageTile({ console: cons }) {
   if (src && info.outHeight && src < info.outHeight) parts.push(`${src}p → ${info.outHeight}p`);
   if (info.hdrAuto) parts.push(t('home.image.hdrAuto'));
   if (fps) {
-    const gen = usedFactor(factorOf(settings['image.frameGen']), system.display?.refreshHz || 0, fps);
-    if (gen > 1) parts.push(t('home.image.frameGen', { k: gen }));
+    const shown = shownFps(settings['image.frameGen'], system.display?.refreshHz || 0, fps);
+    if (shown > fps) parts.push(t('home.image.frameGen', { shown: fmtFps(shown) }));
   }
   return html`<${TileHeading} icon="monitor" title=${t('home.image.title')} />
     <div class="home-readout display">${info.outName}</div>

@@ -293,6 +293,8 @@ struct XboxSession::Link : std::enable_shared_from_this<XboxSession::Link>
 
 	// media (the receivers exist before any callback that uses them is set)
 	std::unique_ptr<H264Receiver> videoRx;
+	std::atomic<uint32_t> pictureTimestamp{ 0 }; // the last picture's, on the stream's clock
+	std::atomic<bool> pictureSeen{ false };
 	std::unique_ptr<OpusReceiver> audioRx;
 	VideoDecoder decoder;
 	std::atomic<bool> audioOpen{ false };
@@ -900,8 +902,13 @@ void XboxSession::EmitStats(int64_t now)
 			{ "upscaleMs", std::round(render.upscaleMs * 100.0) / 100.0 },
 			{ "renderMs", std::round(render.renderMs * 100.0) / 100.0 },
 			{ "displayFps", round1(render.displayFps) },
-			{ "frameGen", render.frameGen },
+			{ "frameGen", round1(render.frameGen) },
 			{ "frameGenDelayMs", round1(render.frameGenDelayMs) },
+			{ "frameGenEngine", render.frameGenEngine },
+			{ "frameGenCarried", std::round(render.frameGenCarried * 1000.0) / 1000.0 },
+			{ "frameGenFrozen", std::round(render.frameGenFrozen * 10000.0) / 10000.0 },
+			{ "displayDelayMs", round1(render.displayDelayMs) },
+			{ "evenness", std::round(render.evenness * 1000.0) / 1000.0 },
 			{ "frameGenGpuMs", std::round(render.frameGenGpuMs * 100.0) / 100.0 },
 			{ "gameFps", round1(render.gameFps) },
 			{ "health", static_cast<int>(std::lround(health)) },
@@ -1221,7 +1228,11 @@ void XboxSession::ControlMain(std::shared_ptr<Link> link)
 					if(!l || l->Halted())
 						return;
 					const int64_t submitted = SteadyMs();
-					l->decoder.Submit(data, size);
+					// (the stream's clock says how many sixtieths of a second went by since the
+					// last picture: those between were lost, or the game made none)
+					const uint32_t ticks = timestamp - l->pictureTimestamp.exchange(timestamp);
+					const bool follows = l->pictureSeen.exchange(true) && ticks < 90000u * 5;
+					l->decoder.Submit(data, size, follows ? static_cast<int>((ticks + 750u) / 1500u) - 1 : 0);
 					if(l->decoder.TakeKeyframeRequest())
 						l->videoRx->RequestKeyframe(SteadyMs());
 					const int64_t done = SteadyMs();

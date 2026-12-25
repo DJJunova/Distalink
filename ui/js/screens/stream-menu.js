@@ -14,7 +14,7 @@ import { usePref } from '../lib/prefs.js';
 import { APPEARANCE_KEY, sanitizeAppearance } from '../lib/appearance.js';
 import { modalOpened, modalClosing } from '../lib/top-layer.js';
 import { useAdvanced, viewOptions, optionPending } from '../lib/settings-view.js';
-import { factorOf, maxFactor, frameGenStats } from '../lib/framegen.js';
+import { isOn, shownFps, frameGenStats } from '../lib/framegen.js';
 import { latestStats } from '../lib/stats.js';
 import { Icon } from '../components/icon.js';
 import { IconButton } from '../components/ui.js';
@@ -224,32 +224,34 @@ export function QuickMenu({ onClose, compare, watch, onOpenKeyboard, lowerProfil
       onSelect: () => setSetting('image.upscaler', o.value),
     };
   });
-  // Frame generation: the factor asked for, and the one the host really uses (the display
-  // limits it); the figures come with the statistics, this menu redraws every second.
+  // Frame generation: what it shows right now (the figures come with the statistics, this menu
+  // redraws every second), and under each choice what it would show on this display.
   const genItem = getItem('image.frameGen');
-  const genAsked = factorOf(settings['image.frameGen']);
+  const genAsked = settings['image.frameGen'];
   const genLive = frameGenStats(latestStats());
   const genFps = stream.video && stream.video.fps > 0 ? stream.video.fps : 60;
-  const genMax = maxFactor(system.display ? system.display.refreshHz : 0, genFps);
+  const genHz = system.display ? system.display.refreshHz : 0;
   const genValue = !genItem
     ? ''
-    : genAsked === 1
+    : !isOn(genAsked)
       ? formatValue(genItem, 'off')
-      : genLive.fps > 0 && genLive.factor !== genAsked
-        ? genLive.factor > 1
-          ? t('qm.frameGen.used', { k: genAsked, used: genLive.factor })
-          : t('qm.frameGen.idle', { k: genAsked })
+      : genLive.fps > 0 && !genLive.active
+        ? t('qm.frameGen.idle')
         : genLive.gameFps > 0
-          ? t('qm.frameGen.game', { k: genAsked, game: fmtFps(genLive.gameFps) })
-          : `x${genAsked}`;
+          ? t('qm.frameGen.game', { shown: fmtFps(genLive.displayFps), game: fmtFps(genLive.gameFps) })
+          : t('qm.frameGen.shown', { shown: fmtFps(genLive.active ? genLive.displayFps : shownFps(genAsked, genHz, genFps)) });
   const genItems = genItem
     ? genItem.options.map((o) => ({
         label: pick(o.label),
-        sub: factorOf(o.value) > genMax ? (genMax > 1 ? t('qm.frameGen.over', { max: genMax }) : t('qm.frameGen.none')) : null,
-        checked: settings['image.frameGen'] === o.value,
+        sub: isOn(o.value) && genHz > 0 ? t('qm.frameGen.shown', { shown: fmtFps(shownFps(o.value, genHz, genFps)) }) : null,
+        checked: genAsked === o.value,
         onSelect: () => setSetting('image.frameGen', o.value),
       }))
     : [];
+  const lookItem = getItem('image.look');
+  const lookItems = lookItem
+    ? lookItem.options.map((o) => ({ label: pick(o.label), checked: settings['image.look'] === o.value, onSelect: () => setSetting('image.look', o.value) }))
+    : null;
   const hudItems = hudItem.options.map((o) => ({ label: pick(o.label), checked: settings['hud.mode'] === o.value, onSelect: () => setSetting('hud.mode', o.value) }));
   const profileItems = profiles.map((p) => ({
     label: p.name,
@@ -365,6 +367,8 @@ export function QuickMenu({ onClose, compare, watch, onOpenKeyboard, lowerProfil
         : null}
       ${pickerTile(null, t('qm.image'), `${info.outName} · ${info.method}${info.inactive ? ` (${t('hud.inactive')})` : ''}`, upscalerItems, { span: 2, accent: true })}
       ${genItem ? pickerTile(null, t('qm.frameGen'), genValue, genItems) : null}
+      ${lookItems ? pickerTile(null, t('qm.look'), formatValue(lookItem, settings['image.look']), lookItems) : null}
+      ${pickerTile(null, t('qm.profile'), profile ? profile.name : '–', profileItems)}
 
       <${SliderTile}
         icon=${stream.audio.muted ? 'volume-off' : 'volume'}
@@ -395,7 +399,6 @@ export function QuickMenu({ onClose, compare, watch, onOpenKeyboard, lowerProfil
         format=${(v) => formatValue(getItem('image.sharpen'), v)}
         onChange=${(v) => setSetting('image.sharpen', v)}
       />
-      ${pickerTile(null, t('qm.profile'), profile ? profile.name : '–', profileItems)}
       ${pickerTile(null, t('qm.stats'), formatValue(hudItem, settings['hud.mode']), hudItems)}
 
       <${Tile}

@@ -1,5 +1,6 @@
 #include "app/App.h"
 #include "app/Updater.h"
+#include "util/StartTrace.h"
 #include "util/Log.h"
 #include "util/Paths.h"
 #include "util/Strings.h"
@@ -43,6 +44,7 @@ namespace {
 ///                           milliseconds (without it: the system timer's own irregularity, about one)
 ///   --play-late <ms>:<n>    one picture in n of the file comes that many milliseconds late (the
 ///                           following ones on time), as on a network
+///   --play-lost <n>         one picture in n of the file never comes
 ///   --force-hdr             treat the display as an HDR one, to check the HDR path without it
 ///                           (a --shot file named *.raw then holds the values sent to the display)
 ///   --keep-sdr              with --play: show an HDR10 file as SDR, as a PS5 stream asked for
@@ -125,6 +127,8 @@ psr::LaunchOptions ParseArguments()
 			options.playFps = _wtof(args[++i].c_str());
 		else if(arg == L"--play-jitter" && hasValue)
 			options.playJitterMs = _wtof(args[++i].c_str());
+		else if(arg == L"--play-lost" && hasValue)
+			options.playLostEvery = _wtoi(args[++i].c_str());
 		else if(arg == L"--play-late" && hasValue)
 		{
 			const std::wstring value = args[++i];
@@ -148,6 +152,8 @@ psr::LaunchOptions ParseArguments()
 			options.bridgeTest = true;
 		else if(arg == L"--check-update")
 			options.checkUpdate = true;
+		else if(arg == L"--fetch-vfg")
+			options.fetchVfg = true;
 		else if(arg == L"--dev-xbox" && hasValue)
 			options.devXbox = psr::Narrow(args[++i]);
 		else if(arg == L"--dev-press" && hasValue)
@@ -233,6 +239,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 	psr::Log::Init(psr::Paths::LocalDir() / L"logs");
 	psr::Log::InstallCrashHandler();
 	psr::LogInfo("app", "Distalink {} starting", PSR_VERSION);
+	psr::StartTrace("log open");
 
 	// An automated check must not take the keyboard away from whoever is working.
 	if(options.exitAfterSec > 0)

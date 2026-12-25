@@ -5,7 +5,7 @@ import { html, cx, useState, useEffect, useRef, useUid } from '../lib/preact.js'
 import { t, tn, pick } from '../lib/i18n.js';
 import { itemState, optionBlock, missingCapability, capabilityPending, unmetRequires, formatValue, describeRequires, getSections, getItem } from '../lib/schema.js';
 import { comboFromEvent, isUsableCombo, sameCombo, splitCombo } from '../lib/hotkeys.js';
-import { Badge, IconButton, Kbd } from './ui.js';
+import { Badge, Button, IconButton, Kbd } from './ui.js';
 import { Icon } from './icon.js';
 import { Switch, Slider, Segmented, TextField } from './form.js';
 import { Select } from './popover.js';
@@ -231,7 +231,8 @@ export function hotkeyConflict(combo, ownKey, getValue) {
  * @param readOnly  shows the value without allowing changes (built-in profiles)
  * @param showAdvanced  false: the options of a choice marked "advanced" are left out
  *                      (the current value always stays)
- * @param info      { text, tone: 'info' | 'warn' }: a line computed for this setting, under its help
+ * @param info      { text, tone: 'info' | 'warn', actions?: [{ label, run }] }: a line computed for
+ *                  this setting, under its help, and the buttons that go with it
  */
 export function SettingItem({ item, value, onChange, onReset, system, getValue, readOnly = false, highlight = false, showAdvanced = true, info = null }) {
   const id = useUid('set');
@@ -365,10 +366,10 @@ export function SettingItem({ item, value, onChange, onReset, system, getValue, 
       <${IconButton}
         icon="search"
         variant="soft"
-        label=${t('settings.browse')}
+        label=${t(item.file ? 'settings.browseFile' : 'settings.browse')}
         disabled=${disabled}
         onClick=${async () => {
-          const res = await run('app.pickFolder', { title: pick(item.label), initial: value || '' });
+          const res = await run('app.pickFolder', { title: pick(item.label), initial: value || '', ...(item.file ? { file: item.file } : {}) });
           if (res.ok && res.result && res.result.path) onChange(res.result.path);
         }}
       />
@@ -427,6 +428,9 @@ export function SettingItem({ item, value, onChange, onReset, system, getValue, 
       </span>
       ${help ? html`<span class="set-help pretty" id=${helpId}>${help}</span>` : null}
       ${info && info.text ? html`<span class=${cx('set-info', info.tone === 'warn' && 'set-info--warn')} role="status">${info.text}</span>` : null}
+      ${info && info.actions && !readOnly
+        ? html`<span class="row row--wrap row--tight">${info.actions.map((a) => html`<${Button} key=${a.label} onClick=${a.run}>${a.label}<//>`)}</span>`
+        : null}
       ${notes.map((n, i) => html`<span class="set-note" key=${i}>${n}</span>`)}
     <//>
     <div class="set-ctl">

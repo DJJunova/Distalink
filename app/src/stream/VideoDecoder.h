@@ -48,7 +48,8 @@ public:
 
 	/// One access unit. Called on the network thread; returns false when the
 	/// unit could not be decoded (the console then sends a recovery frame).
-	bool Submit(const uint8_t *data, size_t size);
+	/// lost: pictures of the stream that never came since the last one submitted.
+	bool Submit(const uint8_t *data, size_t size, int lost = 0);
 
 	/// Set when the decoder had to restart and needs a keyframe to resume.
 	bool TakeKeyframeRequest() { return needKeyframe_.exchange(false); }
@@ -77,7 +78,7 @@ private:
 	int consecutiveErrors_ = 0;
 	/// Time spent handing pictures over during the current Submit (not decoding).
 	double handoverMs_ = 0.0;
-	int64_t pts_ = 0;
+	int64_t pts_ = -1; // the last picture's place in the stream, those that never came counted
 	std::vector<uint8_t> header_;
 	/// The stream's own description of its pictures, as last logged.
 	std::string describedFormat_;

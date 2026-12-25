@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <string_view>
 
 namespace psr {
 
@@ -76,6 +77,10 @@ public:
 		double refreshUs = 0; // when one of them began (any of them, a recent one)
 		double periodUs = 0;  // from one to the next
 		bool valid = false;
+		/// There is no refresh to aim at (V-Sync off, or a display that refreshes when it
+		/// is given a picture): pictures are only given even times, those of the stream's
+		/// rhythm with the room it needs.
+		bool free = false;
 	};
 
 	struct Plan
@@ -125,6 +130,19 @@ public:
 	};
 
 	DisplayPacer();
+	/// How many pictures out of all must find the room they need (nine in ten unless
+	/// told otherwise): the more of them, the evener the stream and the longer every
+	/// picture waits. The room follows what the stream itself needs either way: a
+	/// regular one gets next to none, whatever is asked for here. Kept by Reset and
+	/// Restart.
+	void SetReach(double share);
+	/// ...for each of the ways to show them the settings offer ("latency", "auto", "smooth"). On a
+	/// display about as fast as the stream, a picture that misses its refresh is not shown a
+	/// little later than the others: there is no refresh for it, and it, or one of the next ones,
+	/// is missing (see Backlog). More of them are to find their place there.
+	static double ReachFor(std::string_view pacing, double periodUs, double intervalUs);
+	/// A display about as fast as the stream, no more.
+	static bool AsFast(double periodUs, double intervalUs) { return periodUs > intervalUs * 0.9; }
 	/// A stream begins: nothing is known of its rhythm, nor of the display.
 	void Reset();
 	/// The pictures are shown another way from now on (frame generation switched on
@@ -134,45 +152,39 @@ public:
 	void Restart();
 	void SetTuning(const Tuning &tuning);
 
-	/// Frame generation: the most the work on an interval's first picture may take
-	/// for its pictures to be shown at refreshes chosen for them, the last one
-	/// `refreshesToLast` after the first. One thread makes and shows them: once a
-	/// turn ends after the next picture of the stream is due, each turn lasts a
-	/// whole number of refreshes (the first picture made, its refresh waited for,
-	/// then the others), and when that is more than the stream's interval the
-	/// thread falls further behind at every picture. So that number is what has to
-	/// fit: on a display the interval does not divide (165 Hz: 2.75 refreshes),
-	/// only two of them are there to be had.
-	double WorkThatFits(double intervalUs, double periodUs, double refreshesToLast) const;
 	/// How long after the next picture of the stream is due a turn may still end
 	/// (see the deadline of Schedule): nearly a refresh, which is how late a turn
 	/// ends at most when the work fits; 5 ms at most.
 	static double Slack(double periodUs);
+	/// Told of each picture first: the stream's interval without its accidents. measuredUs: as the
+	/// caller measures it over the last half second, which pictures that come in a bunch (after a
+	/// hold-up, at the very beginning) make far too short for as long; 0 while it has nothing to
+	/// measure. askedUs: what was asked of the console, which holds until enough of them came.
+	double Steady(double measuredUs, double askedUs);
+	/// Whether the display shows fewer pictures than the stream brings (30 or 50 Hz). There is
+	/// then no refresh to choose for each, only the newest one to show. (One that is hardly
+	/// slower counts as fast enough: see Backlog.)
+	bool TooSlow(double periodUs, double intervalUs);
+	/// The work on a picture takes longer than the stream gives: some are left out whatever is
+	/// done, and those that wait for their turn do so for nothing.
+	bool Overloaded() const { return overloaded_; }
 
 	/// readyUs: the picture is drawn, the graphics card has finished it and its own
 	/// time has come; it is now. intervalUs: the stream's cadence. capUs: the most
 	/// room the stream's irregularity may be given. deadlineUs: when the thread that
 	/// shows the pictures is needed for the next picture of the stream (0: no such
 	/// time): a picture whose time to be handed over begins later is handed over
-	/// then, for whichever refresh takes it. One thread shows the pictures: kept
+	/// then, for whichever refresh takes it (a turn may begin late by the room the rhythm is
+	/// given, and still end in time for its own refresh). One thread shows the pictures: kept
 	/// waiting for a refresh beyond that, it takes the next picture late, hands that
 	/// one over later still, and never makes up for it. lateUs: how long after it
 	/// could have this turn began (the thread was still busy with the pictures
 	/// before): when that lateness costs the picture a refresh, a few turns in a
-	/// row, the refresh is won back (the pictures that go with this one are shown
-	/// a refresh sooner, once: see Follow) rather than left lost for as long as the
-	/// stream and the display keep the same pace, which can be an hour.
-	Plan Schedule(int64_t readyUs, double intervalUs, const Clock &clock, double capUs, int64_t deadlineUs = 0, double lateUs = 0);
-	/// A picture that goes with the one last scheduled, a set time after it (frame
-	/// generation: the pictures of one interval follow each other by a number of
-	/// refreshes, whatever their own luck): meant for the refresh at latchUs, ready
-	/// at readyUs. The refresh after, when it is not ready in time for that one. And
-	/// an earlier one, down to leastLatchUs (0: none), when its time to be handed
-	/// over begins after deadlineUs: one picture shown a refresh sooner wins that
-	/// refresh back for the thread at once, where waiting until the very moment it
-	/// is needed would leave it as late for the next picture of the stream, and for
-	/// every one after it.
-	Plan Follow(double latchUs, int64_t readyUs, const Clock &clock, int64_t deadlineUs = 0, double leastLatchUs = 0);
+	/// row, the refresh is won back (a picture is shown a refresh sooner, once)
+	/// rather than left lost for as long as the stream and the display keep the same
+	/// pace, which can be an hour.
+	/// workUs: from the moment this turn began to readyUs (0: not told; see Overloaded).
+	Plan Schedule(int64_t readyUs, double intervalUs, const Clock &clock, double capUs, int64_t deadlineUs = 0, double lateUs = 0, double workUs = 0);
 	/// The presentation of the picture last scheduled was made: its number in the
 	/// swap chain, and when it was asked for.
 	void Presented(uint32_t number, int64_t askedUs);
@@ -192,6 +204,8 @@ public:
 
 private:
 	void Behind();
+	/// The line is drawn anew, from the pictures to come.
+	void NewLine();
 
 	struct Sent
 	{
@@ -208,7 +222,15 @@ private:
 		double readyUs = 0; // when it was ready
 	};
 	bool started_ = false;
+	int sincePause_ = 0; // pictures since the line was begun after a pause
 	std::deque<Sample> samples_; // the last pictures, stray ones left out: the line is drawn through them
+	double reach_ = 0;             // (see SetReach)
+	std::deque<double> lateness_;  // how long after its place on the line each of the last pictures was ready (this line: it goes with it)
+	double workUs_ = 0;            // the work on a picture lately (0: not known)
+	bool overloaded_ = false;
+	bool tooSlow_ = false; // (see TooSlow)
+	std::deque<double> intervals_; // the stream's, as measured at each of the last pictures (see Steady)
+	double steadyUs_ = 0;
 	double index_ = 0;
 	double lastReady_ = 0;
 	int costlyTurns_ = 0;  // turns in a row whose lateness cost their picture a refresh
@@ -281,6 +303,32 @@ private:
 	bool off_ = false;
 	bool gaveUp_ = false;
 	Figures figures_;
+};
+
+/// Pictures that pile up in front of the display. It shows one per refresh: when it is only about
+/// as fast as the stream (60 Hz), those that come at once after a hold-up of the network wait one
+/// behind the other, and so do all that follow. Nothing makes up for it: the delay would stay for
+/// as long as the stream lasts. A picture is then given up, and the next ones come a refresh sooner.
+class Backlog
+{
+public:
+	void Reset();
+	/// A picture is about to be handed over. inFront: how many of those before it the display has
+	/// not taken yet (none, but for a few pictures at most). clock: the display's refreshes.
+	/// true: give this one up.
+	bool GiveUp(int inFront, double nowUs, const DisplayPacer::Clock &clock);
+	/// The next picture may be given up: worth making sure of how many are in front of it.
+	bool Near() const;
+	uint64_t Count() const { return count_; }
+
+private:
+	int row_ = 0;        // pictures in a row that found others in front of them
+	double givenUs_ = 0; // when the picture before this one was given up (0: it was not)
+	int givenFront_ = 0; // how many were in front of it
+	int vain_ = 0;       // given up in a row without fewer of them in front of the next picture
+	double restUs_ = 0;
+	double againUs_ = 0;
+	uint64_t count_ = 0;
 };
 
 } // namespace psr

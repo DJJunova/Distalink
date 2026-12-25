@@ -1,7 +1,7 @@
 # Distalink.exe -- native host: window, WebView2 interface, Direct3D 11 video
 # pipeline, audio, controllers. Built with MSVC; dependencies come from vcpkg.
 cmake_minimum_required(VERSION 3.24)
-project(Distalink VERSION 0.7.4 LANGUAGES CXX)
+project(Distalink VERSION 0.8.0 LANGUAGES CXX)
 
 if(NOT MSVC)
 	message(FATAL_ERROR "Distalink.exe is built with MSVC. Use scripts/build.ps1.")
@@ -24,6 +24,7 @@ find_package(FFMPEG REQUIRED)
 # Xbox remote play: WebRTC (ICE, DTLS, SRTP, SCTP data channels) and the console's Opus sound.
 find_package(LibDataChannel CONFIG REQUIRED)
 find_package(Opus CONFIG REQUIRED)
+find_package(ZLIB REQUIRED)
 if(TARGET LibDataChannel::LibDataChannelStatic)
 	set(PSR_DATACHANNEL LibDataChannel::LibDataChannelStatic)
 else()
@@ -50,6 +51,8 @@ function(psr_shader_group group)
 	foreach(entry IN LISTS ARGN)
 		if(entry MATCHES "^VS")
 			set(profile vs_5_0)
+		elseif(entry MATCHES "^CS")
+			set(profile cs_5_0)
 		else()
 			set(profile ps_5_0)
 		endif()
@@ -67,8 +70,8 @@ function(psr_shader_group group)
 endfunction()
 
 psr_shader_group(video VSMain PSConvert PSBilinear PSNearest PSBicubic PSLanczos PSFinal
-	PSLumaReduce PSLumaChange PSPeak)
-psr_shader_group(framegen VSMain VSSplat PSSeen PSRank PSDetail PSFixed PSSplat PSMerge PSCompose)
+	PSLumaReduce PSLumaChange PSPeak PSAround PSAroundBlur PSClean)
+psr_shader_group(framegen VSMain CSPlace CSHide PSSeen PSRank PSDetail PSFixed PSMerge PSCompose)
 psr_shader_group(motion VSMain PSLuma PSDown PSSoften PSGradient PSTensor PSBlurH PSBlurV
 	PSProducts PSSolve PSProductsCubic PSSearch PSChoose PSMark PSAgree PSMedian PSResidual PSConfidence PSSpread PSSmooth
 	PSSettle PSMotion PSTrustRaw PSTrust PSGrey PSVisualize)
@@ -97,6 +100,7 @@ target_link_libraries(Distalink PRIVATE
 	${FFMPEG_LIBRARIES}
 	${PSR_DATACHANNEL}
 	Opus::opus
+	ZLIB::ZLIB
 	"${PSR_CORE_DIR}/distalink_core.lib"
 	d3d11 dxgi dxguid dwmapi shlwapi windowscodecs wlanapi avrt winmm iphlpapi ws2_32
 	ole32 oleaut32 uuid shell32 user32 gdi32 advapi32 crypt32 version propsys powrprof winhttp bcrypt)
@@ -136,6 +140,8 @@ if(_psr_have_dlss OR _psr_have_rtx_video)
 	set(_psr_nvidia_out "${CMAKE_CURRENT_BINARY_DIR}/nvidia")
 	add_library(distalink_nvidia SHARED
 		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/NvidiaModule.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/FrameGen.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/FrameGen.h"
 		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/Reflex.cpp"
 		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/Reflex.h")
 	set_target_properties(distalink_nvidia PROPERTIES
@@ -295,7 +301,8 @@ target_link_libraries(psr_input_check PRIVATE SDL3::SDL3 WIL::WIL nlohmann_json:
 # cadence (frame generation), the lookout, the display pacer and the clock it goes
 # by, the watch kept on NVIDIA Reflex's wait. tests/logic_check.cpp.
 add_executable(psr_logic_check EXCLUDE_FROM_ALL
-	../tests/logic_check.cpp src/app/StreamWatch.cpp src/render/Cadence.cpp src/render/DisplayPacer.cpp src/render/RefreshClock.cpp src/render/ReflexWatch.cpp
+	../tests/logic_check.cpp src/app/StreamWatch.cpp src/render/ArrivalPace.cpp src/render/Cadence.cpp src/render/ColorTable.cpp src/render/DisplayPacer.cpp
+	src/render/MotionTimeline.cpp src/render/RefreshClock.cpp src/render/ReflexWatch.cpp
 	src/util/Log.cpp src/util/Strings.cpp)
 target_include_directories(psr_logic_check PRIVATE src)
 target_compile_definitions(psr_logic_check PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)

@@ -5,6 +5,10 @@
 #include "util/Log.h"
 #include "util/Strings.h"
 
+extern "C" {
+#include <libavutil/frame.h>
+}
+
 #include <windows.h>
 
 #include <chrono>
@@ -112,7 +116,13 @@ bool DevPlayback::Start(const std::filesystem::path &file, bool hardware, double
 		return false;
 	}
 
-	if(!decoder_.Open(hevc, hardware, device_, [this](AVFrame *frame) { renderer_->SubmitFrame(frame); }))
+	const auto show = [this](AVFrame *frame) {
+		if(lostEvery_ > 0 && frame->pts % lostEvery_ == lostEvery_ - 1)
+			av_frame_free(&frame);
+		else
+			renderer_->SubmitFrame(frame);
+	};
+	if(!decoder_.Open(hevc, hardware, device_, show))
 		return false;
 	renderer_->SetStreaming(true);
 	LogInfo("dev", "Playing {}: {} pictures, {}", Narrow(file.filename().wstring()), units_.size(), hevc ? "HEVC" : "H.264");

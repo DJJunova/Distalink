@@ -5,6 +5,7 @@
 #include <d3d11.h>
 #include <wil/com.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -206,6 +207,7 @@ private:
 	ID3D11Device *device_ = nullptr;
 	ID3D11DeviceContext *context_ = nullptr;
 	bool ready_ = false;
+	std::map<ID3D11PixelShader *, const char *> names_; // (development aid: see PassTimer)
 
 	wil::com_ptr<ID3D11VertexShader> vertexShader_;
 	wil::com_ptr<ID3D11PixelShader> psLuma_;

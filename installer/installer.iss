@@ -232,6 +232,14 @@ Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: Relau
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#MyFirewallRule}"""; Flags: runhidden; RunOnceId: "DistalinkFirewallRule"
 #endif
 
+; Les bibliotheques de NVIDIA que l'utilisateur a fait telecharger (200 Mo) : elles
+; ne servent qu'a Distalink et partent avec lui, meme s'il garde ses reglages. (Pas
+; avec l'installeur d'essai : elles sont celles de la copie installee.)
+#ifndef TestInstall
+[UninstallDelete]
+Type: filesandordirs; Name: "{localappdata}\Distalink\nvidia-vfx-*"
+#endif
+
 [Code]
 const
   WebView2ClientKey = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';

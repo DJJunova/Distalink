@@ -56,8 +56,8 @@ export function resolveUpscaler(settings, gpu, lang = 'fr') {
   const usable = (id) => !!labels[id] && (id !== 'vsr_sdk' || gpu.vsrSdk) && (id !== 'vsr_driver' || gpu.vsrDriver)
     && (id !== 'dlss' || gpu.dlss) && (id !== 'fsr' || gpu.fsr) && (id !== 'xess' || gpu.xess);
   let id = settings['image.upscaler'];
-  // (as the host: "auto" with the lowest-latency pacing is the Lanczos filter)
-  if (id === 'auto' && settings['display.pacing'] === 'latency') id = 'lanczos';
+  // (as the host: "auto" is the Lanczos filter unless the smoothest motion was asked for)
+  if (id === 'auto' && settings['display.smoothness'] !== 'smooth') id = 'lanczos';
   if (id === 'auto' || !usable(id)) id = gpu.vsrSdk ? 'vsr_sdk' : gpu.vsrDriver ? 'vsr_driver' : 'lanczos';
   // As the host: DLSS, FSR and XeSS follow what enlarged the picture, and say what they are.
   if (id === 'dlss' || id === 'fsr' || id === 'xess') {
@@ -298,7 +298,8 @@ export function createCore({ schema, deliver, urlFlags }) {
 
   const useSaved = saved && !urlFlags.has('firstrun') && !firstRun;
   core.state = {
-    app: { name: 'Distalink', version: '0.7.4', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang },
+    app: { name: 'Distalink', version: '0.8.0', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang,
+      vfg: { state: 'absent', receivedBytes: 0, totalBytes: 187778681, diskBytes: 213739181, error: null } },
     system,
     settings,
     ui: (saved && !urlFlags.has('firstrun') && saved.ui) || {},

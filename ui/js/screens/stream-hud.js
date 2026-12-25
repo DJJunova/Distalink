@@ -5,7 +5,7 @@ import { t } from '../lib/i18n.js';
 import { fmtNumber, fmtFps, fmtMs, fmtMbps, fmtPct, fmtKbpsAsMbps } from '../lib/format.js';
 import { onStats, latestStats, series, troubleDuration } from '../lib/stats.js';
 import { upscalerShort, upscalerInactive, hostNamed } from '../lib/domain.js';
-import { frameGenStats, fmtDelay } from '../lib/framegen.js';
+import { frameGenStats, fmtDelay, fmtFactor } from '../lib/framegen.js';
 
 const HEALTH_KEYS = { excellent: 'health.excellent', good: 'health.good', unstable: 'health.unstable', poor: 'health.poor' };
 
@@ -120,9 +120,13 @@ export function StreamHud({ mode, position, warnOnly, stream }) {
         if (row && row.hidden === gen.active) row.hidden = !gen.active;
         if (gen.active) {
           // (with the game's own rate when the generation follows it: "jeu à 30 i/s")
-          const vars = { k: gen.factor, shown: fmtFps(gen.displayFps), delay: fmtDelay(gen.delayMs), game: fmtFps(gen.gameFps) };
-          set('frameGen', t(gen.gameFps > 0 ? 'hud.frameGen.game' : 'hud.frameGen.value', vars));
+          const vars = { k: fmtFactor(gen.factor), shown: fmtFps(gen.displayFps), delay: fmtDelay(gen.delayMs), game: fmtFps(gen.gameFps) };
+          set('frameGen', `${t(gen.gameFps > 0 ? 'hud.frameGen.game' : 'hud.frameGen.value', vars)}${gen.engine === 'nvidia' ? ' · NVIDIA VFG' : ''}`);
         }
+        // Measured by the host: from a picture's arrival to the refresh that shows it, and how
+        // even the motion is ("99,8 %": the share of pictures shown exactly in time).
+        set('display', s.displayDelayMs > 0 ? fmtMs(s.displayDelayMs, 1) : '–');
+        set('even', s.evenness >= 0 ? fmtPct(s.evenness * 100, 1) : '–');
       }
       if (mode === 'graph') {
         set('latNow', fmtMs(s.latencyMs, s.latencyMs < 10 ? 1 : 0));
@@ -169,6 +173,8 @@ export function StreamHud({ mode, position, warnOnly, stream }) {
           <div><dt>${t('hud.decode')}</dt><dd data-k="decode" /></div>
           <div><dt>${t('hud.upscale')}</dt><dd data-k="upscale" /></div>
           <div><dt>${t('hud.render')}</dt><dd data-k="render" /></div>
+          <div><dt>${t('hud.displayDelay')}</dt><dd data-k="display" /></div>
+          <div><dt>${t('hud.evenness')}</dt><dd data-k="even" /></div>
           <div><dt>${t('hud.framesLost')}</dt><dd data-k="lost" /></div>
           <div><dt>${t('hud.framesDropped')}</dt><dd data-k="dropped" /></div>
           <div class="hud-wide"><dt>${t('hud.source')}</dt><dd>${source}</dd></div>

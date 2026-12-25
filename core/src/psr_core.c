@@ -603,6 +603,7 @@ struct psr_session
 	bool ps5;
 	bool started;
 	volatile LONG frames_lost_total;
+	int32_t picture_last; /* number of the last picture handed over (-1: none yet) */
 };
 
 PSR_API void PSR_CALL psr_controller_state_idle(psr_controller_state *state)
@@ -644,14 +645,37 @@ static void to_chiaki_state(ChiakiControllerState *out, const psr_controller_sta
 	out->orient_w = in->orient_w;
 }
 
+/* How many pictures of the stream are missing right before the one being handed
+ * over, by the numbers they carry. The library's own count (frames_lost) leaves
+ * out those it skips while it waits for a key picture, which are as many instants
+ * of the game nobody sees. The header of the stream comes the same way without
+ * being a picture: the number is then still that of the one before. (Called on the
+ * thread that receives, from inside the receiver itself.) */
+static int32_t pictures_missing(psr_session *s, int32_t frames_lost)
+{
+	const ChiakiVideoReceiver *receiver = s->session.stream_connection.video_receiver;
+	if(!receiver || receiver->frame_index_cur < 0)
+		return 0;
+	const int32_t number = (ChiakiSeqNum16)receiver->frame_index_cur;
+	const int32_t last = s->picture_last;
+	if(number == last)
+		return 0;
+	s->picture_last = number;
+	if(last < 0)
+		return 0;
+	const int32_t distance = (ChiakiSeqNum16)(number - last);
+	return distance < 0x8000 ? distance - 1 : frames_lost;
+}
+
 static bool session_video_cb(uint8_t *buf, size_t buf_size, int32_t frames_lost, bool frame_recovered, void *user)
 {
 	psr_session *s = user;
 	if(frames_lost > 0)
 		InterlockedExchangeAdd(&s->frames_lost_total, frames_lost);
+	const int32_t missing = pictures_missing(s, frames_lost);
 	if(!s->cb.video)
 		return true;
-	return s->cb.video(buf, buf_size, frames_lost, frame_recovered ? 1 : 0, s->user) != 0;
+	return s->cb.video(buf, buf_size, missing, frame_recovered ? 1 : 0, s->user) != 0;
 }
 
 static void session_audio_settings_cb(uint32_t channels, uint32_t rate, void *user)
@@ -848,6 +872,7 @@ PSR_API psr_session *PSR_CALL psr_session_create(const psr_session_config *confi
 	s->cb = *callbacks;
 	s->user = user;
 	s->ps5 = chiaki_target_is_ps5((ChiakiTarget)config->target);
+	s->picture_last = -1;
 
 	ChiakiConnectInfo info;
 	memset(&info, 0, sizeof(info));

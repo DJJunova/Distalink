@@ -1,14 +1,18 @@
 #pragma once
 
+#include "render/ArrivalPace.h"
 #include "render/Cadence.h"
+#include "render/ColorTable.h"
 #include "render/DisplayPacer.h"
 #include "render/RefreshClock.h"
 #include "render/FrameGen.h"
 #include "render/MotionEstimator.h"
+#include "render/MotionTimeline.h"
 #include "render/Reflex.h"
 #include "render/ReflexWatch.h"
 #include "render/RtxVideo.h"
 #include "render/Upscalers.h"
+#include "render/VideoFrameGen.h"
 
 #include <windows.h>
 
@@ -20,6 +24,7 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -30,6 +35,10 @@ struct AVFrame;
 namespace psr {
 
 class D3DDevice;
+
+/// Frame generation asked for as many pictures as the display has refreshes (see
+/// RenderConfig::frameGen).
+constexpr int kFrameGenAll = 100;
 
 /// Everything about the picture that can change while a stream is running.
 struct RenderConfig
@@ -51,6 +60,15 @@ struct RenderConfig
 	int hue = 0;                   // degrees, -180..180
 	int temperature = 0;           // -50 (cool) .. 50 (warm)
 	std::string deband = "off";    // off, light, medium, strong
+	std::string cleanup = "off";   // what the encoder leaves taken off the stream's picture: off, light, medium, strong
+	int shadows = 0;               // -50..50
+	int highlights = 0;            // -50..50
+	int vibrance = 0;              // -50..50
+	int clarity = 0;               // 0..100
+	int grain = 0;                 // 0..100
+	/// A colour table laid over the picture (SDR pictures only), and its share, 0..100.
+	std::shared_ptr<const ColorTable> table;
+	int tableStrength = 100;
 	int zoom = 100;                // percent of the framed size, 50..300
 	/// auto: an HDR picture goes to the display as HDR when that display is in
 	/// HDR mode; off: always converted to SDR.
@@ -73,19 +91,38 @@ struct RenderConfig
 	int displayBits = 8;
 	int displayPeakNits = 0;     // 0: unknown
 	int displaySdrWhiteNits = 0; // level Windows gives SDR white in HDR mode, 0: unknown
-	std::string pacing = "latency"; // latency, balanced, smooth
+	/// How the stream's irregularity is made up for: "auto" (every picture finds its
+	/// place, for the least delay that allows it), "latency" (two milliseconds at most)
+	/// or "smooth" (nearly every one, whatever it takes).
+	std::string pacing = "auto";
 	bool vsync = true;
 	/// NVIDIA Reflex (see Reflex.h): the driver's low latency mode, and the graphics
 	/// card kept at its highest clock while the stream is shown.
 	bool reflex = false;
-	/// Frame generation: pictures shown for each picture of the stream, 1 (none)
-	/// to 6. Never more than the display can show: see displayHz.
+	/// Frame generation: pictures shown for each picture of the stream, 1 (none) to 8,
+	/// or kFrameGenAll: a new one at every refresh of the display. In whole refreshes
+	/// whatever is asked (see Renderer::RefreshStep), and never more than there are.
 	int frameGen = 1;
+	/// How far the motion of the last picture received is carried on, as a rule, while
+	/// the next is on its way, as a share of the time between two pictures of the game: the
+	/// more, the less delay, and the less true the pictures (see MotionTimeline). Up to a
+	/// quarter, they are about as good as those made between two (measured on the test
+	/// scene: 1.2 % of the picture visibly off instead of 0.9 %; 2.3 % at a half).
+	double frameGenCarry = 0.25;
+	/// ...and further when the next picture is late, rather than letting it freeze.
+	bool frameGenBridge = true;
+	/// Fewer pictures when the graphics card has no time for all of them.
+	bool frameGenAdapt = true;
 	/// Frame generation follows the game's own cadence: when the console sends each
 	/// picture of the game several times (a game at 30 pictures per second inside
 	/// a 60 per second stream), the pictures generated are spread between two
 	/// pictures of the game, not between a picture and its copy.
 	bool frameGenCadence = true;
+	/// What makes the generated pictures: "distalink" (FrameGenerator), or "nvidia" (Video
+	/// Frame Generation: see VideoFrameGen), whose libraries are in vfgFolder (empty: not there).
+	std::string frameGenEngine = "distalink";
+	std::wstring vfgFolder;
+	int vfgMode = 1; // 0 (light) to 2 (the finest)
 	int displayHz = 0; // pictures per second of the display the window is on, 0: unknown
 	int streamFps = 0; // pictures per second the stream was asked for, 0: unknown (measured then)
 	bool compare = false;
@@ -115,8 +152,21 @@ struct RenderStats
 	double displayFps = 0;
 	/// Frame generation: pictures shown per picture of the stream right now (1: none),
 	/// and what it adds to the delay, in milliseconds.
-	int frameGen = 1;
+	double frameGen = 1;
 	double frameGenDelayMs = 0;
+	/// ...of the pictures shown, the share made past the last one received (its motion
+	/// carried on), and of the refreshes, the share that had nothing new to show.
+	double frameGenCarried = 0;
+	double frameGenFrozen = 0;
+	/// What makes the pictures: "distalink" or "nvidia".
+	std::string frameGenEngine;
+	/// From a picture's arrival (decoded) to the refresh of the display that shows it, as
+	/// Windows tells it afterwards, in milliseconds; 0: not known.
+	double displayDelayMs = 0;
+	/// How even the motion is, over the last second: the share of the pictures that stayed on
+	/// screen as long as the others, or with frame generation of the refreshes that got a
+	/// picture of their own in time. Below 0: not known.
+	double evenness = -1;
 	/// Pictures per second the game itself produces, when frame generation found
 	/// that the stream carries each of them several times; 0 otherwise.
 	double gameFps = 0;
@@ -145,15 +195,10 @@ struct RenderStats
 	bool rtxHdr = false;
 	/// NVIDIA Reflex is in use for this stream.
 	bool reflex = false;
-	/// Pictures shown since the stream began, generated ones included, and generated
-	/// pictures given up: the next picture of the stream was already there, or the
-	/// display was a refresh behind (see Renderer::DrawFrame).
+	/// Pictures shown since the stream began, generated ones included, and refreshes of
+	/// the display that did not get theirs in time (with frame generation).
 	uint64_t picturesShown = 0;
-	uint64_t picturesGivenUp = 0;
-	/// With frame generation: how long after their time the pictures of the stream
-	/// were presented, summed (microseconds), and how many of them that is.
-	int64_t frameGenWaitUs = 0;
-	uint64_t frameGenWaits = 0;
+	uint64_t refreshesMissed = 0;
 };
 
 /// Draws the decoded video into the main window's swap chain, underneath the
@@ -172,6 +217,8 @@ public:
 	/// Called on the main thread once the render thread knows what the graphics
 	/// card can do (VsrSdkAvailable becomes meaningful).
 	void SetCapabilitiesChanged(std::function<void()> callback) { capabilitiesChanged_ = std::move(callback); }
+	/// Called on the main thread once something has been drawn in the window (each Start).
+	void SetDrawn(std::function<void()> callback) { drawn_ = std::move(callback); }
 	/// Called on the main thread when Windows reports that the graphics device is
 	/// gone (driver update or crash). Nothing more is drawn until the owner has
 	/// stopped the renderer, recreated the device and started it again.
@@ -224,6 +271,8 @@ public:
 	/// True once after frame generation was reduced because the graphics card
 	/// could not produce the pictures in time.
 	bool TakeFrameGenSlowNotice() { return fgSlowNotice_.exchange(false); }
+	/// NVIDIA Video Frame Generation was chosen and could not start: told once.
+	bool TakeVfgFailedNotice() { return vfgFailedNotice_.exchange(false); }
 	/// NVIDIA Reflex was asked for and this card's driver does not offer it: told once.
 	bool TakeReflexMissingNotice() { return reflexMissingNotice_.exchange(false); }
 	/// false once it is known that NVIDIA Reflex cannot be used on this graphics
@@ -262,6 +311,8 @@ private:
 		float misc[4];
 		float dir[4];
 		float extra[4];
+		float look[4];
+		float look2[4];
 	};
 
 	struct Target
@@ -286,12 +337,16 @@ private:
 	void ReleasePipeline();
 	void ApplyPendingResize();
 	void DrawIdle();
-	/// judged: the picture was already measured for the game's cadence (it was
-	/// taken from the queue by the turn before: see SkipRepeatedPictures).
-	void DrawFrame(AVFrame *frame, bool judged = false);
+	void DrawFrame(AVFrame *frame);
 	/// own: the presentation of the stream's own picture (NVIDIA Reflex is told of
-	/// it), not of a generated picture or of the idle colour.
-	void Present(bool own = false);
+	/// it), not of a generated picture or of the idle colour. again: nothing was drawn,
+	/// the picture on screen stays one more refresh.
+	/// false: Windows refused it, and nothing waits for the display on its account.
+	bool Present(bool own = false, bool again = false);
+	bool ShowPicture(const RenderConfig &config, int64_t number, int64_t entered, int64_t dueUs, double intervalUs, std::unique_lock<std::recursive_mutex> &d3d);
+	/// Sleeps until a picture of the stream comes, something is asked of this thread, or,
+	/// with frame generation, a refresh of the display is to be given its picture.
+	void WaitForWork(DWORD waitMs);
 	// NVIDIA Reflex (see Reflex.h and ReflexWatch.h)
 	bool OpenReflex();
 	uint32_t ReflexWanted(const RenderConfig &config);
@@ -301,7 +356,7 @@ private:
 	void ReflexSleep();
 	void ReportReflex();
 	/// In step with the display: waits until it has taken the last presentation.
-	void WaitForRoom(bool vsync);
+	void WaitForRoom(const RenderConfig &config);
 	bool EnsureDoneFence();
 	bool WaitDone();
 	void RestartPacer(int mode, bool anew = false);
@@ -311,8 +366,6 @@ private:
 	/// Sleeps, then spins for the last fraction of a millisecond, until that instant.
 	void WaitUntil(int64_t whenUs);
 	void WaitAbout(int64_t whenUs);
-	/// The next picture of the stream is waiting and its time has come.
-	bool NextPictureDue();
 	/// When the picture that waits is to be shown (0: none waits).
 	int64_t NextDueUs();
 	DWORD FrameWaitMsLocked() const;
@@ -346,31 +399,51 @@ private:
 	/// The same for a picture that is not drawn (window minimised).
 	void ProbeHidden(AVFrame *frame);
 
-	// Frame generation that follows the game's own cadence (see CadenceDetector).
-	/// Pictures shown per picture of the stream: what was asked for, within what
-	/// the display shows and what this graphics card proved able to make in time.
-	int FrameGenFactor(const RenderConfig &config, double intervalUs) const;
-	struct CadenceRead;
-	/// Asks the graphics card how much this picture differs from the one measured
-	/// before it; the answer is read later (ReadMeasure). skipped: pictures of the
-	/// stream never seen since that one. false: nothing was asked (the first
-	/// picture, or too many answers still awaited).
-	bool IssueMeasure(AVFrame *frame, int width, int height, bool tenBit, int skipped);
-	/// The oldest answer awaited, if the graphics card has it. 1: read (entry says
-	/// which picture it was about), 0: not ready, -1: lost.
-	int ReadMeasure(double &change, CadenceRead &entry);
-	/// What this picture is, by the cadence found so far (its measurement is asked
-	/// for here and reaches the detector a picture or two later).
-	CadenceDetector::Kind JudgePicture(AVFrame *frame, int width, int height, bool tenBit);
-	/// A repeated picture the cadence announced: there is nothing to do with it.
-	bool ExpectedRepeat(CadenceDetector::Kind kind) const;
-	/// During the generation: the pictures of the stream that are waiting, as long
-	/// as they repeat the one being shown, are taken and given up. false: one of
-	/// them is something else; it is kept (heldFrame_) to be drawn next. width,
-	/// height, tenBit, format: those of the picture being shown (AVFrame::format).
-	bool SkipRepeatedPictures(int width, int height, bool tenBit, int format);
-	/// The next picture of the stream if its time has come, without waiting.
-	AVFrame *TakeWaitingFrame();
+	// Frame generation, refresh by refresh (RendererRefreshes.cpp; see MotionTimeline).
+	/// It was asked for and can be done with this picture.
+	bool FrameGenAllowed(const RenderConfig &config) const;
+	/// This picture's place in the stream, those that never came or were given up counted.
+	int64_t PlaceInStream(const AVFrame *frame);
+	/// Refreshes of the display from one picture shown to the next.
+	int RefreshStep(const RenderConfig &config, double streamUs) const;
+	void StartRefreshes(const RenderConfig &config, double streamUs);
+	void StopRefreshes();
+	/// Nothing is shown for the moment (window hidden, stream stalled): the refreshes
+	/// are left alone until the next picture.
+	void PauseRefreshes();
+	void SetQueue(UINT pictures, UINT buffers);
+	UINT QueueFor(const RenderConfig &config) const;
+	void ReadRefreshes(const RenderConfig &config);
+	double RefreshLeadUs() const;
+	void ServeRefreshes(int64_t untilUs);
+	int64_t NextServeUs() const;
+	bool ShowRefresh(double refreshUs);
+	/// The picture on screen becomes the one before: what follows is worked on.
+	void TurnPicture(std::unique_lock<std::recursive_mutex> &d3d);
+	/// The new picture and all it takes to go on from it are on their way: what it is,
+	/// and when it came in. follows: there is a motion from the one before to it.
+	void PictureBegun(Target &shown, bool hdr, int64_t index, int64_t arrivedUs, bool follows);
+	void PictureReady();
+	void JudgePace(const RenderConfig &config, double streamUs);
+	void ReportRefreshes();
+	/// The final pass of one picture into the window's next buffer.
+	bool DrawToWindow(const Target &picture);
+	/// The final pass of one picture into any target, with what it needs of that picture.
+	void DrawFinal(const Target &picture, ID3D11ShaderResourceView *beside, ID3D11RenderTargetView *target, int width, int height, const ShaderParams &params,
+			const D3D11_VIEWPORT *viewport);
+	/// The texture of the colour table asked for, made when it changes. nullptr: none.
+	ID3D11ShaderResourceView *TableView(const std::shared_ptr<const ColorTable> &table);
+
+	// ...that follows the game's own cadence (see CadenceDetector).
+	/// Asks the graphics card how much this picture differs from the one before it.
+	/// false: nothing was asked (the first picture).
+	bool IssueMeasure(AVFrame *frame, int width, int height, bool tenBit);
+	/// The answer, once the card has it. false: lost.
+	bool ReadMeasure(double &change);
+	/// What a picture of the stream is to the game: a new one of its pictures, a copy of the
+	/// one before on the way to the next, or the same again on a screen where nothing moves.
+	enum class Brings { New, Copy, Still };
+	Brings JudgePicture(AVFrame *frame, int width, int height, bool tenBit, int64_t index, std::unique_lock<std::recursive_mutex> &d3d);
 	void CountRepeatedPicture();
 	/// The pictures per second when none was shown for a while: the figures are
 	/// brought down to what really was shown (a stream that stalls, a hidden window).
@@ -457,14 +530,10 @@ private:
 	std::vector<ScreenshotRequest> screenshots_;
 
 	std::mutex queueMutex_;
-	enum class Pacing { Latency, Balanced, Smooth };
-	Pacing pacing_ = Pacing::Latency;
+	enum class Pacing { Latency, Auto, Smooth };
+	Pacing pacing_ = Pacing::Auto;
 	std::deque<QueuedFrame> queue_;
-	int64_t lastArrivalUs_ = 0;
-	int64_t lastDueUs_ = 0;
-	std::deque<int64_t> arrivals_; // when the last pictures came in, to measure their cadence
-	double intervalUs_ = 16667.0;
-	double jitterUs_ = 0.0;
+	ArrivalPace arrivals_; // how the pictures come, and when each may be worked on
 	std::atomic<uint64_t> dropped_{ 0 };
 
 	// ---- render thread only
@@ -474,6 +543,13 @@ private:
 	/// A presentation was made since the last wait on that handle: there is a
 	/// signal to wait for.
 	bool presentedSinceWait_ = true;
+	/// See TakeRoom: a signal was taken and no picture handed over for it yet; those that
+	/// stand for nothing, still to be taken out.
+	bool roomTaken_ = false;
+	int extraSignals_ = 0;
+	bool TakeRoom(DWORD waitMs);
+	bool NothingWaits() const;
+	int InFront(DWORD waitMs);
 	UINT swapChainFlags_ = 0;
 	int backWidth_ = 0;
 	int backHeight_ = 0;
@@ -502,6 +578,9 @@ private:
 	wil::com_ptr<ID3D11PixelShader> psLumaReduce_;
 	wil::com_ptr<ID3D11PixelShader> psLumaChange_;
 	wil::com_ptr<ID3D11PixelShader> psPeak_;
+	wil::com_ptr<ID3D11PixelShader> psAround_;
+	wil::com_ptr<ID3D11PixelShader> psAroundBlur_;
+	wil::com_ptr<ID3D11PixelShader> psClean_;
 	wil::com_ptr<ID3D11SamplerState> samplerLinear_;
 	wil::com_ptr<ID3D11SamplerState> samplerPoint_;
 	wil::com_ptr<ID3D11RasterizerState> rasterizer_;
@@ -552,7 +631,10 @@ private:
 	/// The peak followed over time, in SDR whites (1: nothing above white), and the
 	/// time of the picture it was last moved by.
 	double peakFollowed_ = 1.0;
+	double peakMeasured_ = 1.0; // ...on its way to this one
 	int64_t peakFollowedUs_ = 0;
+	/// The highlights of a screen where nothing moves are still on their way to their place.
+	bool PeakSettling() const;
 	/// What the conversion is given: where the shoulder starts (1: no shoulder) and
 	/// the light it brings to white, both in SDR whites.
 	float toneKnee_ = 1.0f;
@@ -562,6 +644,10 @@ private:
 	std::vector<float> peakCells_;
 
 	Target rgb_;    // stream resolution
+	Target clean_;  // the same, being cleaned of what the encoder leaves
+	Target around_[2]; // the luma of the picture going to the window, blurred and small (clarity)
+	std::shared_ptr<const ColorTable> tableHeld_; // the colour table the texture holds
+	wil::com_ptr<ID3D11ShaderResourceView> tableView_;
 	Target temp_;   // output width x stream height (Lanczos first pass)
 	Target scaled_; // output resolution
 	Target hdr_;    // output resolution, HDR10: what RTX Video HDR makes of scaled_
@@ -672,6 +758,14 @@ private:
 	/// Counts the changes of what the user chose for these technologies (which one,
 	/// its model or version, what enlarges before it): "could not run" and "too slow"
 	/// were said of one choice, another is tried afresh.
+	/// Every change asked of the renderer is counted, and what the last picture drawn was drawn
+	/// with is kept: on a screen where nothing moves, a change is what has it drawn again.
+	std::atomic<uint32_t> configChanges_{ 0 };
+	uint32_t configDrawn_ = 0;
+	/// The choices of the user's that frame generation's pace depends on: "too slow" was said
+	/// of the ones before.
+	std::atomic<uint32_t> fgChoices_{ 0 };
+	uint32_t fgChoiceSeen_ = 0;
 	std::atomic<uint32_t> temporalChoices_{ 0 };
 	uint32_t temporalChoiceSeen_ = 0;
 	bool dlssFailed_ = false;
@@ -686,6 +780,8 @@ private:
 	bool prepareVsr_ = false;
 	bool timerPeriodSet_ = false;
 	std::function<void()> capabilitiesChanged_;
+	std::function<void()> drawn_;
+	bool drawnTold_ = false;
 	std::function<void()> deviceLostCallback_;
 	std::atomic<bool> deviceLost_{ false };
 
@@ -719,29 +815,95 @@ private:
 
 	// Frame generation
 	FrameGenerator frameGen_;
+	VideoFrameGen vfg_;       // NVIDIA's generator, when it was chosen
+	bool vfgInUse_ = false;   // it makes the pictures between the two of now
+	bool vfgFollows_ = false; // the last pair it was given ended with the picture kept in fgPrevious_
+	bool vfgFailed_ = false;  // it could not start (told once, until it runs again)
+	std::atomic<bool> vfgFailedNotice_{ false };
+	bool fgOwnMotion_ = false; // Distalink's own generator is ready to go from the two of now
 	Target fgPrevious_;  // the previous picture of the stream, as it was shown
 	Target fgPicture_;   // the picture being generated
 	bool fgHavePrevious_ = false;
 	bool fgPreviousHdr_ = false; // fgPrevious_ holds HDR10 values (PQ, BT.2020), not SDR ones
 	bool fgFailed_ = false;      // could not start on this graphics card: not tried again
-	int fgCeiling_ = 6;          // lowered during a stream when the card cannot keep the pace
+	bool fgGivenUp_ = false;     // the card has no time for it during this stream
+	int fgStepMore_ = 0;         // more refreshes from one picture to the next than asked: the card could not keep up
 	int fgLateCycles_ = 0;
 	std::atomic<bool> fgSlowNotice_{ false };
+	/// What the final pass does to every picture that goes to the window, as the last picture of the stream left it.
+	struct WindowPass
+	{
+		ShaderParams params{};
+		D3D11_VIEWPORT viewport{};
+		bool bars = false;    // the picture leaves some of the window uncovered
+		bool compare = false; // beside the stream's own picture
+		bool usable = false;
+	};
+	WindowPass windowPass_;
+	std::atomic<bool> fgLive_{ false }; // the refreshes are being served (see StartRefreshes)
+	MotionTimeline timeline_;
+	int64_t streamPlace_ = 0;    // the last picture's place in the stream
+	int64_t streamNumber_ = -1;  // ...and the number it came with
+	Target *fgShown_ = nullptr;  // the newest picture of the stream, where it was drawn (nullptr: none to go from)
+	bool fgShownHdr_ = false;
+	int64_t fgNewest_ = 0, fgBefore_ = 0;       // the numbers of the two pictures
+	int64_t fgNewestCameUs_ = 0, fgBeforeCameUs_ = 0; // ...and when they came in
+	int64_t fgBegunUs_ = 0;      // when the card was given the newest one
+	int64_t fgReadyAtUs_ = 0;    // when it had done with it (0: not yet)
+	uint64_t fgReadyValue_ = 0;  // what the fence says then (0: nothing is awaited)
+	HANDLE readyEvent_ = nullptr;
+	double fgBusyUs_ = 6000.0;   // how long that usually takes
+	int fgSettling_ = 0;         // pictures still to come that say nothing of it (the first have everything to set up)
+	double fgJudgeUs_ = 3000.0;  // ...and how long to know a copy from a new picture
+	double nextRefreshUs_ = 0;   // the next refresh to be given a picture (0: not known yet)
+	double fgPeriodUs_ = 0;      // from one to the next
+	int64_t fgFullUntilUs_ = 0;  // the display has not taken anything for a while: asked again then
+	/// The pictures handed over last, by their number in the swap chain, and the refresh each is for.
+	struct Queued
+	{
+		UINT number = 0;
+		double refreshUs = 0;
+		int64_t cameUs = 0; // when the picture of the stream it is came in (0: a generated one)
+	};
+	Queued queuedPictures_[64];
+	UINT queueLength_ = 1;       // pictures that may wait for the display
+	bool buffersNew_ = true;     // nothing was presented since the swap chain's buffers were made: there is no picture to repeat
+	int64_t fgFullSinceUs_ = 0;  // ...or since when it has announced none (0: it has)
+	int fgNoRoom_ = 0;           // times in a row that lasted too long
+	double lastSyncUs_ = 0;
+	double fgGuardUs_ = 0;       // before a refresh, when its picture must have been handed over
+	double fgSooner_ = 0;        // pictures shown before their refresh lately
+	bool fgNoQueue_ = false;     // ...so often that none is handed over ahead any more
+	int fgModeCheck_ = 0;
+	bool fgComposed_ = false;    // the desktop is composed: what is handed over for a refresh is seen at the next
+	uint32_t fgTimed_ = 0;
+	uint64_t fgMissed_ = 0;      // refreshes that did not get their picture in time
+	uint64_t fgMissedBefore_ = 0;
+	int64_t fgSlowerUntilUs_ = 0; // the game is slower than the stream, on a display that shows no more than the stream (see DrawFrame)
+	int64_t fgReportUs_ = 0;
+	MotionTimeline::Figures fgReported_;
+	MotionTimeline::Figures fgWindowFigures_; // (over the second the figures shown are of)
+	double fgCarried_ = 0;
+	double fgFrozen_ = 0;
+	uint64_t fgWindowMissed_ = 0;
+	double displayDelayMs_ = 0;  // (smoothed)
+	double evenness_ = -1;
+	DisplayPacer::Figures evenFigures_; // (at the beginning of that second)
+	/// A picture that came in at cameUs was on screen from shownUs on.
+	void CountDisplayDelay(int64_t cameUs, double shownUs);
+	int fpsWindowNews_ = 0;      // pictures of the game over that second (the stream's without its copies)
+	bool fpsWindowFixed_ = false; // the screen was fixed at some time of it: they say nothing
+	void CloseFiguresWindow(int64_t now);
+	double gameFps_ = 0;
+	uint64_t fgReportedMissed_ = 0;
 	bool motionThisFrame_ = false; // the motion of the current picture is already estimated (DLSS did it)
 	bool motionBothSides_ = false; // this picture's estimate is also for frame generation (see MotionEstimator::Estimate)
 	int64_t lastMotionUs_ = 0;
 	HANDLE paceTimer_ = nullptr;
 	uint64_t shownPictures_ = 0;
-	uint64_t fgGivenUp_ = 0; // generated pictures not shown: the next picture of the stream was there, or a refresh was won back
-	int64_t fgWaitSumUs_ = 0; // from the time each picture of the stream was due to its presentation, summed
-	uint64_t fgWaitCount_ = 0;
-	double fgMeasuredDelayMs_ = 0; // the same, per picture, smoothed: the delay the generation adds
-	int fgCatchUpHold_ = 0;   // intervals left before a refresh may be won back again (see DrawFrame)
 	int64_t fgTurnUs_ = 0;    // when pictures were last generated from (0: not yet): a pause starts the generator anew
 	int shownWindowPictures_ = 0;
 	double displayFps_ = 0;
-	int fgFactorInUse_ = 1;
-	double fgDelayMs_ = 0;
 
 	// Frame generation following the game's cadence
 	CadenceDetector cadence_;
@@ -751,36 +913,14 @@ private:
 	Target cadenceGrid_;     // what PSLumaChange makes of the two
 	static constexpr int kCadenceGridWidth = 16;
 	static constexpr int kCadenceGridHeight = 9;
-	/// The answers still awaited from the graphics card, oldest first (a ring).
-	struct CadenceRead
-	{
-		wil::com_ptr<ID3D11Texture2D> staging;
-		int skipped = 0;    // pictures of the stream never seen before this one
-		int unmeasured = 0; // pictures judged before this one that could not be measured
-		int unmeasuredSkipped = 0; // pictures never seen before those (told with the first of them)
-		CadenceDetector::Kind guess = CadenceDetector::Kind::New; // what it was taken for meanwhile
-		bool guessed = false;
-	};
-	CadenceRead cadenceReads_[4];
-	int cadenceReadFirst_ = 0;
-	int cadenceReadCount_ = 0;
-	int cadenceUnmeasured_ = 0; // pictures judged since the last one measured, that could not be
-	int cadenceUnmeasuredSkipped_ = 0; // pictures never seen before those
-	int cadenceUnseen_ = 0;     // pictures of the stream that went to a window not shown, since the last one judged
-	int cadenceUnsure_ = 0;     // pictures to come that are drawn whatever the cadence says (see JudgePicture)
-	int64_t lastMotionPts_ = -1;    // (development aid: number of the picture the motion was last estimated from)
-	bool cadenceFollowing_ = false; // the picture being judged is handled by the game's cadence
+	wil::com_ptr<ID3D11Texture2D> cadenceStaging_; // ...where it can be read
+	int64_t cadenceLast_ = -1;   // the last picture judged
+	int cadenceStill_ = 0;       // pictures in a row that were the very same as the one before
+	/// Something other than the game has changed since the last picture was drawn.
+	bool RedrawDue();
 	bool cadenceOn_ = false;
-	bool cadenceWasLocked_ = false;
-	int cadenceRatio_ = 1;   // stream pictures per picture of the game for the picture being drawn
-	double gameFps_ = 0;
-	/// A picture taken from the queue while generating, that turned out not to
-	/// repeat the one on screen: the next to be drawn, already measured unless it
-	/// was of another size or coding (heldJudged_ false: judged when drawn).
-	AVFrame *heldFrame_ = nullptr;
-	CadenceDetector::Kind heldKind_ = CadenceDetector::Kind::New;
-	bool heldJudged_ = false;
-	// (for the log: how often the cadence holds, how often it was guessed wrong)
+	int64_t lastMotionPts_ = -1; // (development aid: number of the picture the motion was last estimated from)
+	// (for the log: how often the cadence holds)
 	int64_t cadenceReportUs_ = 0;
 	int64_t cadenceLogUs_ = 0;
 	int cadenceMissed_ = 0;
@@ -788,10 +928,6 @@ private:
 	int cadenceLockedPictures_ = 0;
 	int cadenceLocks_ = 0;
 	int cadenceSkipped_ = 0;
-	int cadenceGuesses_ = 0;
-	int cadenceWrongGuesses_ = 0;
-	int64_t cadenceLateSum_ = 0;
-	bool cadenceInLoop_ = false; // (for the development trace)
 	int64_t lastPresentUs_ = 0; // when the last presentation returned
 	int64_t lastPresentAskedUs_ = 0; // ...and when it was asked for
 
@@ -800,18 +936,23 @@ private:
 	/// What the pacer is following: nothing (0), the stream's own pictures (1), or every
 	/// picture shown with frame generation at factor n (1 + n).
 	int paceMode_ = 0;
+	/// Pictures that pile up in front of a display hardly faster than the stream.
+	Backlog backlog_;
+	/// Of the pictures that wait for their turn only the newest is of use: the display, or the
+	/// graphics card, cannot show them all. (Read by the thread that brings them.)
+	std::atomic<bool> newestOnly_{ false };
+	int paceDisplayHz_ = 0; // the display the pacer was last asked about
 	/// The pacer gave this display up (it does not show pictures by its clock): when
 	/// it is given another try, and how many times that happened in this stream.
 	int64_t paceRetryUs_ = 0;
 	int paceGaveUps_ = 0;
-	/// Frame generation: the work of an interval leaves the time to show its pictures
-	/// at refreshes chosen for them (see DrawFrame).
-	bool fgPaceFits_ = true;
 	wil::com_ptr<ID3D11DeviceContext4> context4_;
 	wil::com_ptr<ID3D11Fence> doneFence_; // signalled by the graphics card when it has finished a picture
 	HANDLE doneEvent_ = nullptr;
 	uint64_t doneValue_ = 0;
-	bool doneFailed_ = false; // no such fence on this system
+	bool doneFailed_ = false; // no such fence on this system, or it stopped answering:
+	int64_t doneRetryUs_ = 0; // ...when it is asked again (0: never, there is none)
+	int64_t doneRestUs_ = 0;  // ...and how long it was left alone the last time
 	int doneTimeouts_ = 0;    // waits for it in a row that ended without its answer
 	uint64_t doneReached_ = 0; // ...and how far it had got at the last of them
 	// The display's refreshes, drawn from the swap chain's statistics
@@ -822,14 +963,23 @@ private:
 	static constexpr double kOnGridUs = 200.0;
 	int64_t rhythmReportUs_ = 0;
 	DisplayPacer::Figures rhythmReported_;
+	uint64_t givenUpReported_ = 0;
 	// (development aid: the display's readings as they came, for the trace)
 	UINT traceSyncCount_ = 0;
 	UINT tracePresentCount_ = 0;
 	UINT tracePresentRefresh_ = 0;
 	double traceSyncUs_ = 0;
+	// (development aid: what the next presentation shows, for the trace: the numbers of the
+	// pictures it stands between, and how far from the one to the other)
+	int64_t traceFrom_ = -1;
+	int64_t traceTo_ = -1;
+	double tracePhase_ = 1.0;
+	int64_t traceCameUs_ = 0;
+	double traceMeantUs_ = 0;
+	/// cameUs: when the later of the two came in; meantUs: the refresh it is for (0: none was chosen).
+	void TracePresentation(int64_t from, int64_t to, double phase, int64_t cameUs, double meantUs);
 	int64_t lastTakenUs_ = 0;   // when the picture last taken from the queue had come in
 	int64_t lastTakenDueUs_ = 0; // and when it was to be shown
-	uint64_t cadenceDropped_ = 0; // the queue's count of pictures given up, when the last picture was judged
 	int gpuQueryIndex_ = 0;
 	bool gpuTimerOpen_ = false;
 	double upscaleGpuMs_ = 0;

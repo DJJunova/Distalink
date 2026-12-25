@@ -45,10 +45,17 @@ void App::InitUpdates()
 	callbacks.found = [this](const std::string &version, bool manual) { OnUpdateFound(version, manual); };
 	callbacks.ready = [this](const std::string &version) { OnUpdateReady(version); };
 	updater_.Init(std::move(callbacks));
+	vfgKit_.Init([this] {
+		ApplyRenderConfig(); // (its folder, once it is there and checked)
+		if(uiReady_)
+			PushState({ "app" });
+	});
 	releaseNotes_.Init();
 	updateCheckDueMs_ = SteadyMs() + kFirstCheckDelayMs;
 	if(options_.checkUpdate)
 		updater_.Check(true);
+	if(options_.fetchVfg)
+		vfgKit_.Download();
 }
 
 void App::OnUpdateTick(int64_t now)
@@ -60,6 +67,17 @@ void App::OnUpdateTick(int64_t now)
 	// (follows the setting: "notify only" chosen meanwhile installs nothing at exit)
 	updater_.SetInstallAtExit(install && updater_.GetPhase() == Updater::Phase::Ready);
 
+	if(session && vfgKit_.GetPhase() == VfgKit::Phase::Downloading)
+	{
+		vfgKit_.Cancel();
+		vfgWaiting_ = true;
+		TellVfgWaits();
+	}
+	else if(vfgWaiting_ && !session)
+	{
+		vfgWaiting_ = false;
+		vfgKit_.Download();
+	}
 	if(releaseNotesWaiting_ && !session)
 	{
 		releaseNotesWaiting_ = false;
@@ -155,6 +173,54 @@ void App::PrepareInstallAtExit()
 void App::CmdUpdateCheck(int64_t id, const json &)
 {
 	updater_.Check(true);
+	Reply(id);
+}
+
+// NVIDIA Video Frame Generation: its libraries come from NVIDIA, at the user's request and
+// under NVIDIA's licence, which the interface has shown (see VfgKit).
+void App::CmdVfgInstall(int64_t id, const json &args)
+{
+	if(!CanRunVfg())
+	{
+		ReplyError(id, "card", Tr("Il faut une GeForce RTX série 40 ou plus récente.", "A GeForce RTX 40 series card or later is needed."));
+		return;
+	}
+	if(!JsonValue<bool>(args, "licenceAccepted", false))
+	{
+		ReplyError(id, "invalid", "licenceAccepted");
+		return;
+	}
+	if(stream_ && stream_->Active())
+	{
+		vfgWaiting_ = true;
+		TellVfgWaits();
+	}
+	else
+		vfgKit_.Download();
+	Reply(id);
+}
+
+/// Nearly 200 MB would take their share of the network the stream is on.
+void App::TellVfgWaits()
+{
+	Toast("info", Tr("Les fichiers de NVIDIA se téléchargeront à la fin de la partie.", "NVIDIA's files will be downloaded when the stream ends."));
+}
+
+void App::CmdVfgCancel(int64_t id, const json &)
+{
+	vfgWaiting_ = false;
+	vfgKit_.Cancel();
+	Reply(id);
+}
+
+void App::CmdVfgRemove(int64_t id, const json &)
+{
+	// (the engine goes back to Distalink's own first: the files are then no longer in use)
+	vfgWaiting_ = false;
+	settings_.Reset("image.frameGenEngine");
+	ApplyRenderConfig();
+	vfgKit_.Remove();
+	PushState({ "settings", "app" });
 	Reply(id);
 }
 

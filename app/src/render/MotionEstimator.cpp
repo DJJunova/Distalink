@@ -1,5 +1,6 @@
 #include "render/MotionEstimator.h"
 
+#include "render/PassTimer.h"
 #include "shaders/motion.h"
 #include "util/Log.h"
 
@@ -104,8 +105,6 @@ struct Tuning
 	/// three times that), and how far the tries go.
 	float searchNear = 1.5f;
 	float searchFar = 6.0f;
-	/// Spacing of the nine places the pictures are compared at, in texels.
-	float searchSpacing = 1.0f;
 	/// Mean luma difference a motion must gain, per texel it differs from the
 	/// motion so far, to replace it: without it a plain area follows the noise.
 	float searchStay = 0.0015f;
@@ -191,7 +190,6 @@ Tuning LoadTuning()
 		{ "search", &tuning.search },
 		{ "searchNear", &tuning.searchNear },
 		{ "searchFar", &tuning.searchFar },
-		{ "searchSpacing", &tuning.searchSpacing },
 		{ "searchStay", &tuning.searchStay },
 		{ "verify", &tuning.verify },
 		{ "sureAny", &tuning.sureAny },
@@ -302,25 +300,26 @@ bool MotionEstimator::Init(ID3D11Device *device, ID3D11DeviceContext *context)
 
 	struct PixelShader
 	{
+		const char *name;
 		std::span<const BYTE> bytecode;
 		wil::com_ptr<ID3D11PixelShader> *shader;
 	};
 	const PixelShader shaders[] = {
-		{ motion::PSLuma, std::addressof(psLuma_) },         { motion::PSDown, std::addressof(psDown_) },
-		{ motion::PSSoften, std::addressof(psSoften_) },
-		{ motion::PSGradient, std::addressof(psGradient_) }, { motion::PSTensor, std::addressof(psTensor_) },
-		{ motion::PSBlurH, std::addressof(psBlurH_) },       { motion::PSBlurV, std::addressof(psBlurV_) },
-		{ motion::PSProducts, std::addressof(psProducts_) }, { motion::PSSolve, std::addressof(psSolve_) },
-		{ motion::PSProductsCubic, std::addressof(psProductsCubic_) },
-		{ motion::PSSearch, std::addressof(psSearch_) },     { motion::PSChoose, std::addressof(psChoose_) },
-		{ motion::PSMark, std::addressof(psMark_) },         { motion::PSAgree, std::addressof(psAgree_) },
-		{ motion::PSMedian, std::addressof(psMedian_) },     { motion::PSResidual, std::addressof(psResidual_) },
-		{ motion::PSConfidence, std::addressof(psConfidence_) }, { motion::PSSpread, std::addressof(psSpread_) },
-		{ motion::PSSmooth, std::addressof(psSmooth_) },
-		{ motion::PSSettle, std::addressof(psSettle_) },     { motion::PSMotion, std::addressof(psMotion_) },
-		{ motion::PSTrustRaw, std::addressof(psTrustRaw_) }, { motion::PSTrust, std::addressof(psTrust_) },
-		{ motion::PSGrey, std::addressof(psGrey_) },
-		{ motion::PSVisualize, std::addressof(psVisualize_) },
+		{ "PSLuma", motion::PSLuma, std::addressof(psLuma_) },         { "PSDown", motion::PSDown, std::addressof(psDown_) },
+		{ "PSSoften", motion::PSSoften, std::addressof(psSoften_) },
+		{ "PSGradient", motion::PSGradient, std::addressof(psGradient_) }, { "PSTensor", motion::PSTensor, std::addressof(psTensor_) },
+		{ "PSBlurH", motion::PSBlurH, std::addressof(psBlurH_) },       { "PSBlurV", motion::PSBlurV, std::addressof(psBlurV_) },
+		{ "PSProducts", motion::PSProducts, std::addressof(psProducts_) }, { "PSSolve", motion::PSSolve, std::addressof(psSolve_) },
+		{ "PSProductsCubic", motion::PSProductsCubic, std::addressof(psProductsCubic_) },
+		{ "PSSearch", motion::PSSearch, std::addressof(psSearch_) },     { "PSChoose", motion::PSChoose, std::addressof(psChoose_) },
+		{ "PSMark", motion::PSMark, std::addressof(psMark_) },         { "PSAgree", motion::PSAgree, std::addressof(psAgree_) },
+		{ "PSMedian", motion::PSMedian, std::addressof(psMedian_) },     { "PSResidual", motion::PSResidual, std::addressof(psResidual_) },
+		{ "PSConfidence", motion::PSConfidence, std::addressof(psConfidence_) }, { "PSSpread", motion::PSSpread, std::addressof(psSpread_) },
+		{ "PSSmooth", motion::PSSmooth, std::addressof(psSmooth_) },
+		{ "PSSettle", motion::PSSettle, std::addressof(psSettle_) },     { "PSMotion", motion::PSMotion, std::addressof(psMotion_) },
+		{ "PSTrustRaw", motion::PSTrustRaw, std::addressof(psTrustRaw_) }, { "PSTrust", motion::PSTrust, std::addressof(psTrust_) },
+		{ "PSGrey", motion::PSGrey, std::addressof(psGrey_) },
+		{ "PSVisualize", motion::PSVisualize, std::addressof(psVisualize_) },
 	};
 	for(const auto &entry : shaders)
 	{
@@ -329,6 +328,7 @@ bool MotionEstimator::Init(ID3D11Device *device, ID3D11DeviceContext *context)
 			Release();
 			return false;
 		}
+		names_[entry.shader->get()] = entry.name;
 	}
 
 	D3D11_SAMPLER_DESC sampler{};
@@ -595,6 +595,9 @@ void MotionEstimator::Pass(ID3D11PixelShader *shader, ID3D11RenderTargetView *ta
 		context_->Unmap(constants_.get(), 0);
 	}
 
+	if(PassTimer *timer = PassTimer::Get(device_, context_))
+		timer->Mark(std::string(names_[shader]) + " " + std::to_string(targetWidth));
+
 	// A surface is never read and written at the same time.
 	ID3D11ShaderResourceView *none[4] = { nullptr, nullptr, nullptr, nullptr };
 	context_->PSSetShaderResources(0, 4, none);
@@ -801,9 +804,7 @@ void MotionEstimator::Solve(int target, const Surface *prior, float priorMode, b
 				// (a step that follows the slope across the border of a thing lands
 				// between two motions: kept only where the pictures agree better with it)
 				const int chosen = freeSlot(to);
-				extra_[2] = tuning.searchSpacing;
 				Pass(psChoose_.get(), level.flow[chosen], w, h, cur, level.flow[to].resource.get(), prev, flow->resource.get(), scaleX, scaleY);
-				extra_[2] = 0.0f;
 				took(chosen);
 			}
 			else
@@ -820,7 +821,6 @@ void MotionEstimator::Solve(int target, const Surface *prior, float priorMode, b
 			const int to = freeSlot();
 			extra_[0] = tuning.searchNear;
 			extra_[1] = round == 0 ? tuning.searchFar : tuning.searchFar * 0.5f;
-			extra_[2] = tuning.searchSpacing;
 			extra_[3] = tuning.searchStay;
 			const bool known = prior != nullptr && round == 0;
 			wide_ = round == 0 && l >= static_cast<int>(tuning.searchWideLevel) ? tuning.searchWide : 0.0f;

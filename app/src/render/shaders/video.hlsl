@@ -21,10 +21,15 @@ cbuffer Params : register(b0)
 	                  //        y: nits given to SDR white in an HDR10 picture, w: HDR level shown as SDR white
 	float4 extra;     // x: chroma size y, y: SDR white in nits for HDR tone mapping
 	                  // final: z: 1 when tex0 is enlarged by this pass (zoom), w: a number that changes every frame
+	float4 look;      // final: x: shadows, y: highlights, z: vibrance (-1..1 each), w: clarity 0..1
+	                  // clean: x: the largest difference that counts as the encoder's
+	float4 look2;     // final: x: share of the colour table 0..1, y: its size, z: film grain 0..1
 };
 
 Texture2D tex0 : register(t0);
 Texture2D tex1 : register(t1);
+Texture2D texAround : register(t2);  // final: the picture's luma, blurred and small (clarity)
+Texture3D texTable : register(t3);   // final: a colour table (.cube)
 SamplerState sampLinear : register(s0);
 SamplerState sampPoint : register(s1);
 
@@ -276,6 +281,119 @@ float3 FetchScaled(float2 uv)
 	return tex0.SampleLevel(sampPoint, uv, 0).rgb;
 }
 
+static const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
+
+// A tone curve that lifts (amount > 0) or lowers the dark end, black and white staying where
+// they are, and everywhere rising.
+float LiftDark(float l, float amount)
+{
+	float rest = 1.0 - l;
+	return l + amount * (amount > 0.0 ? 1.6 : 0.7) * l * rest * rest * rest;
+}
+
+// What the picture is given last: clarity, shadows, highlights, vibrance, a colour table, grain.
+float3 Look(float3 c, float2 uv, float2 pixel)
+{
+	// In an HDR10 picture the white of an ordinary one is a little over half the scale, and what
+	// shines is above it: the shadows go up to there and the highlights begin there. In an
+	// ordinary picture both have the whole scale.
+	bool pq = dir.y > 0.0;
+	float white = pq ? LinearToPQ((dir.y / 10000.0).xxx).r : 1.0;
+	float above = pq ? white : 0.0;
+	float l = dot(c, kLuma);
+	if(look.w > 0.0)
+	{
+		// Clarity: what stands out from its surroundings (some fifty pixels wide) stands out
+		// more, in the middle tones: the darkest and the lightest keep theirs.
+		float tone = 2.0 * saturate(l / white) - 1.0;
+		float middle = 1.0 - tone * tone;
+		float away = clamp(l - texAround.SampleLevel(sampLinear, uv, 0).r, -0.2, 0.2);
+		c = saturate(c + away * look.w * middle);
+		l = dot(c, kLuma);
+	}
+	if(look.x != 0.0 || look.y != 0.0)
+	{
+		float to = l < white ? white * LiftDark(l / white, look.x) : l;
+		// (the same curve at the other end, upside down: highlights lowered show what is in them)
+		if(to > above)
+			to = 1.0 - (1.0 - above) * LiftDark((1.0 - to) / (1.0 - above), -look.y);
+		c = saturate(c * (to / max(l, 1.0e-4)));
+		l = dot(c, kLuma);
+	}
+	if(look.z != 0.0)
+	{
+		// Vibrance: the less a colour has, the more it is given; a vivid one stays as it is.
+		float has = saturate((max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))) / white);
+		c = saturate(lerp(l.xxx, c, 1.0 + look.z * (look.z > 0.0 ? 1.0 - has : 1.0)));
+	}
+	if(look2.x > 0.0)
+	{
+		float3 at = saturate(c) * ((look2.y - 1.0) / look2.y) + 0.5 / look2.y;
+		c = lerp(c, saturate(texTable.SampleLevel(sampLinear, at, 0).rgb), look2.x);
+	}
+	if(look2.z > 0.0)
+	{
+		// Film grain: a new one every picture, strongest in the middle tones. (The same step of
+		// an HDR10 value is nearly three times as much light.)
+		float g = Hash(pixel + extra.w * float2(37.0, 17.0)) + Hash(pixel.yx + extra.w * float2(11.0, 53.0)) - 1.0;
+		c = saturate(c + g * look2.z * (pq ? 0.045 : 0.12) * (0.35 + 0.65 * (1.0 - abs(2.0 * saturate(dot(c, kLuma) / white) - 1.0))));
+	}
+	return c;
+}
+
+// The picture's luma averaged over the cells of a small target (srcSize: the picture, dstSize:
+// the target), then blurred along one axis (dir.xy, in cells): what clarity compares with.
+float4 PSAround(VSOut i) : SV_Target
+{
+	float sum = 0.0;
+	[unroll] for(int y = 0; y < 4; y++)
+	{
+		[unroll] for(int x = 0; x < 4; x++)
+			sum += dot(tex0.SampleLevel(sampLinear, i.uv + (float2(x, y) - 1.5) * 0.25 * dstSize.zw, 0).rgb, kLuma);
+	}
+	return float4(sum / 16.0, 0, 0, 1);
+}
+
+float4 PSAroundBlur(VSOut i) : SV_Target
+{
+	static const float w[5] = { 0.227027, 0.194595, 0.121622, 0.054054, 0.016216 };
+	float sum = tex0.SampleLevel(sampPoint, i.uv, 0).r * w[0];
+	[unroll] for(int k = 1; k < 5; k++)
+	{
+		float2 o = dir.xy * dstSize.zw * k;
+		sum += (tex0.SampleLevel(sampPoint, i.uv + o, 0).r + tex0.SampleLevel(sampPoint, i.uv - o, 0).r) * w[k];
+	}
+	return float4(sum, 0, 0, 1);
+}
+
+// What the encoder leaves around edges and in plain areas (a shimmer, faint blocks) taken off
+// the stream's own picture, before it is enlarged: every pixel is averaged with those around it
+// that differ from it by no more than the encoder's own errors do (look.x). A real detail
+// differs by more, and stays.
+float4 PSClean(VSOut i) : SV_Target
+{
+	float3 c = tex0.SampleLevel(sampPoint, i.uv, 0).rgb;
+	float3 sum = c;
+	float total = 1.0;
+	[unroll] for(int y = -2; y <= 2; y++)
+	{
+		[unroll] for(int x = -2; x <= 2; x++)
+		{
+			if((x == 0 && y == 0) || abs(x) + abs(y) == 4)
+				continue;
+			float3 n = tex0.SampleLevel(sampPoint, i.uv + float2(x, y) * srcSize.zw, 0).rgb;
+			float3 d = abs(n - c);
+			// (judged on the luma mostly: the colour is coarser than the picture already)
+			float apart = dot(d, kLuma) + 0.25 * max(d.r, max(d.g, d.b));
+			float w = saturate(1.0 - apart / look.x);
+			w *= w * (abs(x) + abs(y) > 2 ? 0.5 : 1.0);
+			sum += n * w;
+			total += w;
+		}
+	}
+	return float4(sum / total, 1);
+}
+
 // tex0: the upscaled picture, tex1: the stream's own RGB picture.
 float4 PSFinal(VSOut i) : SV_Target
 {
@@ -352,6 +470,7 @@ float4 PSFinal(VSOut i) : SV_Target
 	// through the first two).
 	c = float3(dot(yuvRow0.xyz, c), dot(yuvRow1.xyz, c), dot(yuvRow2.xyz, c));
 	c = pow(saturate(c), adjust.w);
+	c = Look(c, i.uv, i.pos.xy);
 	// An HDR10 picture saved as an ordinary image file.
 	if(adjust.z > 0.5)
 		c = HdrToSdr(c, dir.w);

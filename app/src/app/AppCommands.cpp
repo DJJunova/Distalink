@@ -8,6 +8,7 @@
 
 #include "app/MainThread.h"
 #include "dev/BridgeTest.h"
+#include "util/StartTrace.h"
 #include "util/Paths.h"
 #include "util/Strings.h"
 #include "util/Text.h"
@@ -246,11 +247,16 @@ void App::RegisterCommands()
 		{ "app.update.check", &App::CmdUpdateCheck },
 		{ "app.update.install", &App::CmdUpdateInstall },
 		{ "app.releaseNotes", &App::CmdReleaseNotes },
+		{ "vfg.install", &App::CmdVfgInstall },
+		{ "vfg.cancel", &App::CmdVfgCancel },
+		{ "vfg.remove", &App::CmdVfgRemove },
 		{ "xbox.login", &App::CmdXboxLogin },
 		{ "xbox.loginCancel", &App::CmdXboxLoginCancel },
 		{ "xbox.logout", &App::CmdXboxLogout },
 		{ "xbox.refresh", &App::CmdXboxRefresh },
 	};
+	if(StartTraceOn())
+		commands_["dev.start"] = &App::CmdDevStart;
 	if(options_.bridgeTest)
 	{
 		commands_["dev.report"] = &App::CmdDevReport;
@@ -268,6 +274,7 @@ void App::CmdAppReady(int64_t id, const json &)
 	// controllers' test mode belonged to the page before.
 	input_.SetTestSink(nullptr);
 	LogInfo("bridge", "Interface ready");
+	StartTrace("page ready, its state asked for");
 	json state = json::object();
 	for(const char *slice : { "app", "system", "settings", "ui", "profiles", "consoles", "psn", "xbox", "controllers", "stream" })
 		state[slice] = SliceJson(slice);
@@ -385,11 +392,20 @@ void App::CmdAppPickFolder(int64_t id, const json &args)
 	}
 	FILEOPENDIALOGOPTIONS options = 0;
 	dialog->GetOptions(&options);
-	dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+	// (a file rather than a folder, when its kind is given: "*.cube")
+	const std::wstring kind = Widen(JsonString(args, "file"));
+	dialog->SetOptions(options | (kind.empty() ? FOS_PICKFOLDERS : FOS_FILEMUSTEXIST) | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+	if(!kind.empty())
+	{
+		const COMDLG_FILTERSPEC types[] = { { kind.c_str(), kind.c_str() } };
+		dialog->SetFileTypes(1, types);
+	}
 	const std::string title = JsonString(args, "title");
 	if(!title.empty())
 		dialog->SetTitle(Widen(title).c_str());
-	const std::string initial = Trim(JsonString(args, "initial"));
+	std::string initial = Trim(JsonString(args, "initial"));
+	if(!kind.empty() && !initial.empty())
+		initial = Narrow(std::filesystem::path(Widen(initial)).parent_path().wstring());
 	if(!initial.empty())
 	{
 		wil::com_ptr<IShellItem> folder;
@@ -711,6 +727,17 @@ void App::CmdDevSanitize(int64_t id, const json &args)
 	Reply(id, { { "text", Log::Sanitized(JsonString(args, "text")) } });
 }
 
+/// Start-up trace only: the page's own steps (see WebHost::Configure).
+void App::CmdDevStart(int64_t, const json &args)
+{
+	const double origin = JsonValue<double>(args, "origin", 0.0);
+	if(args.contains("steps") && args["steps"].is_array())
+	{
+		for(const auto &step : args["steps"])
+			StartTraceAt(origin + JsonValue<double>(step, "at", 0.0), ("page: " + JsonString(step, "what")).c_str());
+	}
+}
+
 void App::CmdDevReport(int64_t id, const json &args)
 {
 	Reply(id);
@@ -858,8 +885,8 @@ void App::CmdNetDiagnose(int64_t id, const json &args)
 			advice.push_back(Tr("Des réponses se perdent en route : un autre appareil sature peut-être le réseau (téléchargement, sauvegarde).",
 					"Some answers are lost on the way: another device may be saturating the network (download, backup)."));
 		if(probe.byPing && jitter > 8.0)
-			advice.push_back(Tr("Le temps de réponse est irrégulier : choisis la cadence d'affichage « Fluide » et le profil « Stabilité ».",
-					"The response time is irregular: choose the \"Smooth\" frame pacing and the \"Stability\" profile."));
+			advice.push_back(Tr("Le temps de réponse est irrégulier : choisis « Fluidité maximale » pour la régularité du mouvement et le profil « Stabilité ».",
+					"The response time is irregular: choose \"Maximum smoothness\" for the evenness of motion and the \"Stability\" profile."));
 		if(reachable && advice.empty())
 			advice.push_back(Tr("Le réseau est en bon état pour un flux 1080p à débit élevé.", "The network is in good shape for a high-bitrate 1080p stream."));
 

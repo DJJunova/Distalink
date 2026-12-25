@@ -14,6 +14,7 @@
 // library or shipped next to it are under NVIDIA's licence.
 #include "psr_nvidia.h"
 
+#include "FrameGen.h"
 #include "Reflex.h"
 
 #include <windows.h>
@@ -767,6 +768,10 @@ constexpr PsrNvidiaApi kApi = {
 	psr_reflex::Marker,
 	psr_reflex::Status,
 	psr_reflex::Reports,
+	psr_framegen::Create,
+	psr_framegen::Destroy,
+	psr_framegen::Pair,
+	psr_framegen::Picture,
 };
 
 } // namespace

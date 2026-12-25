@@ -51,11 +51,6 @@ public:
 	void Reload();
 	void OpenDevTools();
 	bool Ready() const { return webview_ != nullptr; }
-	/// The first step of Create is over, well or badly: the browser has been
-	/// asked for the page's view (or will never be). The application lets that
-	/// step complete before it sets the rest of itself up, so that the browser
-	/// starts during that time instead of after it.
-	bool EnvironmentSettled() const { return environmentSettled_; }
 
 	/// Serves a local folder to the page as https://<hostName>/ (pictures only:
 	/// those pages cannot talk to the host). An empty folder removes the mapping.
@@ -89,7 +84,6 @@ private:
 	EventRegistrationToken permissionToken_{};
 	EventRegistrationToken processFailedToken_{};
 	bool destroyed_ = false;
-	bool environmentSettled_ = false;
 };
 
 } // namespace psr

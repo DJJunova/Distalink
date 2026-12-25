@@ -117,9 +117,15 @@ LR"JS(
   if (copy && copy.id) await step('delete the copy', 'profiles.delete', { id: copy.id }, 'ok');
 )JS"
 LR"JS(
-  // Frame generation: off, x2 to x6, nothing else.
-  for (const v of ['x2', 'x6', 'off']) await step(`frame generation ${v}`, 'settings.set', { key: 'image.frameGen', value: v }, 'ok');
+  // Frame generation: off, as many as the display shows, x2 to x8, nothing else.
+  for (const v of ['auto', 'x2', 'x8', 'off']) await step(`frame generation ${v}`, 'settings.set', { key: 'image.frameGen', value: v }, 'ok');
   await step('refuse an unknown factor', 'settings.set', { key: 'image.frameGen', value: 'x9' }, 'invalid');
+  // NVIDIA's files are never fetched without its licence having been accepted.
+  await step('refuse NVIDIA VFG without its licence', 'vfg.install', {}, state.system.gpu.vfg ? 'invalid' : 'card');
+  await step('nothing to cancel', 'vfg.cancel', undefined, 'ok');
+  // A colour file that is not one: refused by the picture, not by the setting.
+  await step('a colour file that does not exist', 'settings.set', { key: 'image.lut', value: 'C:\\nowhere\\none.cube' }, 'ok');
+  await step('no colour file', 'settings.reset', { key: 'image.lut' }, 'ok');
   // What the log replaces before writing ("system.logSanitize").
   const clean = (name, text, keep, gone) => step(name, 'dev.sanitize', { text }, 'ok', (v) =>
     must(keep.every((p) => v.text.includes(p)) && gone.every((p) => !v.text.includes(p)), v.text));
@@ -258,6 +264,24 @@ LR"JS(
     results.push({ name: 'the statistics show it', cmd: 'stream.stats', expect: 'x2', got: generated ? 'x' + generated.frameGen : 'nothing',
       pass: !!generated && generated.frameGen === 2,
       detail: generated ? `${generated.fps} -> ${generated.displayFps} pictures per second, +${generated.frameGenDelayMs} ms, ${generated.frameGenGpuMs} ms GPU` : '' });
+)JS"
+LR"JS(
+    // Every choice of it, and the picture options with it, while pictures keep coming.
+    generated = null;
+    await step('as many pictures as the display shows', 'settings.set', { key: 'image.frameGen', value: 'auto' }, 'ok');
+    for (const v of ['quality', 'reactive', 'latency', 'balanced']) {
+      await step(`priority ${v}`, 'settings.set', { key: 'image.frameGenPriority', value: v }, 'ok');
+      await sleep(250);
+    }
+    for (const [key, value] of [['image.look', 'cinema'], ['image.clarity', 60], ['image.shadows', 20], ['image.highlights', -20], ['image.vibrance', 20], ['image.grain', 30], ['image.cleanup', 'medium']]) {
+      await step(`${key} = ${value}`, 'settings.set', { key, value }, 'ok');
+      await sleep(120);
+    }
+    await sleep(600);
+    results.push({ name: 'the motion is even', cmd: 'stream.stats', expect: 'over 95 %', got: generated ? `${Math.round(generated.evenness * 1000) / 10} %` : 'nothing',
+      pass: !!generated && generated.evenness > 0.95 && generated.displayDelayMs >= 0 && generated.displayDelayMs < 100, detail: !generated ? ''
+        : `${generated.displayDelayMs > 0 ? `on screen ${generated.displayDelayMs} ms after coming in` : 'no telling when on screen (Windows says nothing of a window that others cover)'}, by ${generated.frameGenEngine}` });
+    for (const key of ['image.look', 'image.clarity', 'image.shadows', 'image.highlights', 'image.vibrance', 'image.grain', 'image.cleanup', 'image.frameGenPriority']) await step(`${key} back`, 'settings.reset', { key }, 'ok');
     await step('frame generation off again', 'settings.reset', { key: 'image.frameGen' }, 'ok');
     // NVIDIA Reflex during the stream, where the graphics card has it: the state says
     // when it is in use.

@@ -17,6 +17,11 @@ constexpr size_t kWindow = 48;
 /// sake of one in fifty. The few that come after their place are still shown at
 /// their refresh when they are in time for it, at the next one otherwise.
 constexpr double kReach = 0.9;
+/// Asked for more than nine in ten (see SetReach), the room is drawn from more
+/// pictures than that: five seconds of them at 60 per second. The one picture in
+/// thirty or forty that is to find its place cannot be told from 48, and a room
+/// that moves with every one of them would itself have the pictures change refresh.
+constexpr size_t kLongWindow = 300;
 /// Room kept above that.
 constexpr double kKeepUs = 50.0;
 /// A presentation is part of what a refresh settles when it was made, the graphics
@@ -35,6 +40,37 @@ constexpr double kAfterStepUs = 100.0;
 /// is then five times smoother than they are), and the fewest it takes to draw one.
 constexpr size_t kSamples = 96;
 constexpr size_t kLeastSamples = 8;
+/// A line drawn from fewer than this is drawn another way (see Schedule): the first pictures of a
+/// stream come in a bunch, and those would bend it for the whole second they are part of it.
+constexpr size_t kYoung = 48;
+/// How late its pictures are is only told by a line drawn from this many at least.
+constexpr size_t kTelling = 16;
+/// The stream's interval is the middle one of those measured at this many pictures (two seconds),
+/// when half of them agree within this share of it: what a hold-up does to them lasts for half a
+/// second, and a few of them in a row leave nothing to tell it from.
+constexpr size_t kIntervals = 121;
+constexpr double kAgree = 0.05;
+/// Pictures after a pause among which one that comes at once after another begins the line anew.
+constexpr int kBunch = 12;
+/// A display is too slow for the stream when it shows this much fewer pictures than come: three in
+/// a hundred, half of that once it is known to be.
+constexpr double kTooSlow = 1.03;
+constexpr double kFastEnough = 1.015;
+/// Pictures in a row that find others in front of them before one is given up; and how many more
+/// before another one is, when that was not enough (one after the other, they would be missed).
+constexpr int kPiled = 6;
+constexpr int kPiledMore = 3;
+/// Given up that many times in a row without fewer pictures in front of the next one, although the
+/// display refreshed in between: what it tells of its room is not to be relied on, or the desktop
+/// misses its own refreshes. It is left at that for a while, then for twice as long each time: not
+/// longer at first than a desktop in disorder takes to be itself again, since what waits by then
+/// stays. (Without the display's clock there is no telling: that many are given up, no more.)
+constexpr int kInVain = 3;
+constexpr double kRestUs = 20.0e6;
+constexpr double kLongestRestUs = 1800.0e6;
+/// A display tells that it has taken a picture this long after the refresh that took it, at the
+/// latest (a fifth of a millisecond was measured).
+constexpr double kToldUs = 400.0;
 /// A picture strays when it is further from the others than this many times what
 /// they spread over themselves (and than the room allowed, when that is more).
 constexpr double kStraySpreads = 3.0;
@@ -165,23 +201,24 @@ DisplayPacer::Limit &DisplayPacer::Guard()
 
 DisplayPacer::DisplayPacer()
 {
+	reach_ = kReach;
 	SetTuning(Tuning{});
 	Reset();
 }
 
-double DisplayPacer::WorkThatFits(double intervalUs, double periodUs, double refreshesToLast) const
+void DisplayPacer::SetReach(double share)
 {
-	if(periodUs <= 0.0)
-		return 0.0;
-	// (the refreshes a turn may last; a stream a hair faster than they are still has them)
-	const double turn = std::floor(intervalUs / periodUs + 0.05) * periodUs;
-	// (the last picture is handed over a refresh before its own; the first one waits
-	// for its refresh by the two limits and the stream's room at least; half a
-	// millisecond of slack: the work is not the same from one picture to the next,
-	// and a turn that does not fit now and then is made up for, see Schedule)
-	const double afterUs = std::min(after_.us, periodUs * 0.3);
-	const double guardUs = std::min(guards_[depthKnown_ && depth_ <= 0 ? 0 : 1].us, periodUs - afterUs - kLeastWindowUs);
-	return turn - std::max(0.0, refreshesToLast - 1.0) * periodUs - guardUs - afterUs - figures_.roomUs - 500.0;
+	reach_ = std::clamp(share, 0.5, 0.995);
+}
+
+double DisplayPacer::ReachFor(std::string_view pacing, double periodUs, double intervalUs)
+{
+	if(pacing == "latency")
+		return kReach;
+	const bool asFast = AsFast(periodUs, intervalUs);
+	if(pacing == "smooth")
+		return asFast ? 0.995 : 0.985;
+	return asFast ? 0.985 : 0.95;
 }
 
 double DisplayPacer::Slack(double periodUs)
@@ -193,6 +230,9 @@ void DisplayPacer::Restart()
 {
 	started_ = false;
 	samples_.clear();
+	lateness_.clear();
+	workUs_ = 0;
+	overloaded_ = false;
 	index_ = 0;
 	lastReady_ = 0;
 	costlyTurns_ = 0;
@@ -238,6 +278,9 @@ void DisplayPacer::SetTuning(const Tuning &tuning)
 void DisplayPacer::Reset()
 {
 	Restart();
+	tooSlow_ = false;
+	intervals_.clear();
+	steadyUs_ = 0;
 	depth_ = 1;
 	depthKnown_ = false;
 	for(Limit &guard : guards_)
@@ -257,9 +300,46 @@ void DisplayPacer::Reset()
 void DisplayPacer::Behind()
 {
 	figures_.cut++;
-	samples_.clear();
+	NewLine();
 	strays_ = 0;
 	alike_ = 0;
+}
+
+void DisplayPacer::NewLine()
+{
+	samples_.clear();
+	// (what was late, and by how much, was so for the line before. Kept, the largest lateness
+	// of a stream that begins badly would have the next pictures held until the thread is
+	// called for elsewhere, which has the line drawn anew again: nothing would ever be learnt.)
+	lateness_.clear();
+}
+
+double DisplayPacer::Steady(double measuredUs, double askedUs)
+{
+	if(measuredUs <= 0.0)
+		return steadyUs_ > 0.0 ? steadyUs_ : askedUs;
+	intervals_.push_back(measuredUs);
+	while(intervals_.size() > kIntervals)
+		intervals_.pop_front();
+	std::vector<double> sorted(intervals_.begin(), intervals_.end());
+	std::sort(sorted.begin(), sorted.end());
+	// (a stream that is only beginning: the rate asked for, unless every measure so far is longer)
+	if(sorted.size() < kIntervals)
+		steadyUs_ = std::max(askedUs, sorted.front());
+	else
+	{
+		const double middle = sorted[sorted.size() / 2];
+		if(sorted[sorted.size() * 3 / 4] - sorted[sorted.size() / 4] < middle * kAgree)
+			steadyUs_ = middle;
+	}
+	return steadyUs_;
+}
+
+bool DisplayPacer::TooSlow(double periodUs, double intervalUs)
+{
+	if(periodUs > 0.0)
+		tooSlow_ = periodUs > intervalUs * (tooSlow_ ? kFastEnough : kTooSlow);
+	return tooSlow_;
 }
 
 bool DisplayPacer::TakeGaveUp()
@@ -269,7 +349,7 @@ bool DisplayPacer::TakeGaveUp()
 	return gaveUp;
 }
 
-DisplayPacer::Plan DisplayPacer::Schedule(int64_t readyUs, double intervalUs, const Clock &clock, double capUs, int64_t deadlineUs, double lateUs)
+DisplayPacer::Plan DisplayPacer::Schedule(int64_t readyUs, double intervalUs, const Clock &clock, double capUs, int64_t deadlineUs, double lateUs, double workUs)
 {
 	Plan plan;
 	plan.presentAtUs = readyUs;
@@ -321,16 +401,35 @@ DisplayPacer::Plan DisplayPacer::Schedule(int64_t readyUs, double intervalUs, co
 		if(started_)
 			figures_.anew++;
 		started_ = true;
-		samples_.clear();
+		sincePause_ = 0;
+		NewLine();
 		strays_ = 0;
 		alike_ = 0;
 		index_ = 0.0;
 	}
 	lastReady_ = ready;
 	index_ += 1.0;
+	// The line is the stream's: when this picture would have been ready, had the thread not
+	// still been busy with the one before. That lateness is the program's own, mostly the time
+	// it kept that picture back: counted as the stream's, it would have the next ones kept longer.
+	const double own = ready - std::max(0.0, lateUs);
+	if(workUs > 0.0)
+	{
+		// (the first picture of a stream can take far longer than all the others: models to load)
+		workUs = std::min(workUs, 2.0 * intervalUs);
+		workUs_ = workUs_ <= 0.0 ? workUs : workUs_ + (workUs - workUs_) * (workUs > workUs_ ? 0.2 : 0.05);
+	}
+	overloaded_ = workUs_ > intervalUs * (overloaded_ ? 0.97 : 1.0);
+	// After a hold-up the pictures come at once, each of them nearer to its place than the one
+	// before: the line begins with the last of them. (With all of them, it would have the next
+	// ones wait for a hundred pictures as if they too were that late.)
+	if(++sincePause_ <= kBunch && !samples_.empty() && own - samples_.back().readyUs < intervalUs * 0.5)
+		NewLine();
 
 	// The line: the straight one that fits the last pictures best (least squares:
-	// when each was ready against its number in the stream). Its slope is the
+	// when each was ready against its number in the stream; from few pictures, the
+	// middle one of all the slopes between two of them, which a bunch of pictures at
+	// the beginning does not move). Its slope is the
 	// stream's true cadence -- a console's 59.94 pictures per second are not the 60
 	// asked for, and what the caller measures over its last arrivals moves with
 	// every one of them --, and it is far smoother than the pictures it is drawn
@@ -354,14 +453,38 @@ DisplayPacer::Plan DisplayPacer::Schedule(int64_t readyUs, double intervalUs, co
 		}
 		const double count = static_cast<double>(samples_.size());
 		const double scatter = count * sxx - sx * sx;
+		const bool young = samples_.size() < kYoung;
+		const auto middle = [](std::vector<double> &values) {
+			const auto at = values.begin() + static_cast<ptrdiff_t>(values.size() / 2);
+			std::nth_element(values.begin(), at, values.end());
+			return *at;
+		};
 		double slope = scatter > 0.0 ? (count * sxy - sx * sy) / scatter : intervalUs;
+		if(young)
+		{
+			std::vector<double> slopes;
+			slopes.reserve(samples_.size() * samples_.size() / 2);
+			for(size_t i = 0; i < samples_.size(); i++)
+			{
+				for(size_t j = i + 1; j < samples_.size(); j++)
+					slopes.push_back((samples_[j].readyUs - samples_[i].readyUs) / (samples_[j].index - samples_[i].index));
+			}
+			slope = middle(slopes);
+		}
 		// (a slope that cannot be a cadence. Not "one that is not the cadence the
 		// caller measures": that measure trails a cadence that changes by half a
 		// second, and the line would then be held to the old one meanwhile.)
 		if(!(slope > intervalUs * 0.4 && slope < intervalUs * 2.5))
 			slope = intervalUs;
-		const double base = (sy - slope * sx) / count;
-		deviation = ready - y0 - (base + slope * (index_ - x0));
+		double base = (sy - slope * sx) / count;
+		if(young)
+		{
+			std::vector<double> bases;
+			for(const Sample &sample : samples_)
+				bases.push_back(sample.readyUs - y0 - slope * (sample.index - x0));
+			base = middle(bases);
+		}
+		deviation = own - y0 - (base + slope * (index_ - x0));
 		const size_t first = samples_.size() > kWindow ? samples_.size() - kWindow : 0;
 		for(size_t i = first; i < samples_.size(); i++)
 			others.push_back(samples_[i].readyUs - y0 - (base + slope * (samples_[i].index - x0)));
@@ -414,7 +537,7 @@ DisplayPacer::Plan DisplayPacer::Schedule(int64_t readyUs, double intervalUs, co
 			else
 			{
 				figures_.anew++;
-				samples_.clear();
+				NewLine();
 				others.clear();
 				deviation = 0.0;
 				usual = 0.0;
@@ -423,7 +546,7 @@ DisplayPacer::Plan DisplayPacer::Schedule(int64_t readyUs, double intervalUs, co
 	}
 	strays_ = 0;
 	alike_ = 0;
-	samples_.push_back(Sample{ index_, ready });
+	samples_.push_back(Sample{ index_, own });
 	while(samples_.size() > kSamples)
 		samples_.pop_front();
 	// The room: where nine in ten of the last pictures were ready (all of them,
@@ -436,14 +559,61 @@ DisplayPacer::Plan DisplayPacer::Schedule(int64_t readyUs, double intervalUs, co
 	{
 		std::vector<double> sorted = others;
 		std::sort(sorted.begin(), sorted.end());
-		reach = sorted.size() < 10 ? sorted.back() : sorted[static_cast<size_t>(static_cast<double>(sorted.size() - 1) * kReach)];
+		reach = sorted.size() < 10 ? sorted.back() : sorted[static_cast<size_t>(static_cast<double>(sorted.size() - 1) * std::min(reach_, kReach))];
 		if(samples_.size() <= kLeastSamples)
 			usual = sorted[sorted.size() / 4];
 	}
+	// (more of them than nine in ten: told from the last few seconds, each picture
+	// against the earlier ones of its own moment)
+	if(samples_.size() > kTelling)
+	{
+		lateness_.push_back(deviation - usual);
+		while(lateness_.size() > kLongWindow)
+			lateness_.pop_front();
+	}
+	if(reach_ > kReach && lateness_.size() >= kWindow)
+	{
+		std::vector<double> sorted(lateness_.begin(), lateness_.end());
+		const auto place = sorted.begin() + static_cast<ptrdiff_t>(static_cast<double>(sorted.size() - 1) * reach_);
+		std::nth_element(sorted.begin(), place, sorted.end());
+		// (never more than what the latest of the last ones needed: a moment of trouble,
+		// a stream that starts, is over within a second and a half, not five)
+		const size_t recent = std::min(lateness_.size(), kSamples);
+		const double most = *std::max_element(lateness_.end() - static_cast<ptrdiff_t>(recent), lateness_.end());
+		reach = std::max(reach, usual + std::min(*place, most));
+	}
 	reach = std::min(reach, usual + capUs);
+	// (the next picture may begin late by that room: it is ready for its own place, which has
+	// the same room, all the same, as long as the work fits in the stream's interval)
+	if(deadlineUs > 0)
+		deadlineUs += static_cast<int64_t>(reach - usual);
 	figures_.roomUs = reach - usual + keepUs_;
 	// (where the line puts this picture)
-	const double place = ready - deviation;
+	const double place = own - deviation;
+
+	// No refresh to aim at: the picture goes when nine in ten of them are ready, or as
+	// many as asked for, which is as even as they can be shown.
+	if(clock.free)
+	{
+		const double at = place + reach + keepUs_;
+		plan.late = ready > at;
+		if(plan.late)
+			figures_.late++;
+		if(at <= ready || at - ready > 2.0 * capUs + keepUs_)
+			return plan;
+		if(deadlineUs > 0 && at > static_cast<double>(deadlineUs))
+		{
+			plan.presentAtUs = std::max(readyUs, deadlineUs);
+			plan.cut = true;
+			Behind();
+			return plan;
+		}
+		plan.presentAtUs = static_cast<int64_t>(std::ceil(at));
+		plan.held = at - ready > 50.0;
+		if(plan.held)
+			figures_.held++;
+		return plan;
+	}
 
 	if(!clock.valid || off_ || clock.periodUs <= 0.0)
 		return plan;
@@ -515,63 +685,6 @@ DisplayPacer::Plan DisplayPacer::Schedule(int64_t readyUs, double intervalUs, co
 	plan.latchUs = latch;
 	plan.held = at - ready > 50.0;
 	plan.late = tooLate;
-	if(plan.held)
-		figures_.held++;
-	if(plan.late)
-		figures_.late++;
-	pendingLatchUs_ = latch;
-	pendingHeld_ = at <= first + kStartUs;
-	return plan;
-}
-
-DisplayPacer::Plan DisplayPacer::Follow(double latchUs, int64_t readyUs, const Clock &clock, int64_t deadlineUs, double leastLatchUs)
-{
-	Plan plan;
-	plan.presentAtUs = readyUs;
-	const double ready = static_cast<double>(readyUs);
-	figures_.pictures++;
-	pending_ = true;
-	pendingLatchUs_ = 0.0;
-	pendingHeld_ = false;
-	if(latchUs <= 0.0 || !clock.valid || off_ || clock.periodUs <= 0.0)
-		return plan;
-	const double period = clock.periodUs;
-	const double afterUs = std::min(after_.us, period * 0.3);
-	const double guardUs = std::min(Guard().us, period - afterUs - kLeastWindowUs);
-	if(guardUs < Guard().baseUs * 0.75)
-		return plan;
-	double latch = latchUs;
-	// (a refresh to win back: see Schedule)
-	if(catchUp_ && leastLatchUs > 0.0 && latch - period > leastLatchUs - 1.0)
-		latch -= period;
-	const bool caughtUp = latch < latchUs;
-	// (the thread is needed before this picture's time begins: a refresh sooner, as far as the caller allows)
-	if(deadlineUs > 0 && leastLatchUs > 0.0)
-	{
-		while(latch - period > leastLatchUs - 1.0 && std::max(ready, latch - period + afterUs) > static_cast<double>(deadlineUs))
-			latch -= period;
-	}
-	const bool sooner = latch < latchUs && !caughtUp;
-	for(int more = 0; more < 4 && ready > latch - guardUs; more++)
-		latch += period;
-	const double first = latch - period + afterUs;
-	const double at = std::max(ready, first);
-	if(at > latch - guardUs)
-		return plan;
-	if(deadlineUs > 0 && at > static_cast<double>(deadlineUs))
-	{
-		plan.presentAtUs = std::max(readyUs, deadlineUs);
-		plan.cut = true;
-		Behind();
-		return plan;
-	}
-	if(sooner && latch < latchUs)
-		Behind();
-	plan.presentAtUs = static_cast<int64_t>(std::ceil(at));
-	plan.latestUs = static_cast<int64_t>(latch - guardUs);
-	plan.latchUs = latch;
-	plan.held = at - ready > 50.0;
-	plan.late = latch > latchUs;
 	if(plan.held)
 		figures_.held++;
 	if(plan.late)
@@ -779,6 +892,59 @@ void DisplayPacer::Shown(uint32_t number, double shownUs, double periodUs, bool 
 	after_.Checked();
 	figures_.guardUs = Guard().us;
 	figures_.afterUs = after_.us;
+}
+
+// ---------------------------------------------------------------- pictures that pile up
+
+void Backlog::Reset()
+{
+	row_ = 0;
+	givenUs_ = 0;
+	givenFront_ = 0;
+	vain_ = 0;
+	restUs_ = 0;
+	againUs_ = 0;
+}
+
+bool Backlog::Near() const
+{
+	return row_ + 1 >= kPiled;
+}
+
+bool Backlog::GiveUp(int inFront, double nowUs, const DisplayPacer::Clock &clock)
+{
+	if(inFront <= 0)
+	{
+		// (what the display tells of its room is right, too)
+		Reset();
+		return false;
+	}
+	// Nothing was handed over since the picture before was given up: each refresh since then has
+	// taken one of those that were waiting.
+	if(givenUs_ > 0.0)
+	{
+		const auto refresh = [&clock](double atUs) { return std::floor((atUs - clock.refreshUs) / clock.periodUs); };
+		if(!clock.valid || clock.periodUs <= 0.0)
+			vain_++;
+		else if(refresh(nowUs - kToldUs) > refresh(givenUs_))
+			vain_ = inFront < givenFront_ ? 0 : vain_ + 1;
+		givenUs_ = 0.0;
+	}
+	if(nowUs < againUs_ || ++row_ < kPiled)
+		return false;
+	row_ = kPiled - kPiledMore;
+	if(vain_ >= kInVain)
+	{
+		vain_ = 0;
+		row_ = 0;
+		restUs_ = restUs_ <= 0.0 ? kRestUs : std::min(restUs_ * 2.0, kLongestRestUs);
+		againUs_ = nowUs + restUs_;
+		return false;
+	}
+	givenUs_ = nowUs;
+	givenFront_ = inFront;
+	count_++;
+	return true;
 }
 
 } // namespace psr

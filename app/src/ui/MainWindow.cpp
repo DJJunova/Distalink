@@ -15,6 +15,9 @@ namespace {
 
 constexpr wchar_t kClassName[] = L"DistalinkMainWindow";
 constexpr wchar_t kHandleClassName[] = L"DistalinkResizeHandle";
+constexpr wchar_t kCoverClassName[] = L"DistalinkCover";
+constexpr UINT_PTR kUncoverTimer = 0x436F; // (the application's own timers are App.cpp's)
+constexpr UINT kUncoverMs = 100;
 constexpr int kMinWidth = 360;
 constexpr int kMinHeight = 240;
 constexpr int kResizeHandleHeight = 6;
@@ -99,7 +102,9 @@ bool MainWindow::Create(HINSTANCE instance, Events events)
 	// active one: see ListenToRawInput)
 
 	// Recompute the frame now that the window procedure removes the caption.
-	SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+	// (without activating it: a window not shown yet would take the keyboard, and Windows
+	// loads its text input for that, over ten milliseconds before anything else can start)
+	SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 	LayoutResizeHandle();
 	return true;
 }
@@ -108,6 +113,53 @@ void MainWindow::Show(int showCommand)
 {
 	ShowWindow(hwnd_, showCommand);
 	UpdateWindow(hwnd_);
+}
+
+void MainWindow::Cover()
+{
+	if(cover_ || !hwnd_)
+		return;
+	const HINSTANCE instance = GetModuleHandleW(nullptr);
+	WNDCLASSEXW coverClass{ sizeof(WNDCLASSEXW) };
+	coverClass.lpfnWndProc = DefWindowProcW;
+	coverClass.hInstance = instance;
+	coverClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+	coverClass.hbrBackground = CreateSolidBrush(frameColor_); // (goes with the class)
+	coverClass.lpszClassName = kCoverClassName;
+	if(!RegisterClassExW(&coverClass))
+	{
+		DeleteObject(coverClass.hbrBackground);
+		return;
+	}
+	RECT client{};
+	GetClientRect(hwnd_, &client);
+	// (layered: a child of a window without a surface has one of its own only that way;
+	// disabled: the mouse goes through to the window)
+	cover_ = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE, kCoverClassName, L"", WS_CHILD | WS_DISABLED, 0, 0, client.right,
+			client.bottom, hwnd_, nullptr, instance, nullptr);
+	if(!cover_)
+	{
+		UnregisterClassW(kCoverClassName, instance);
+		return;
+	}
+	SetLayeredWindowAttributes(cover_, 0, 255, LWA_ALPHA);
+	SetWindowPos(cover_, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+	UpdateWindow(cover_);
+}
+
+void MainWindow::Uncover()
+{
+	if(cover_ && !SetTimer(hwnd_, kUncoverTimer, kUncoverMs, nullptr))
+		RemoveCover();
+}
+
+void MainWindow::RemoveCover()
+{
+	if(!cover_)
+		return;
+	DestroyWindow(cover_);
+	cover_ = nullptr;
+	UnregisterClassW(kCoverClassName, GetModuleHandleW(nullptr));
 }
 
 /// Raw keyboard and mouse: game input and shortcuts work whichever child window
@@ -193,8 +245,18 @@ void MainWindow::RaiseResizeHandle()
 		SetWindowPos(resizeHandle_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
+void MainWindow::SetSquareCorners(bool square)
+{
+	if(!hwnd_)
+		return;
+	// (an older Windows does not know the attribute, and rounds nothing)
+	const DWM_WINDOW_CORNER_PREFERENCE corners = square ? DWMWCP_DONOTROUND : DWMWCP_DEFAULT;
+	DwmSetWindowAttribute(hwnd_, DWMWA_WINDOW_CORNER_PREFERENCE, &corners, sizeof(corners));
+}
+
 void MainWindow::SetFrameAppearance(COLORREF border, bool dark)
 {
+	frameColor_ = border;
 	BOOL useDark = dark ? TRUE : FALSE;
 	DwmSetWindowAttribute(hwnd_, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDark, sizeof(useDark));
 	DwmSetWindowAttribute(hwnd_, DWMWA_BORDER_COLOR, &border, sizeof(border));
@@ -462,10 +524,21 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 		case WM_SIZE:
 		{
 			LayoutResizeHandle();
+			if(cover_)
+				SetWindowPos(cover_, HWND_BOTTOM, 0, 0, LOWORD(lParam), HIWORD(lParam), SWP_NOACTIVATE);
 			if(events_.onResize)
 				events_.onResize(LOWORD(lParam), HIWORD(lParam), wParam == SIZE_MINIMIZED);
 			return 0;
 		}
+
+		case WM_TIMER:
+			if(wParam == kUncoverTimer)
+			{
+				KillTimer(hwnd_, kUncoverTimer);
+				RemoveCover();
+				return 0;
+			}
+			break;
 
 		case WM_DPICHANGED:
 		{
@@ -564,6 +637,7 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 			MainThread::Shutdown();
 			hwnd_ = nullptr;
 			resizeHandle_ = nullptr;
+			cover_ = nullptr; // (its child: Windows destroys it with it)
 			PostQuitMessage(0);
 			return 0;
 

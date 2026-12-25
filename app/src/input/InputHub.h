@@ -244,6 +244,8 @@ private:
 	std::mutex mutex_; // tasks_, tuning_, sinks, kbm state, infos_
 	std::condition_variable idleWake_;
 	std::vector<std::function<void()>> tasks_;
+	bool over_ = false;  // (under mutex_) nothing will run them any more
+	bool tuned_ = false; // (the thread's) the settings reached it
 	InputTuning tuning_;
 	StateSink sink_;
 	std::function<void(const json &)> testSink_;

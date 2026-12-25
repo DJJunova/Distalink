@@ -9,7 +9,9 @@
 # costs, picture by picture, against a pretend console on 127.0.0.1.
 #
 # The MSVC environment is deliberately NOT loaded here, so nothing from the
-# Windows SDK or MSVC can leak into the GCC build.
+# Windows SDK or MSVC can leak into the GCC build. Where the calling session has
+# it loaded, it is set aside: CMake looks for libraries where LIB says, and a
+# library linked with those of the Windows SDK is one Windows refuses to load.
 # Keep this file ASCII-only (Windows PowerShell 5.1).
 param(
     [ValidateSet('RelWithDebInfo', 'Release', 'Debug')]
@@ -51,6 +53,11 @@ $savedPath = $env:PATH
 $savedLibDir = $env:PKG_CONFIG_LIBDIR
 $savedPkgPath = $env:PKG_CONFIG_PATH
 $env:PATH = (Join-Path $mingw 'bin') + ';' + $env:PATH
+$msvc = @{}
+foreach ($name in 'LIB', 'LIBPATH', 'INCLUDE', 'EXTERNAL_INCLUDE') {
+    $msvc[$name] = [Environment]::GetEnvironmentVariable($name)
+    [Environment]::SetEnvironmentVariable($name, $null)
+}
 
 try {
     # ---- Python environment for the protobuf code generator ---------------
@@ -90,6 +97,9 @@ try {
     # ---- configure + build -------------------------------------------------
     $buildDir = Join-Path $buildRoot "core_build\$Config"
     if ($Clean -and (Test-Path $buildDir)) { Remove-Item -Recurse -Force $buildDir }
+    # (what an earlier configuration found in the Windows SDK would be kept)
+    $cache = Join-Path $buildDir 'CMakeCache.txt'
+    if ((Test-Path $cache) -and (Select-String -Path $cache -Pattern '=.*Windows Kits.*\.lib' -Quiet)) { Remove-Item -Force $cache }
 
     # Only the vcpkg-built libraries may be picked up through pkg-config:
     # MSYS2's own packages must stay invisible.
@@ -123,6 +133,10 @@ try {
     $def = Join-Path $buildDir 'distalink_core.def'
     if (-not (Test-Path $dll)) { throw "Build did not produce $dll" }
     if (-not (Test-Path $def)) { throw "Build did not produce $def" }
+    # Would Windows load it? Asked here, where the answer is an error of this script
+    # rather than a window in front of whoever starts the application next.
+    & $venvPython -c "import ctypes, sys; k = ctypes.WinDLL('kernel32'); k.SetErrorMode(1); k.LoadLibraryExW.restype = ctypes.c_void_p; sys.exit(0 if k.LoadLibraryExW(sys.argv[1], None, 0x1100) else 1)" $dll
+    if ($LASTEXITCODE -ne 0) { throw "Windows cannot load $dll" }
 
     $out = Join-Path $buildRoot "core_out\$Config"
     New-Item -ItemType Directory -Force $out | Out-Null
@@ -149,4 +163,5 @@ finally {
     $env:PATH = $savedPath
     $env:PKG_CONFIG_LIBDIR = $savedLibDir
     $env:PKG_CONFIG_PATH = $savedPkgPath
+    foreach ($name in $msvc.Keys) { [Environment]::SetEnvironmentVariable($name, $msvc[$name]) }
 }

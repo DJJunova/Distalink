@@ -4,11 +4,11 @@
 #include "util/Https.h"
 #include "util/Log.h"
 #include "util/Paths.h"
+#include "util/Sha256.h"
 #include "util/Strings.h"
 #include "util/Text.h"
 
 #include <windows.h>
-#include <bcrypt.h>
 #include <shellapi.h>
 
 #include <algorithm>
@@ -30,61 +30,6 @@ namespace {
 constexpr const char *kLatestReleaseUrl = "https://api.github.com/repos/DJJunova/Distalink/releases/latest";
 constexpr size_t kMaxNotes = 6000;
 constexpr int64_t kProgressEveryMs = 200;
-
-class Sha256
-{
-public:
-	Sha256()
-	{
-		if(BCryptOpenAlgorithmProvider(&algorithm_, BCRYPT_SHA256_ALGORITHM, nullptr, 0) == 0)
-			BCryptCreateHash(algorithm_, &hash_, nullptr, 0, nullptr, 0, 0);
-	}
-	~Sha256()
-	{
-		if(hash_)
-			BCryptDestroyHash(hash_);
-		if(algorithm_)
-			BCryptCloseAlgorithmProvider(algorithm_, 0);
-	}
-	Sha256(const Sha256 &) = delete;
-	Sha256 &operator=(const Sha256 &) = delete;
-
-	bool Ok() const { return hash_ != nullptr; }
-	void Add(const uint8_t *data, size_t size)
-	{
-		if(hash_)
-			BCryptHashData(hash_, const_cast<PUCHAR>(data), static_cast<ULONG>(size), 0);
-	}
-	std::string Hex()
-	{
-		std::array<uint8_t, 32> digest{};
-		if(!hash_ || BCryptFinishHash(hash_, digest.data(), static_cast<ULONG>(digest.size()), 0) != 0)
-			return {};
-		return HexEncode(digest.data(), digest.size());
-	}
-
-private:
-	BCRYPT_ALG_HANDLE algorithm_ = nullptr;
-	BCRYPT_HASH_HANDLE hash_ = nullptr;
-};
-
-/// SHA-256 of a whole file, in lower-case hexadecimal (empty when it cannot be read).
-std::string FileSha256(const std::filesystem::path &file)
-{
-	std::ifstream in(file, std::ios::binary);
-	Sha256 hash;
-	if(!in || !hash.Ok())
-		return {};
-	std::vector<char> buffer(256 * 1024);
-	while(in)
-	{
-		in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-		const std::streamsize got = in.gcount();
-		if(got > 0)
-			hash.Add(reinterpret_cast<const uint8_t *>(buffer.data()), static_cast<size_t>(got));
-	}
-	return hash.Hex();
-}
 
 bool IsHex64(std::string_view text)
 {

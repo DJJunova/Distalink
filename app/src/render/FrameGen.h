@@ -21,7 +21,7 @@ namespace psr {
 /// explains you?"): two places that look alike prove nothing, and that question
 /// wipes out a thin thing passing over a plain ground, or drags a fixed text
 /// along with what moves behind it. Each texel of the two motion fields is
-/// drawn, as a small square, where it lands at the instant asked for; where
+/// placed, as a small square, where it lands at the instant asked for; where
 /// several land on the same pixel, the one in front is kept:
 ///
 ///  - what only one of the two pictures shows is behind: the other picture does
@@ -62,8 +62,13 @@ public:
 	/// same format. false: nothing can be generated for this interval.
 	bool Begin(const MotionEstimator::Field &field, ID3D11ShaderResourceView *previous, ID3D11ShaderResourceView *current, int width,
 			int height);
-	/// The picture at instant t (0 < t < 1) into target, of the size given to Begin.
+	/// The picture at instant t into target, of the size given to Begin. Between the
+	/// two (0 < t < 1), or beyond the current one (1 < t <= kFurthest): every point is
+	/// then carried on along its motion, as if it went on moving as it did.
 	bool Generate(float t, ID3D11RenderTargetView *target);
+	static constexpr float kFurthest = 3.0f;
+	/// Development aid (DISTALINK_FG="beyond=1"): pictures beyond the current one wanted in a series.
+	static bool TestBeyond();
 	/// Once per stream picture, after the last Generate (or instead of any).
 	void End();
 
@@ -79,6 +84,7 @@ private:
 		wil::com_ptr<ID3D11Texture2D> texture;
 		wil::com_ptr<ID3D11RenderTargetView> view;
 		wil::com_ptr<ID3D11ShaderResourceView> resource;
+		wil::com_ptr<ID3D11UnorderedAccessView> writable; // (what a compute shader writes)
 		int width = 0;
 		int height = 0;
 	};
@@ -94,35 +100,35 @@ private:
 		float args4[4];
 	};
 
-	bool CreateSurface(Surface &surface, int width, int height, DXGI_FORMAT format);
+	bool CreateSurface(Surface &surface, int width, int height, DXGI_FORMAT format, bool compute = false);
 	bool EnsureSurfaces(int width, int height);
-	void SetConstants(float t, bool current, float share, bool hiddenOnly);
+	void ReleaseSurfaces();
+	void SetConstants(float t, bool current, float share);
 	/// What the shaders read; `writing` is left out (a surface is never read and written at once).
-	void BindResources(const Surface *writing, bool vertexStage);
+	void BindResources(const Surface *writing, bool computeStage);
 	/// A pass over the whole target.
 	void Pass(ID3D11PixelShader *shader, const Surface *writing, ID3D11RenderTargetView *target, int targetWidth, int targetHeight, float t,
 			bool current = false);
-	/// The texels of one picture's field drawn where they are `share` of the way
-	/// along their motion (see VSSplat), the ones in front over the others.
-	void Splat(bool current, float share, bool hiddenOnly, const Surface &target, bool ranked);
+	/// The texels of one picture's field where they are `share` of the way along their
+	/// motion (see CSPlace); hiding: only marked, those the other picture does not show.
+	void Place(bool current, float share, bool hiding, const Surface &target);
 
 	ID3D11Device *device_ = nullptr;
 	ID3D11DeviceContext *context_ = nullptr;
 	bool ready_ = false;
 
 	wil::com_ptr<ID3D11VertexShader> vertexShader_;
-	wil::com_ptr<ID3D11VertexShader> vsSplat_;
 	wil::com_ptr<ID3D11PixelShader> psSeen_;
 	wil::com_ptr<ID3D11PixelShader> psRank_;
 	wil::com_ptr<ID3D11PixelShader> psDetail_;
 	wil::com_ptr<ID3D11PixelShader> psFixed_;
-	wil::com_ptr<ID3D11PixelShader> psSplat_;
 	wil::com_ptr<ID3D11PixelShader> psMerge_;
 	wil::com_ptr<ID3D11PixelShader> psCompose_;
+	wil::com_ptr<ID3D11ComputeShader> csPlace_;
+	wil::com_ptr<ID3D11ComputeShader> csHide_;
 	wil::com_ptr<ID3D11SamplerState> samplerLinear_;
 	wil::com_ptr<ID3D11SamplerState> samplerPoint_;
 	wil::com_ptr<ID3D11RasterizerState> rasterizer_;
-	wil::com_ptr<ID3D11DepthStencilState> ranked_; // what is drawn in front stays
 	wil::com_ptr<ID3D11Buffer> constants_;
 
 	int fieldWidth_ = 0;
@@ -131,15 +137,13 @@ private:
 	Surface seen_[2];      // does the other picture show this point too?
 	Surface hides_[2];     // is something the other picture shows behind it?
 	Surface rank_[2];      // how far in front it is drawn, from the two
-	Surface land_[2];      // what lands on each texel of the in-between picture, from that picture
+	Surface land_[2];      // what lands on each texel of the in-between picture, from that picture (see CSPlace)
 	Surface vectors_;      // the in-between picture's motion, from the two
 	// What is fixed on the screen (see PSFixed), at twice the field's size:
 	Surface detail_;       // what each pixel stands out by in the two pictures
 	Surface fixed_[2];     // this interval's answer and the one before, in turn
 	int fixedNow_ = 0;
 	bool fixedKnown_ = false;
-	wil::com_ptr<ID3D11Texture2D> depth_;
-	wil::com_ptr<ID3D11DepthStencilView> depthView_;
 
 	// The interval being generated (between Begin and End).
 	MotionEstimator::Field field_;

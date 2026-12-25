@@ -5,6 +5,7 @@
 #include "dev/DevPlayback.h"
 #include "util/Paths.h"
 #include "util/Strings.h"
+#include "util/StartTrace.h"
 #include "util/Text.h"
 
 #include <shellapi.h>
@@ -20,6 +21,8 @@ namespace {
 
 App *g_app = nullptr;
 constexpr UINT_PTR kTickTimer = 1;
+/// The level of frame generation last used, among the values the interface keeps.
+constexpr char kFrameGenBefore[] = "host.frameGen";
 constexpr UINT kTickMs = 100;
 constexpr UINT kIdleTickMs = 1000;
 constexpr wchar_t kCapturesHost[] = L"captures.distalink.app";
@@ -175,43 +178,14 @@ bool App::Init(int showCommand)
 		if(!settings_.Set(key, value, refusal))
 			LogWarn("app", "Setting override refused: {} ({})", entry, refusal);
 	}
-	consoles_.Load(Paths::ConfigDir() / L"consoles.json");
-	const bool pretendConsole = !options_.devConsoleHost.empty() || (!options_.playFile.empty() && !options_.noUi);
-	if(pretendConsole && !consoles_.Find("aabbccddeeff"))
-	{
-		// Matches the identity tools/mock_console.py announces. The keys are
-		// made up: a session with it can never be established, which is exactly
-		// what the connection logic is checked against.
-		ConsoleEntry console;
-		console.id = "aabbccddeeff";
-		console.name = "PS5-Simulee";
-		console.host = options_.devConsoleHost.empty() ? "127.0.0.1" : options_.devConsoleHost;
-		console.registered = true;
-		console.transient = true; // (never saved: it must not reach the real list)
-		std::memcpy(console.registKey.data(), "1a2b3c4d", 8);
-		console.morning.fill(0x42);
-		consoles_.All().push_back(console);
-	}
-	psn_.Load(Paths::ConfigDir() / L"psn.json");
-	InitXbox();
+	if(const std::string before = JsonString(settings_.UiJson(), kFrameGenBefore); before.size() == 2 && before[0] == 'x' && before[1] >= '2' && before[1] <= '8')
+		frameGenBefore_ = before;
+	StartTrace("settings read");
 
-	// The protocol library is built by another compiler: check that both sides
-	// agree on every structure before exchanging any.
-	const uint32_t sizes[] = PSR_LAYOUT_SIZES;
-	if(psr_core_abi_version() != PSR_CORE_ABI_VERSION || psr_core_check_layout(sizes, std::size(sizes)) != 0)
-	{
-		Fatal(Widen(Tr("distalink_core.dll ne correspond pas à cette version de Distalink. Réinstalle l'application.",
-				"distalink_core.dll does not match this version of Distalink. Reinstall the application.")));
-		return false;
-	}
-	if(psr_core_init(CoreLog, nullptr, PSR_LOG_ERROR | PSR_LOG_WARNING | PSR_LOG_INFO) != 0)
-	{
-		Fatal(Widen(Tr("Le moteur de Lecture à distance n'a pas pu démarrer.", "The Remote Play engine could not start.")));
-		return false;
-	}
-	ApplyLogLevel();
-	LogInfo("app", "Protocol library: {}", psr_core_protocol_version());
-	VideoDecoder::InstallFfmpegLogging();
+	// The graphics device first: loading and starting the driver takes longer than
+	// everything else here together (over a hundred milliseconds), and nothing before
+	// the first picture needs it.
+	StartDevice();
 
 	MainWindow::Events events;
 	events.onResize = [this](int width, int height, bool minimized) { OnResize(width, height, minimized); };
@@ -247,79 +221,85 @@ bool App::Init(int showCommand)
 				restoreMaximized = maximized;
 		}
 	}
-	display_.Poll(window_.Handle(), true);
+	StartTrace("window created");
 
-	// The interface first. Its browser takes a few hundred milliseconds to start,
-	// all of it in other processes: asked for here, it starts while the graphics
-	// card, the renderer and the controllers are set up below, instead of after
-	// them. Its first step only completes through the message queue, hence the
-	// short wait (some ten milliseconds as a rule; on a PC where it takes longer,
-	// it is looked at once more after the graphics card). The page itself is
-	// loaded later, from the message loop, once everything below exists.
-	// (an empty window would be all there is without the interface)
+	// Then the interface: its browser takes the longest after the graphics driver, all
+	// of it in other processes. Asked for as soon as it has a window to live in, it
+	// starts while everything below is set up. The page may even be there first: what
+	// it asks for waits until the end of this (OnWebMessage).
 	RegisterCommands();
+	if(!options_.noUi && !CreateWeb())
+		return false;
+	StartTrace("browser asked for");
+
+	// The window is shown now, in the colour of the interface's ground: opening it (the
+	// animation of Windows) takes about as long as what is left to do.
+	ApplyFrame(JsonValue<json>(settings_.UiJson(), "host.frame", json::object()));
+	if(options_.exitAfterSec > 0)
+	{
+		// An automated check stays behind whatever the user is doing.
+		if(restoreMaximized)
+			window_.Show(SW_SHOWMAXIMIZED);
+		SetWindowPos(window_.Handle(), HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+	}
+	else
+		window_.Show(restoreMaximized && showCommand != SW_SHOWMINIMIZED && showCommand != SW_SHOWMINNOACTIVE
+				? SW_SHOWMAXIMIZED : showCommand);
+	window_.Cover();
+	StartTrace("window shown");
+
+	consoles_.Load(Paths::ConfigDir() / L"consoles.json");
+	const bool pretendConsole = !options_.devConsoleHost.empty() || (!options_.playFile.empty() && !options_.noUi);
+	if(pretendConsole && !consoles_.Find("aabbccddeeff"))
+	{
+		// Matches the identity tools/mock_console.py announces. The keys are
+		// made up: a session with it can never be established, which is exactly
+		// what the connection logic is checked against.
+		ConsoleEntry console;
+		console.id = "aabbccddeeff";
+		console.name = "PS5-Simulee";
+		console.host = options_.devConsoleHost.empty() ? "127.0.0.1" : options_.devConsoleHost;
+		console.registered = true;
+		console.transient = true; // (never saved: it must not reach the real list)
+		std::memcpy(console.registKey.data(), "1a2b3c4d", 8);
+		console.morning.fill(0x42);
+		consoles_.All().push_back(console);
+	}
+	psn_.Load(Paths::ConfigDir() / L"psn.json");
+	InitXbox();
+	StartTrace("accounts read");
+
+	// The protocol library is built by another compiler: check that both sides
+	// agree on every structure before exchanging any.
+	const uint32_t sizes[] = PSR_LAYOUT_SIZES;
+	if(psr_core_abi_version() != PSR_CORE_ABI_VERSION || psr_core_check_layout(sizes, std::size(sizes)) != 0)
+	{
+		Fatal(Widen(Tr("distalink_core.dll ne correspond pas à cette version de Distalink. Réinstalle l'application.",
+				"distalink_core.dll does not match this version of Distalink. Reinstall the application.")));
+		return false;
+	}
+	if(psr_core_init(CoreLog, nullptr, PSR_LOG_ERROR | PSR_LOG_WARNING | PSR_LOG_INFO) != 0)
+	{
+		Fatal(Widen(Tr("Le moteur de Lecture à distance n'a pas pu démarrer.", "The Remote Play engine could not start.")));
+		return false;
+	}
+	ApplyLogLevel();
+	LogInfo("app", "Protocol library: {}", psr_core_protocol_version());
+	VideoDecoder::InstallFfmpegLogging();
+	StartTrace("protocol library ready");
+
 	InitUpdates();
 	// The entry that starts Distalink with Windows follows the setting and the place
 	// of this copy (an upgrade from PSRemote never wrote it; a copy may have moved).
 	// Only for an installed copy, never for a test run.
 	if(updater_.CanInstall() && !AutomatedRun() && !Paths::DataOverridden() && !settings_.ReadFailed())
 		SyncLaunchAtLogin(settings_.GetBool("system.launchAtLogin"));
-	if(!options_.noUi)
-	{
-		if(!CreateWeb())
-			return false;
-		// (false: the application was asked to leave meanwhile)
-		if(!LetWebStart(60) || shuttingDown_ || !window_.Handle())
-			return false;
-	}
-
-	if(!device_.Create(settings_.GetString("system.gpu")))
-	{
-		Fatal(Widen(Tr("Direct3D 11 n'est pas disponible sur cette carte graphique.", "Direct3D 11 is not available on this graphics card.")));
-		return false;
-	}
-	if(!options_.noUi && (!LetWebStart(0) || shuttingDown_ || !window_.Handle()))
-		return false;
-	LogInfo("app", "Graphics card: {} (HEVC {}, HEVC 10-bit {})", device_.Info().name, device_.CanDecodeHevc(), device_.CanDecodeHevc10());
-	ApplyFrame(JsonValue<json>(settings_.UiJson(), "host.frame", json::object()));
-	renderer_.SetCapabilitiesChanged([this] {
-		PushState({ "system" });
-		// Development playback starts once the renderer can take pictures.
-		if(!options_.playFile.empty() && !devPlayback_ && !shuttingDown_)
-		{
-			if(renderer_.RequestStreamGraphics())
-				return;
-			devPlayback_ = std::make_unique<DevPlayback>(&device_, &renderer_);
-			if(options_.shotFrame >= 0 && !options_.shotFile.empty())
-			{
-				devPlayback_->SetPictureHook(static_cast<uint64_t>(options_.shotFrame), [this] {
-					renderer_.RequestScreenshot(options_.shotFile, options_.shotSource, [](bool ok, std::filesystem::path file) {
-						LogInfo("dev", "Screenshot {}: {}", ok ? "saved" : "failed", Narrow(file.wstring()));
-					});
-				});
-			}
-			devPlayback_->SetLate(options_.playLateMs, options_.playLateEvery);
-			devPlayback_->SetJitter(options_.playJitterMs);
-			if(!devPlayback_->Start(options_.playFile, settings_.GetString("decoder.mode") != "software", options_.playFps > 0 ? options_.playFps : 60.0))
-				LogError("dev", "Cannot play {}", Narrow(options_.playFile));
-			else if(!options_.noUi)
-				EnterStreamWindow();
-			devStreamStartedEpochMs_ = EpochMs();
-			ApplyRenderConfig(); // (the rate of the playback is part of it)
-			UpdateInputRouting();
-			PushState({ "stream" });
-		}
-	});
-	renderer_.SetDeviceLost([this] { OnGraphicsLost(); });
-	if(!renderer_.Start(window_.Handle(), &device_, (Paths::LocalDir() / L"rtx").wstring()))
-	{
-		Fatal(Widen(Tr("L'affichage n'a pas pu démarrer.", "The display could not start.")));
-		return false;
-	}
+	display_.Poll(window_.Handle(), true);
+	StartTrace("display looked at");
 
 	// Controllers and sound start on their own thread (SDL takes a moment to look
-	// at every device): nothing here waits for them. What is asked of them in the
-	// meantime is kept, and the interface is told when the devices are known.
+	// at every device): nothing here waits for them. What is asked of them until it runs
+	// is kept, and the interface is told when the devices are known.
 	// (what that thread reports is wired first: it must find someone to tell)
 	input_.SetControllersChanged([this] {
 		MainThread::Post([this] {
@@ -336,7 +316,6 @@ bool App::Init(int showCommand)
 	// (SDL announces every device one by one at start-up: taken together, once a second)
 	input_.SetAudioOutputsChanged([this] { audioOutputsChanged_ = true; });
 	InitWatch();
-	input_.Start(false);
 
 	psSession_ = std::make_unique<StreamSession>(&device_, &renderer_, &audio_, &input_);
 	if(options_.recordStream)
@@ -393,25 +372,72 @@ bool App::Init(int showCommand)
 			}
 		});
 	});
+	// (Windows can end the user's session at any of the steps above: it tells the window directly)
+	if(shuttingDown_)
+		return false;
 	Log::SetSink([this](const LogLine &line) {
 		std::lock_guard lock(logMutex_);
 		if(pendingLogs_.size() < 400)
 			pendingLogs_.push_back(line);
 	});
 
-	ApplyAllSettings();
 	adapters_ = ListNetworkAdapters();
 
-	if(options_.exitAfterSec > 0)
+	renderer_.SetDrawn([this] { window_.Uncover(); });
+	renderer_.SetCapabilitiesChanged([this] {
+		PushState({ "system" });
+		// Development playback starts once the renderer can take pictures.
+		if(!options_.playFile.empty() && !devPlayback_ && !shuttingDown_)
+		{
+			if(renderer_.RequestStreamGraphics())
+				return;
+			devPlayback_ = std::make_unique<DevPlayback>(&device_, &renderer_);
+			if(options_.shotFrame >= 0 && !options_.shotFile.empty())
+			{
+				devPlayback_->SetPictureHook(static_cast<uint64_t>(options_.shotFrame), [this] {
+					renderer_.RequestScreenshot(options_.shotFile, options_.shotSource, [](bool ok, std::filesystem::path file) {
+						LogInfo("dev", "Screenshot {}: {}", ok ? "saved" : "failed", Narrow(file.wstring()));
+					});
+				});
+			}
+			devPlayback_->SetLate(options_.playLateMs, options_.playLateEvery);
+			devPlayback_->SetLost(options_.playLostEvery);
+			// (with what a stream does to the system: see StreamBoost)
+			boost_.Begin(false, settings_.GetBool("net.highPriority"), false);
+			devPlayback_->SetJitter(options_.playJitterMs);
+			if(!devPlayback_->Start(options_.playFile, settings_.GetString("decoder.mode") != "software", options_.playFps > 0 ? options_.playFps : 60.0))
+				LogError("dev", "Cannot play {}", Narrow(options_.playFile));
+			else if(!options_.noUi)
+				EnterStreamWindow();
+			devStreamStartedEpochMs_ = EpochMs();
+			ApplyRenderConfig(); // (the rate of the playback is part of it)
+			UpdateWindowCorners();
+			UpdateInputRouting();
+			PushState({ "stream" });
+		}
+	});
+	renderer_.SetDeviceLost([this] { OnGraphicsLost(); });
+	StartTrace("sessions ready");
+
+	// Everything but the picture is ready: the graphics device is the last to come.
+	if(!WaitForDevice())
 	{
-		// An automated check stays behind whatever the user is doing.
-		if(restoreMaximized)
-			window_.Show(SW_SHOWMAXIMIZED);
-		SetWindowPos(window_.Handle(), HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+		if(!shuttingDown_)
+			Fatal(Widen(Tr("Direct3D 11 n'est pas disponible sur cette carte graphique.", "Direct3D 11 is not available on this graphics card.")));
+		return false;
 	}
-	else
-		window_.Show(restoreMaximized && showCommand != SW_SHOWMINIMIZED && showCommand != SW_SHOWMINNOACTIVE
-				? SW_SHOWMAXIMIZED : showCommand);
+	LogInfo("app", "Graphics card: {} (HEVC {}, HEVC 10-bit {})", device_.Info().name, device_.CanDecodeHevc(), device_.CanDecodeHevc10());
+	if(!renderer_.Start(window_.Handle(), &device_, (Paths::LocalDir() / L"rtx").wstring()))
+	{
+		Fatal(Widen(Tr("L'affichage n'a pas pu démarrer.", "The display could not start.")));
+		return false;
+	}
+
+	started_ = true;
+	// (after the graphics driver: both load libraries, which Windows does one at a time)
+	input_.Start(false);
+	ApplyAllSettings();
+	StartTrace("renderer started, settings applied");
 
 	if(options_.playFile.empty())
 	{
@@ -423,7 +449,50 @@ bool App::Init(int showCommand)
 
 	if(SetTimer(window_.Handle(), kTickTimer, kTickMs, TimerProc))
 		tickIntervalMs_ = kTickMs;
+	StartTrace("message loop next");
+	// The page was faster than the graphics driver: what it asked for meanwhile.
+	for(const std::string &text : std::exchange(earlyMessages_, {}))
+		OnWebMessage(text);
 	return true;
+}
+
+/// Creates the graphics device on a thread of its own (see Init). Until WaitForDevice,
+/// nothing else may look at device_.
+void App::StartDevice()
+{
+	deviceThread_ = std::thread([this, card = settings_.GetString("system.gpu")] {
+		SetThreadDescription(GetCurrentThread(), L"Distalink graphics start");
+		deviceCreated_ = device_.Create(card);
+		StartTrace("graphics device created");
+	});
+}
+
+/// Waits for StartDevice, dispatching messages meanwhile: the browser of the interface
+/// attaches its view to the window through them. false: no device, or the application was
+/// closed meanwhile (shuttingDown_).
+bool App::WaitForDevice()
+{
+	bool quit = false;
+	for(;;)
+	{
+		MSG message;
+		while(!quit && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
+		{
+			quit = message.message == WM_QUIT;
+			TranslateMessage(&message);
+			DispatchMessageW(&message);
+		}
+		// (closing the application, from one of them, waits for the thread itself)
+		if(!deviceThread_.joinable())
+			break;
+		HANDLE thread = deviceThread_.native_handle();
+		if(quit || MsgWaitForMultipleObjects(1, &thread, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0 + 1)
+		{
+			deviceThread_.join();
+			break;
+		}
+	}
+	return !quit && !shuttingDown_ && window_.Handle() && deviceCreated_;
 }
 
 bool App::CreateWeb()
@@ -462,7 +531,8 @@ bool App::CreateWeb()
 		MapCaptures();
 		if(options_.devTools)
 			web_.OpenDevTools();
-		UpdateInputRouting();
+		if(started_)
+			UpdateInputRouting();
 	});
 	if(!started)
 	{
@@ -470,35 +540,6 @@ bool App::CreateWeb()
 				"The interface could not start: the Microsoft Edge WebView2 component is missing.")));
 	}
 	return started;
-}
-
-/// Dispatches messages until the browser of the interface has been asked for the
-/// page's view (WebHost::EnvironmentSettled), waiting for that at most maxWaitMs
-/// (0: only what is already in the queue). Only that step can complete here: the
-/// view itself takes far longer to come, and arrives in the message loop, after
-/// Init. The window is not shown yet, so nothing of the user's reaches it
-/// either. false: the application was told to quit meanwhile.
-bool App::LetWebStart(int maxWaitMs)
-{
-	const int64_t deadline = SteadyMs() + maxWaitMs;
-	for(;;)
-	{
-		MSG message;
-		while(!web_.EnvironmentSettled() && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE))
-		{
-			if(message.message == WM_QUIT)
-				return false;
-			TranslateMessage(&message);
-			DispatchMessageW(&message);
-		}
-		if(web_.EnvironmentSettled() || shuttingDown_)
-			break;
-		const int64_t left = deadline - SteadyMs();
-		if(left <= 0)
-			break;
-		MsgWaitForMultipleObjects(0, nullptr, FALSE, static_cast<DWORD>(left), QS_ALLINPUT);
-	}
-	return true;
 }
 
 int App::Run()
@@ -546,6 +587,12 @@ void App::LeaveStreamWindow()
 		window_.SetFullscreen(true);
 }
 
+void App::UpdateWindowCorners()
+{
+	const bool picture = (stream_ && stream_->Active() && !stream_->Request().disableVideo) || devPlayback_ != nullptr;
+	window_.SetSquareCorners(picture && settings_.GetBool("display.direct"));
+}
+
 void App::OnCloseRequest()
 {
 	if(shuttingDown_)
@@ -575,12 +622,16 @@ void App::Shutdown()
 		consoles_.Flush(true);
 		Log::Flush();
 	}
+	// (closed while it was starting: the thread uses what goes away below)
+	if(deviceThread_.joinable())
+		deviceThread_.join();
 	// (before the sessions end: closing the application is not news for the lookout)
 	StopWatching();
 	PrepareInstallAtExit();
 	if(pendingInstall_ && !updatingEvent_)
 		updatingEvent_ = CreateEventW(nullptr, TRUE, TRUE, L"Local\\Distalink.Updating");
 	updater_.Stop();
+	vfgKit_.Stop();
 	releaseNotes_.Stop();
 	if(window_.Handle())
 		KillTimer(window_.Handle(), kTickTimer);
@@ -694,8 +745,13 @@ void App::OnTick()
 									 { "upscaleMs", std::round(render.upscaleMs * 100.0) / 100.0 },
 									 { "renderMs", std::round(render.renderMs * 100.0) / 100.0 },
 									 { "displayFps", std::round(render.displayFps * 10.0) / 10.0 },
-									 { "frameGen", render.frameGen },
+									 { "frameGen", std::round(render.frameGen * 10.0) / 10.0 },
 									 { "frameGenDelayMs", std::round(render.frameGenDelayMs * 10.0) / 10.0 },
+									 { "frameGenEngine", render.frameGenEngine },
+									 { "frameGenCarried", std::round(render.frameGenCarried * 1000.0) / 1000.0 },
+									 { "frameGenFrozen", std::round(render.frameGenFrozen * 10000.0) / 10000.0 },
+									 { "displayDelayMs", std::round(render.displayDelayMs * 10.0) / 10.0 },
+									 { "evenness", std::round(render.evenness * 1000.0) / 1000.0 },
 									 { "frameGenGpuMs", std::round(render.frameGenGpuMs * 100.0) / 100.0 },
 									 { "gameFps", std::round(render.gameFps * 10.0) / 10.0 },
 									 { "health", 100 },
@@ -727,6 +783,8 @@ void App::OnSlowTick(int64_t now)
 		if(uiReady_)
 			PushState({ "system" });
 	}
+
+	TellTableTrouble();
 
 	// What was saved could not be read at start-up: say it once, it explains the
 	// empty lists and why nothing done now will be kept.
@@ -794,6 +852,11 @@ void App::OnSlowTick(int64_t now)
 		{
 			Toast("warning", Tr("La carte graphique ne suit pas ce niveau de génération d'images : il a été réduit pour ce flux.",
 									 "The graphics card cannot keep up with this level of frame generation: it was lowered for this stream."));
+		}
+		if(renderer_.TakeVfgFailedNotice())
+		{
+			Toast("warning", Tr("NVIDIA VFG n'a pas pu démarrer avec ce flux : le moteur de Distalink calcule les images à sa place.",
+									 "NVIDIA VFG could not start with this stream: Distalink's own engine computes the pictures instead."));
 		}
 		if(renderer_.TakeReflexMissingNotice())
 		{
@@ -898,9 +961,7 @@ void App::OnSlowTick(int64_t now)
 			const RenderStats settled = renderer_.Stats();
 			devWarmupDropped_ = static_cast<int64_t>(settled.framesDropped);
 			devWarmupShown_ = settled.picturesShown;
-			devWarmupGivenUp_ = settled.picturesGivenUp;
-			devWarmupWaitUs_ = settled.frameGenWaitUs;
-			devWarmupWaits_ = settled.frameGenWaits;
+			devWarmupMissed_ = settled.refreshesMissed;
 			devWarmupAtMs_ = now;
 		}
 		if(!devExitRequested_ && static_cast<double>(now - devStartedMs_) / 1000.0 >= options_.exitAfterSec)
@@ -944,27 +1005,21 @@ void App::FinishAutomatedRun()
 		const RenderStats stats = renderer_.Stats();
 		const VideoStreamInfo video = devPlayback_->Info();
 		LogInfo("dev",
-				"Playback check: {:.1f} fps, shown {:.1f} (x{}, +{:.1f} ms, {:.2f} ms GPU, game {:.1f} fps), {}x{} -> {}x{}, upscaler {}{} (active {}), upscale {:.2f} ms GPU, render {:.2f} ms CPU, "
+				"Playback check: {:.1f} fps, shown {:.1f} (x{:.2f}, +{:.1f} ms, {:.2f} ms GPU, game {:.1f} fps), {}x{} -> {}x{}, upscaler {}{} (active {}), upscale {:.2f} ms GPU, render {:.2f} ms CPU, "
 				"decode {} {:.2f} ms, dropped {} while settling then {}",
 				stats.fps, stats.displayFps, stats.frameGen, stats.frameGenDelayMs, stats.frameGenGpuMs, stats.gameFps, stats.sourceWidth, stats.sourceHeight, stats.outputWidth, stats.outputHeight, stats.upscaler,
 				stats.upscalerModel.empty() ? std::string() : " model " + stats.upscalerModel + (stats.upscalerStill.empty() ? "" : " + " + stats.upscalerStill),
 				stats.upscalerActive,
 				stats.upscaleMs, stats.renderMs, video.hardware ? "GPU" : "CPU", devPlayback_->DecodeMs(), std::max<int64_t>(devWarmupDropped_, 0),
 				static_cast<int64_t>(stats.framesDropped) - std::max<int64_t>(devWarmupDropped_, 0));
+		LogInfo("dev", "Display: a picture is on screen {:.1f} ms after it came in, evenness {:.1f} %", stats.displayDelayMs, stats.evenness * 100.0);
 		// Frame generation over the whole playback once settled, not its last second:
-		// pictures shown, generated ones given up to stay with the stream or with the
-		// display, and how long after its time a picture of the stream is presented on
-		// average (the figure above is that of the last moments).
-		if(stats.frameGen > 1 && devWarmupAtMs_ != 0 && stats.picturesShown >= devWarmupShown_ && stats.picturesGivenUp >= devWarmupGivenUp_
-				&& stats.frameGenWaits > devWarmupWaits_)
+		// pictures shown, and refreshes of the display that did not get theirs in time.
+		if(stats.frameGen > 1.0 && devWarmupAtMs_ != 0 && stats.picturesShown >= devWarmupShown_ && stats.refreshesMissed >= devWarmupMissed_)
 		{
 			const double seconds = std::max(0.001, static_cast<double>(SteadyMs() - devWarmupAtMs_) / 1000.0);
-			const uint64_t shown = stats.picturesShown - devWarmupShown_;
-			const uint64_t givenUp = stats.picturesGivenUp - devWarmupGivenUp_;
-			const double waitMs = static_cast<double>(stats.frameGenWaitUs - devWarmupWaitUs_) / static_cast<double>(stats.frameGenWaits - devWarmupWaits_) / 1000.0;
-			LogInfo("dev", "Generated pictures: {:.1f} pictures shown per second over {:.1f} s, {} given up ({:.2f} %), stream pictures presented {:.2f} ms after their time",
-					static_cast<double>(shown) / seconds, seconds, givenUp,
-					shown + givenUp > 0 ? 100.0 * static_cast<double>(givenUp) / static_cast<double>(shown + givenUp) : 0.0, waitMs);
+			LogInfo("dev", "Generated pictures ({}): {:.1f} pictures shown per second over {:.1f} s, {} refreshes missed", stats.frameGenEngine,
+					static_cast<double>(stats.picturesShown - devWarmupShown_) / seconds, seconds, stats.refreshesMissed - devWarmupMissed_);
 		}
 	}
 
@@ -1105,7 +1160,8 @@ void App::OnPower(bool suspending)
 void App::OnDisplayChange()
 {
 	// A display mode changed (HDR switched on or off counts): the renderer must know.
-	if(display_.Poll(window_.Handle(), true))
+	// (still starting: it is told at the end of Init)
+	if(display_.Poll(window_.Handle(), true) && started_)
 		ApplyRenderConfig();
 	PushState({ "system" });
 }
@@ -1170,6 +1226,11 @@ void App::OnGraphicsLost()
 
 void App::OnWebMessage(const std::string &text)
 {
+	if(!started_)
+	{
+		earlyMessages_.push_back(text);
+		return;
+	}
 	json message = json::parse(text, nullptr, false);
 	if(!message.is_object())
 		return;
@@ -1293,7 +1354,8 @@ json App::AppJson() const
 		{ "mock", false },
 		{ "language", Language() },
 		{ "maximized", window_.Maximized() },
-		{ "update", updater_.ToJson() } };
+		{ "update", updater_.ToJson() },
+		{ "vfg", vfgKit_.ToJson() } };
 }
 
 json App::SystemJson()
@@ -1328,6 +1390,8 @@ json App::SystemJson()
 									// (NVIDIA Reflex comes with the NVIDIA module; the driver itself is only
 									// asked the first time a stream wants it)
 									{ "reflex", gpu.Nvidia() && std::string_view(RtxVideo::ModuleState()) == "installed" && renderer_.ReflexUsable() },
+									// (a card NVIDIA Video Frame Generation runs on; its libraries are fetched on demand: "vfg" of the app)
+									{ "vfg", CanRunVfg() },
 									{ "fsr", renderer_.FsrAvailable() },
 									{ "xess", renderer_.XessAvailable() },
 									{ "fsrName", renderer_.FsrName() },
@@ -1516,8 +1580,155 @@ void App::ApplyLogLevel()
 	}
 }
 
+namespace {
+
+/// A style of picture ("image.look"): what it adds to the user's own adjustments, which keep
+/// working on top of it.
+struct PictureLook
+{
+	const char *id;
+	int brightness, contrast, saturation, gamma, temperature, shadows, highlights, vibrance, clarity, grain;
+};
+constexpr PictureLook kLooks[] = {
+	{ "vivid", 0, 8, 0, 0, 0, 0, 0, 30, 25, 0 },
+	{ "cinema", 0, 6, -8, 0, 8, 8, -20, 0, 0, 14 },
+	{ "soft", 0, -8, 0, 0, 5, 8, -20, 0, 0, 0 },
+	{ "visibility", 0, 0, 0, 6, 0, 32, 0, 8, 30, 0 },
+	{ "night", -5, 0, 0, 0, 24, 0, -25, 0, 0, 0 },
+	{ "mono", 0, 10, -50, 0, 0, 0, 0, 0, 20, 14 },
+};
+
+void ApplyLook(const std::string &id, RenderConfig &config)
+{
+	for(const PictureLook &look : kLooks)
+	{
+		if(id != look.id)
+			continue;
+		config.brightness = std::clamp(config.brightness + look.brightness, -50, 50);
+		config.contrast = std::clamp(config.contrast + look.contrast, -50, 50);
+		config.saturation = std::clamp(config.saturation + look.saturation, -50, 50);
+		config.gamma = std::clamp(config.gamma + look.gamma, -50, 50);
+		config.temperature = std::clamp(config.temperature + look.temperature, -50, 50);
+		config.shadows = std::clamp(config.shadows + look.shadows, -50, 50);
+		config.highlights = std::clamp(config.highlights + look.highlights, -50, 50);
+		config.vibrance = std::clamp(config.vibrance + look.vibrance, -50, 50);
+		config.clarity = std::clamp(config.clarity + look.clarity, 0, 100);
+		config.grain = std::clamp(config.grain + look.grain, 0, 100);
+		return;
+	}
+}
+
+} // namespace
+
+void App::ChangeSetting(const std::string &key, const json &value)
+{
+	std::string error;
+	if(!settings_.Set(key, value, error))
+	{
+		LogWarn("app", "Cannot set {}: {}", key, error);
+		return;
+	}
+	OnSettingChanged(key);
+	PushState({ "settings" });
+}
+
+void App::NextLook()
+{
+	const std::string now = settings_.GetString("image.look");
+	size_t next = 0; // (from "off" to the first, and from the last back to "off")
+	for(size_t i = 0; i < std::size(kLooks); i++)
+	{
+		if(now == kLooks[i].id)
+			next = i + 1;
+	}
+	const std::string id = next < std::size(kLooks) ? kLooks[next].id : "off";
+	ChangeSetting("image.look", id);
+	const char *name = id == "vivid" ? Tr("Éclatant", "Vivid") : id == "cinema" ? Tr("Cinéma", "Cinema") : id == "soft" ? Tr("Doux", "Soft")
+			: id == "visibility" ? Tr("Visibilité", "Visibility") : id == "night" ? Tr("Nuit", "Night") : id == "mono" ? Tr("Noir et blanc", "Black and white")
+			: Tr("Naturel", "Natural");
+	Toast("info", std::string(Tr("Style d'image : ", "Picture style: ")) + name);
+}
+
+/// The colour table chosen, once it has been read.
+std::shared_ptr<const ColorTable> App::PictureTable()
+{
+	const std::string chosen = Trim(settings_.GetString("image.lut"));
+	if(chosen != tableAsked_)
+		ReadPictureTable();
+	return !chosen.empty() && chosen == tableFile_ ? table_ : nullptr;
+}
+
+/// Reads the colour table chosen, or reads it again if its file has changed. On a thread of
+/// its own that is never waited for: a file on a share that does not answer would hold the
+/// window for as long.
+void App::ReadPictureTable()
+{
+	tableAsked_ = Trim(settings_.GetString("image.lut"));
+	tableTrouble_ = false;
+	if(tableAsked_.empty())
+	{
+		table_.reset();
+		tableFile_.clear();
+		return;
+	}
+	const bool known = tableAsked_ == tableFile_;
+	std::thread([this, chosen = tableAsked_, known, before = tableWritten_] {
+		SetThreadDescription(GetCurrentThread(), L"Distalink colour table");
+		const std::filesystem::path file(Widen(chosen));
+		std::error_code ec;
+		const auto written = std::filesystem::last_write_time(file, ec);
+		if(known && !ec && written == before)
+			return;
+		std::string why;
+		std::shared_ptr<const ColorTable> table = ColorTable::Load(file, why);
+		MainThread::Post([this, chosen, written, table, why] {
+			if(chosen != tableAsked_)
+				return; // (another one was chosen meanwhile)
+			tableFile_ = chosen;
+			tableWritten_ = written;
+			table_ = table;
+			tableTrouble_ = !table;
+			if(table)
+				LogInfo("app", "Colour table read: {} points along each side", table->size);
+			else
+				LogWarn("app", "The colour table cannot be used: {}", why);
+			ApplyRenderConfig();
+			TellTableTrouble();
+		});
+	}).detach();
+}
+
+/// (said once the interface is there: the file is read before that at start-up)
+void App::TellTableTrouble()
+{
+	if(!tableTrouble_ || !uiReady_)
+		return;
+	tableTrouble_ = false;
+	Toast("warning", Tr("Ce fichier de couleurs (.cube) ne peut pas être utilisé : l'image garde ses couleurs.",
+							 "This colour file (.cube) cannot be used: the picture keeps its colours."));
+}
+
+bool App::CanRunVfg() const
+{
+	return device_.Info().Nvidia() && std::string_view(RtxVideo::ModuleState()) == "installed" && VfgKit::RunsOn(device_.Info().name);
+}
+
+std::wstring App::VfgFolder()
+{
+	// (development aid: the libraries where a test says they are)
+	wchar_t text[512];
+	size_t length = 0;
+	if(_wgetenv_s(&length, text, std::size(text), L"DISTALINK_VFG_DIR") == 0 && length > 1)
+		return text;
+	if(!CanRunVfg() || settings_.GetString("image.frameGenEngine") != "nvidia" || settings_.GetString("image.frameGen") == "off")
+		return {};
+	return vfgKit_.Folder();
+}
+
 void App::ApplyRenderConfig()
 {
+	if(!started_)
+		return; // (the graphics device is not there yet: Init does it once it is)
 	RenderConfig config;
 	config.upscaler = settings_.GetString("image.upscaler");
 	config.vsrQuality = settings_.GetInt("image.vsrQuality");
@@ -1535,10 +1746,24 @@ void App::ApplyRenderConfig()
 		config.shotSeriesCount = options_.shotSeriesCount;
 		config.shotSeriesStep = options_.shotSeriesStep;
 	}
-	// "off", "x2" ... "x6"
+	// "off", "auto" (a new picture at every refresh of the display), "x2" ... "x8"
 	const std::string frameGen = settings_.GetString("image.frameGen");
-	config.frameGen = frameGen.size() == 2 && frameGen[0] == 'x' ? std::clamp(frameGen[1] - '0', 1, 6) : 1;
+	// (kept for the shortcut that switches it off and on, across restarts too)
+	if(frameGen != "off" && frameGen != frameGenBefore_)
+	{
+		frameGenBefore_ = frameGen;
+		settings_.SetUi(kFrameGenBefore, frameGen);
+	}
+	config.frameGen = frameGen == "auto" ? kFrameGenAll : frameGen.size() == 2 && frameGen[0] == 'x' ? std::clamp(frameGen[1] - '0', 1, 8) : 1;
 	config.frameGenCadence = settings_.GetBool("image.frameGenCadence");
+	// How far the motion of the last picture is carried on while the next is on its way.
+	const std::string priority = settings_.GetString("image.frameGenPriority");
+	config.frameGenCarry = priority == "quality" ? 0.0 : priority == "reactive" ? 0.5 : priority == "latency" ? 1.0 : 0.25;
+	config.frameGenBridge = settings_.GetBool("image.frameGenBridge");
+	config.frameGenAdapt = settings_.GetBool("image.frameGenAdapt");
+	config.frameGenEngine = settings_.GetString("image.frameGenEngine");
+	config.vfgMode = settings_.GetString("image.frameGenQuality") == "high" ? PSR_NV_FRAMEGEN_HIGH : PSR_NV_FRAMEGEN_MEDIUM;
+	config.vfgFolder = VfgFolder();
 	config.sharpen = settings_.GetInt("image.sharpen");
 	config.scaling = settings_.GetString("image.scaling");
 	config.brightness = settings_.GetInt("image.brightness");
@@ -1547,6 +1772,15 @@ void App::ApplyRenderConfig()
 	config.gamma = settings_.GetInt("image.gamma");
 	config.hue = settings_.GetInt("image.hue");
 	config.temperature = settings_.GetInt("image.temperature");
+	config.shadows = settings_.GetInt("image.shadows");
+	config.highlights = settings_.GetInt("image.highlights");
+	config.vibrance = settings_.GetInt("image.vibrance");
+	config.clarity = settings_.GetInt("image.clarity");
+	config.grain = settings_.GetInt("image.grain");
+	ApplyLook(settings_.GetString("image.look"), config);
+	config.table = PictureTable();
+	config.tableStrength = settings_.GetInt("image.lutStrength");
+	config.cleanup = settings_.GetString("image.cleanup");
 	config.deband = settings_.GetString("image.deband");
 	config.zoom = settings_.GetInt("image.zoom");
 	config.hdrOutput = settings_.GetString("image.hdrOutput");
@@ -1568,7 +1802,7 @@ void App::ApplyRenderConfig()
 	else if(stream_ && stream_->Active())
 		config.streamFps = stream_->Request().fps;
 	config.forceHdr = options_.forceHdr;
-	config.pacing = settings_.GetString("display.pacing");
+	config.pacing = settings_.GetString("display.smoothness");
 	config.vsync = settings_.GetBool("display.vsync");
 	config.reflex = settings_.GetBool("display.reflex");
 	config.compare = compare_;
@@ -1645,7 +1879,7 @@ void App::ApplyFrame(const json &frame)
 
 void App::OnSettingChanged(const std::string &key)
 {
-	if(StartsWith(key, "image.") || key == "display.pacing" || key == "display.vsync" || key == "display.reflex")
+	if(StartsWith(key, "image.") || key == "display.smoothness" || key == "display.vsync" || key == "display.reflex")
 		ApplyRenderConfig();
 	else if(StartsWith(key, "audio."))
 		ApplyAudio();
@@ -1668,6 +1902,8 @@ void App::OnSettingChanged(const std::string &key)
 			SetMouseCaptured(false);
 		UpdateInputRouting();
 	}
+	else if(key == "display.direct")
+		UpdateWindowCorners();
 	else if(StartsWith(key, "hotkey."))
 		LoadHotkeys();
 	else if(key == "system.language")

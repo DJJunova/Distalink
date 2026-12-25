@@ -10,8 +10,8 @@ folder of Distalink's repository: https://github.com/DJJunova/Distalink
 
 1. Distalink's own code in the module
 
-The module's source files (nvidia/include/psr_nvidia.h, nvidia/src/NvidiaModule.cpp,
-nvidia/src/Reflex.cpp and nvidia/src/Reflex.h in the repository) are distributed
+The module's source files (nvidia/include/psr_nvidia.h, and in nvidia/src:
+NvidiaModule.cpp, Reflex.cpp, Reflex.h, FrameGen.cpp and FrameGen.h) are distributed
 under the MIT licence below. The GNU AGPL does not apply to them.
 
     MIT License
@@ -65,7 +65,22 @@ licence:
     FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
     DEALINGS IN THE SOFTWARE.
 
-3. NVIDIA's components
+3. NVIDIA Video Frame Generation
+
+Nothing of NVIDIA's is shipped for it either, with the module or with Distalink. The
+libraries it runs on are part of NVIDIA's Video Effects SDK, under NVIDIA's own
+licence: the PC of whoever chooses this engine fetches them from NVIDIA's server,
+once that licence has been accepted there. The declarations of their interface in
+nvidia/src/FrameGen.cpp follow the headers NVIDIA distributes under the MIT licence
+(https://github.com/NVIDIA-Maxine/Maxine-VFX-SDK,
+https://github.com/NVIDIA-Maxine/VFX-SDK-Samples):
+
+    SPDX-FileCopyrightText: Copyright (c) 2020-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+    SPDX-License-Identifier: MIT
+
+    (the text of that licence is the one given above for NVIDIA Reflex)
+
+4. NVIDIA's components
 
 The module as built and distributed is not open-source software. It contains
 software from NVIDIA Corporation, licensed under the NVIDIA RTX SDKs License,

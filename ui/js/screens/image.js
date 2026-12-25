@@ -7,14 +7,16 @@ import { html, cx, useEffect } from '../lib/preact.js';
 import { useApp } from '../store.js';
 import { t, pick } from '../lib/i18n.js';
 import { getSections, getItem, capabilityPending } from '../lib/schema.js';
-import { setSetting, resetSetting, run } from '../lib/actions.js';
+import { resetSetting, run } from '../lib/actions.js';
 import { href, navigate } from '../lib/router.js';
 import { pictureInfo, resolveUpscalerId, upscalerShort, defaultProfile } from '../lib/domain.js';
 import { useAdvanced, viewGroups } from '../lib/settings-view.js';
-import { frameGenInfo, cadenceInfo } from '../lib/framegen.js';
+import { changeSetting, smoothnessExtras } from '../lib/smoothness.js';
+import { QUICK_PRESETS, currentPreset, applyPreset } from '../lib/quick-presets.js';
 import { fmtNumber } from '../lib/format.js';
 import { Button, Notice, Stat } from '../components/ui.js';
 import { Icon } from '../components/icon.js';
+import { Segmented } from '../components/form.js';
 import { SettingsGroup, HiddenSettings } from '../components/setting-item.js';
 
 // The technologies of NVIDIA (DLSS, RTX Video Super Resolution driven directly, RTX Video
@@ -36,8 +38,34 @@ const CAPS = [
   ['hevc10', 'cap.gpu.hevc10'],
 ];
 
+/** One press for a whole set of settings: what each is for is said under it. */
+function QuickPresets({ settings, system }) {
+  const current = currentPreset(settings, system);
+  const id = 'quick-presets';
+  return html`<section class="tile set-group" aria-label=${t('quick.title')}>
+    <h3 class="label set-group-title">${t('quick.title')}</h3>
+    <div class="set-list">
+      <div class="set-row set-row--stacked">
+        <div class="set-text">
+          <span class="set-label" id=${id}>${t('quick.label')}</span>
+          <span class="set-help pretty">${t('quick.help')}</span>
+          <span class="set-info" role="status">${t(current ? `quick.${current}.what` : 'quick.custom')}</span>
+        </div>
+        <div class="set-ctl">
+          <${Segmented}
+            value=${current}
+            options=${QUICK_PRESETS.map((p) => ({ value: p.id, label: t(`quick.${p.id}`) }))}
+            onChange=${(value) => applyPreset(value, settings, system)}
+            labelledBy=${id}
+          />
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
 export function ImageSettings({ focusKey = null }) {
-  const [settings, system, stream, profiles] = useApp((s) => [s.settings, s.system, s.stream, s.profiles]);
+  const [settings, system, stream, profiles, app] = useApp((s) => [s.settings, s.system, s.stream, s.profiles, s.app]);
   const advanced = useAdvanced();
   useEffect(() => {
     if (system.gpu.rtxPending || system.gpu.upscalersPending) run('system.probeGraphics');
@@ -59,11 +87,10 @@ export function ImageSettings({ focusKey = null }) {
     .map((state) => ({ state, list: lacking.filter(([, s]) => s === state).map(([part]) => t(`image.parts.${part}`)).join(t('image.parts.separator')) }))
     .filter((notice) => notice.list);
   const getValue = (key) => settings[key];
-  const onChange = (key, value) => setSetting(key, value);
+  const onChange = (key, value) => changeSetting(key, value);
   const onReset = (key) => resetSetting(key);
   const view = viewGroups(section.groups, { advanced, reveal: focusKey, getValue, system });
   const usual = defaultProfile(profiles);
-  const genFor = { value: settings['image.frameGen'], refreshHz: display.refreshHz, fps: Number(usual && usual.values['video.fps']) || 60 };
   // Under the selector: what the chosen technology is, and what "Automatic" stands for here
   // (`resolved` stays "auto" only while the graphics card is being looked at).
   const chosen = settings['image.upscaler'];
@@ -72,8 +99,7 @@ export function ImageSettings({ focusKey = null }) {
     'image.upscaler': {
       text: chosen === 'auto' && resolved !== 'auto' ? `${what} ${t('image.autoResolves', { method: upscalerShort(resolved) })}` : what,
     },
-    'image.frameGen': frameGenInfo(genFor),
-    'image.frameGenCadence': cadenceInfo(genFor),
+    ...smoothnessExtras({ settings, system, app, fps: Number(usual && usual.values['video.fps']) || 60 }),
   };
 
   return html`<div class="set-section-head">
@@ -126,6 +152,8 @@ export function ImageSettings({ focusKey = null }) {
         <${Notice} icon="hdr" title=${t('image.honest.hdr.title')}>${display.hdr ? t('image.honest.hdr.on') : t('image.honest.hdr.off')}<//>
       </div>
     </details>` : null}
+
+    <${QuickPresets} settings=${settings} system=${system} />
 
     ${view.groups.map(
       (g) => html`<${SettingsGroup}

@@ -87,16 +87,16 @@ export function consoleInitial(name) {
 // ------------------------------------------------------------------ picture
 /**
  * Which method "auto" resolves to on this machine, the way the host does it (Renderer.cpp,
- * RequestedUpscaler): Lanczos with the lowest-latency pacing; otherwise RTX VSR driven
+ * RequestedUpscaler): Lanczos, unless the smoothest motion was asked for; then RTX VSR driven
  * directly, else the driver's super resolution, else Lanczos.
  */
 export function resolveUpscalerId(settings, system) {
   const gpu = (system && system.gpu) || {};
   const item = getItem('image.upscaler');
   let id = settings['image.upscaler'];
-  // With the lowest-latency pacing "Automatique" is the Lanczos filter, whatever the card can
-  // do: the AI methods are then only used when chosen by name.
-  if (id === 'auto' && settings['display.pacing'] === 'latency') return 'lanczos';
+  // "Automatique" is the Lanczos filter, whatever the card can do, as long as the delay matters:
+  // the AI methods are then only used when chosen by name.
+  if (id === 'auto' && settings['display.smoothness'] !== 'smooth') return 'lanczos';
   // Until the SDK has been probed, report the configured method on the home
   // screen. A live stream reports the effective method separately.
   if (gpu.rtxPending && ['auto', 'vsr_sdk', 'dlss'].includes(id)) return id;

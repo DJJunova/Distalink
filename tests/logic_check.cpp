@@ -2,23 +2,34 @@
 // console nor a graphics card:
 //  - the detector of the game's own cadence, which frame generation follows (render/Cadence);
 //  - the lookout, which watches a stream nobody is looking at (app/StreamWatch);
-//  - the pacer that shows each picture at a refresh of the display chosen for it (render/DisplayPacer);
+//  - how the pictures of the stream come and wait for their turn (render/ArrivalPace);
+//  - the pacer that shows each picture at a refresh of the display chosen for it (render/DisplayPacer),
+//    alone, then with all that the renderer's thread does around it (pacing_rig.h);
+//  - what each refresh of the display shows with frame generation (render/MotionTimeline);
+//  - the colour tables read from .cube files (render/ColorTable);
 //  - the watch kept on NVIDIA Reflex's wait, which must never hold the stream back (render/ReflexWatch).
 // Built on demand: cmake --build <build folder> --target psr_logic_check
+#include "pacing_rig.h"
+
 #include "app/StreamWatch.h"
 #include "render/Cadence.h"
+#include "render/ColorTable.h"
 #include "render/DisplayPacer.h"
+#include "render/MotionTimeline.h"
 #include "render/RefreshClock.h"
 #include "render/ReflexWatch.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
+#include <exception>
 #include <functional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -112,19 +123,6 @@ void CheckCadenceFound(int ratio)
 	Check(detector.Ratio() == ratio, what + ": found as one picture in " + std::to_string(detector.Ratio()));
 	Follow(detector, game, 600, what.c_str());
 
-	// What a picture still to be measured will be, counting on from a new one.
-	for(int i = 0; i < ratio; i++)
-		detector.Feed(game.Next().first);
-	Check(detector.RepeatsSinceNew() == 0, what + ": the last picture fed should be a new one");
-	const int none[8] = {};
-	for(int ahead = 1; ahead <= 8; ahead++)
-	{
-		const bool isNew = ahead % ratio == 0;
-		Check((detector.Predict(none, ahead) == Kind::New) == isNew, what + ": picture " + std::to_string(ahead) + " ahead announced as the wrong kind");
-	}
-	// A picture never seen right before it is counted in: the one after is one step further.
-	const int one[1] = { 1 };
-	Check((detector.Predict(one, 1) == Kind::New) == (2 % ratio == 0), what + ": a picture never seen is not counted");
 }
 
 void CheckNoCadence()
@@ -159,16 +157,40 @@ void CheckNoCadence()
 			Check(!detector.Locked(), "fixed screen: a cadence found where there is none");
 		}
 	}
-	// A game at 45 pictures per second in a stream at 60: three new, one copy. Not
-	// a cadence frame generation can follow.
+	// A game at 45 pictures per second in a stream at 60: three new, one copy. Not a
+	// regular cadence, but every picture is taken for what it is once the scene moves.
 	{
 		CadenceDetector detector;
 		Random random;
 		for(int i = 0; i < 2000; i++)
 		{
-			detector.Feed(i % 4 == 3 ? random.Around(0.0001, 0.5) : random.Around(0.5, 0.2));
+			const bool copy = i % 4 == 3;
+			const Kind kind = detector.Feed(copy ? random.Around(0.0001, 0.5) : random.Around(0.5, 0.2));
 			Check(!detector.Locked(), "three pictures in four: taken for a cadence");
+			if(i >= 20)
+				Check((kind == Kind::Repeat) == copy, "three pictures in four: picture " + std::to_string(i) + " taken for the wrong kind");
 		}
+	}
+	// A game at 60 that misses a picture now and then (and the copies of a real console,
+	// which the encoder retouches a little).
+	{
+		CadenceDetector detector;
+		Random random;
+		for(int i = 0; i < 4000; i++)
+		{
+			const bool copy = i > 40 && i % 97 == 5;
+			const Kind kind = detector.Feed(copy ? random.Around(0.008, 0.9) : random.Around(2.0, 0.7));
+			Check((kind == Kind::Repeat) == copy, "a picture missed now and then: picture " + std::to_string(i) + " taken for the wrong kind");
+		}
+	}
+	// Motion that slows down to a stop, picture by picture: none is taken for a copy while
+	// it can still be seen (a quarter of a step of an 8-bit picture, more or less).
+	{
+		CadenceDetector detector;
+		for(int i = 0; i < 60; i++)
+			detector.Feed(2.0);
+		for(double change = 2.0; change > 0.021; change *= 0.7)
+			Check(detector.Feed(change) == Kind::New, "motion that slows down: a picture that differs by " + std::to_string(change) + " taken for a copy");
 	}
 }
 
@@ -862,6 +884,640 @@ void Tell(const char *what, const Played &plain, const Played &paced)
 			100.0 * paced.UnevenShare(), paced.hitches, (paced.delayUs - plain.delayUs) / 1000.0, paced.longestHoldUs / 1000.0);
 }
 
+// ------------------------------------------------- the thread that shows the pictures
+
+/// The pictures come in a bunch at first, the interval measured is wrong for half a second, and
+/// DLSS is made at the twenty-eighth: the pacer once kept the largest lateness of that beginning
+/// for good, and every picture was held until the next one called for the thread.
+constexpr int kCame[] = { 0, 625, 684, 1405, 3304, 4522, 6307, 7885, 9568, 11503, 12976, 14904, 16542, 18334, 19747, 21494, 23015, 24712,
+		26671, 28312, 30068, 31605, 32981, 34500, 36576, 37986, 39832, 41521, 44772, 44827, 46400, 48423, 49686, 51346,
+		53102, 54628, 56212, 58336, 59911, 61739, 63030, 64692, 66444, 68141, 69785, 71304, 73064, 74899, 76297, 78114,
+		79694, 81467, 83358, 84556, 86529, 87965, 90150, 91455, 92938, 94736, 96248, 97971, 99561, 101627, 103424, 104610,
+		106279, 108360, 109760, 111459 };
+constexpr int kWork[] = { 1654, 394, 520, 397, 483, 436, 426, 431, 429, 431, 434, 484, 430, 439, 431, 439, 440, 432, 448, 444, 481, 436, 441,
+		443, 441, 442, 442, 4721, 1162, 816, 780, 762, 804, 828, 898, 817, 834, 890, 808, 837, 911, 838, 808, 818, 822, 787,
+		899, 810, 819, 896, 816, 893, 794, 911, 822, 804, 848, 814, 1022, 888, 907, 858, 909, 830, 876, 870, 1013, 809, 836,
+		767 };
+constexpr int kRecorded = static_cast<int>(std::size(kCame));
+static_assert(std::size(kWork) == std::size(kCame));
+constexpr int kFirstClock = 8; // the first picture for which the display's refreshes were known
+
+/// Many streams to play: body(0) to body(count - 1), a few at once. What each has to tell is
+/// printed in their order, up to the first that fails.
+void Each(size_t count, const std::function<std::string(size_t)> &body)
+{
+	std::vector<std::string> told(count);
+	std::vector<std::exception_ptr> failed(count);
+	std::atomic<size_t> next{ 0 };
+	std::vector<std::thread> threads;
+	for(unsigned i = std::clamp(std::thread::hardware_concurrency() / 2, 1u, 8u); i > 0; i--)
+	{
+		threads.emplace_back([&] {
+			for(size_t which = next++; which < count; which = next++)
+			{
+				try
+				{
+					told[which] = body(which);
+				}
+				catch(...)
+				{
+					failed[which] = std::current_exception();
+				}
+			}
+		});
+	}
+	for(std::thread &thread : threads)
+		thread.join();
+	for(size_t i = 0; i < count; i++)
+	{
+		std::printf("%s", told[i].c_str());
+		if(failed[i])
+			std::rethrow_exception(failed[i]);
+	}
+}
+
+/// "  what                    came", for the list the checks print.
+std::string Line(const std::string &what, const std::string &came)
+{
+	return "  " + what + std::string(what.size() < 44 ? 45 - what.size() : 1, ' ') + came + "\n";
+}
+
+/// What the work on each picture takes, three in a hundred more or less.
+std::function<double(int, double)> Work(double workUs)
+{
+	return [workUs](int i, double) {
+		rig::Chance chance(static_cast<uint64_t>(i) + 5);
+		return workUs * (0.97 + 0.06 * chance.Next());
+	};
+}
+
+/// One of a few places the display's refreshes can have against the stream's pictures.
+rig::Display DisplayAt(double hz, int place, int places)
+{
+	rig::Display display;
+	display.parts = { { 0.0, hz } };
+	display.offsetUs = 1000.0 + 1.0e6 / hz * place / places;
+	display.depth = place & 1;
+	return display;
+}
+
+std::string Name(const char *format, double a, double b = 0, double c = 0)
+{
+	char text[160];
+	std::snprintf(text, sizeof(text), format, a, b, c);
+	return text;
+}
+
+/// Pictures that take long to make, on a stream that comes irregularly: kept back for its place,
+/// each one can make the next wait for the thread. That lateness is the program's own. Taken
+/// for the stream's, it has the pictures held longer, which makes the next ones wait longer
+/// still: started by a hitch, the motion stays a whole picture late, and uneven, for good.
+void CheckOwnLateness()
+{
+	{
+		// (a stream that begins badly, as it was recorded, then goes on as well as can be)
+		rig::Window worst;
+		for(int place = 0; place < 8; place++)
+		{
+			rig::Case stream;
+			for(int i = 0; i < 1800; i++)
+				stream.arrivals.push_back(50000.0 + (i < kRecorded ? kCame[i] * 10.0 : kCame[kRecorded - 1] * 10.0 + (i - kRecorded + 1) * 1.0e6 / 59.94));
+			stream.work = [work = Work(8000.0)](int i, double at) { return i < kRecorded ? kWork[i] * 10.0 : work(i, at); };
+			stream.display = DisplayAt(240.0, place * 2, 16);
+			stream.clockFrom = stream.arrivals[kFirstClock];
+			const rig::Window seen = rig::Look(stream, rig::Play(stream), 10.0e6, 30.0e6);
+			worst.delayMs = std::max(worst.delayMs, seen.delayMs);
+			worst.uneven = std::max(worst.uneven, seen.uneven);
+		}
+		std::printf("  a beginning as it was recorded: %.2f ms from arrival to screen, %.2f %% uneven at worst\n", worst.delayMs, 100.0 * worst.uneven);
+		Check(worst.delayMs < 14.5 && worst.uneven < 0.02, "display: a stream that began badly never gets over it: " + rig::Tell(worst));
+	}
+	struct Load
+	{
+		double hz, workUs, jitterUs;
+	};
+	std::vector<Load> loads;
+	for(const double hz : { 240.0, 165.0, 144.0, 120.0, 60.0 })
+	{
+		for(const double workUs : { 1200.0, 4000.0, 7500.0, 10000.0 })
+		{
+			for(const double jitterUs : { 500.0, 3000.0, 6000.0 })
+				loads.push_back({ hz, workUs, jitterUs });
+		}
+	}
+	Each(loads.size(), [&loads](size_t which) {
+		const auto [hz, workUs, jitterUs] = loads[which];
+		rig::Window mean;
+		const int places = 4;
+		for(int place = 0; place < places; place++)
+		{
+			rig::Case stream;
+			stream.arrivals = rig::Stream(59.94, 24.0, jitterUs, 7);
+			stream.work = Work(workUs);
+			stream.display = DisplayAt(hz, place * 2, places * 2);
+			const rig::Window seen = rig::Look(stream, rig::Play(stream), 8.0e6, 24.0e6);
+			mean.delayMs += seen.delayMs / places;
+			mean.perSecond += seen.perSecond / places;
+			mean.uneven = std::max(mean.uneven, seen.uneven);
+			mean.waitedMs = std::max(mean.waitedMs, seen.waitedMs);
+			mean.lost += seen.lost;
+		}
+		// (the work, what nineteen pictures in twenty need of the irregularity, seen from
+		// the middle of it, and a refresh, half of one of them the wait for its limit)
+		const double most = (workUs + jitterUs * 0.5 + 1.0e6 / hz * 0.85) / 1000.0 + 1.6;
+		const std::string what = Name("%.0f Hz, %.1f ms of work, up to %.1f ms late", hz, workUs / 1000.0, jitterUs / 1000.0);
+		Check(mean.delayMs < most, "display: the program's own lateness held against the stream: " + what + ": " + rig::Tell(mean));
+		Check(mean.uneven < 0.03, "display: uneven: " + what + ": " + rig::Tell(mean));
+		Check(mean.lost <= (hz < 61.0 ? 4 : 0), "display: pictures given up: " + what + ": " + rig::Tell(mean));
+		return jitterUs > 5000.0 ? Line(what, rig::Tell(mean) + Name(" (at most %.1f)", most)) : std::string();
+	});
+}
+
+/// A network that holds the pictures up for a moment: they come at once afterwards. What it costs
+/// has to be over within a second or so, on any display.
+void CheckHoldUps()
+{
+	std::vector<std::pair<double, double>> cases;
+	for(const double hz : { 240.0, 144.0, 75.0, 60.0, 59.94 })
+	{
+		for(const double lengthUs : { 40000.0, 80000.0, 130000.0, 250000.0, 400000.0 })
+			cases.emplace_back(hz, lengthUs);
+	}
+	Each(cases.size(), [&cases](size_t which) {
+		const auto [hz, lengthUs] = cases[which];
+		const int runs = 12;
+		const double windows[][2] = { { 0.0, 1.0 }, { 1.0, 2.0 }, { 2.0, 3.0 }, { 3.0, 5.0 }, { 5.0, 10.0 } };
+		double more[5] = {}, limit = 0.0;
+		for(int k = 0; k < runs; k++)
+		{
+			const double at = 50000.0 + (8.0 + 0.0137 * k) * 1.0e6;
+			rig::Case held, calm;
+			held.arrivals = rig::Stream(59.94, 20.0, 1500.0, 300 + static_cast<uint64_t>(k), { { at, lengthUs } });
+			calm.arrivals = rig::Stream(59.94, 20.0, 1500.0, 300 + static_cast<uint64_t>(k));
+			held.work = calm.work = Work(4000.0);
+			held.display = calm.display = DisplayAt(hz, k, runs);
+			const rig::Run a = rig::Play(held), b = rig::Play(calm);
+			for(int w = 0; w < 5; w++)
+			{
+				const double from = at + lengthUs + windows[w][0] * 1.0e6, to = at + lengthUs + windows[w][1] * 1.0e6;
+				const rig::Window seen = rig::Look(held, a, from, to);
+				more[w] += (seen.delayMs - rig::Look(calm, b, from, to).delayMs) / runs;
+				limit = std::max(limit, seen.guardUs);
+			}
+		}
+		const std::string what = Name("%.2f Hz, a hold-up of %.0f ms", hz, lengthUs / 1000.0);
+		const std::string came = Name("%+.2f ms in the second second, %+.2f in the third, %+.2f until the fifth", more[1], more[2], more[3]);
+		Check(more[1] < 0.4 && more[2] < 0.4 && more[3] < 0.4 && more[4] < 0.3, "display: a hold-up leaves a delay behind: " + what + ": " + came + Name(", %+.2f until the tenth", more[4]));
+		Check(limit < 700.0, "display: pictures that waited behind others moved the limit before a refresh: " + what + Name(": %.0f us", limit));
+		return Line(what, came);
+	});
+	// ---- what an irregular moment had asked for is over with it: after a pause, a stream that is
+	// regular again waits for no more than it needs
+	{
+		rig::Window after;
+		for(int place = 0; place < 8; place++)
+		{
+			rig::Case stream;
+			rig::Chance chance(60 + static_cast<uint64_t>(place));
+			for(int i = 0; i < 1200; i++)
+			{
+				const double sent = 50000.0 + i * 1.0e6 / 59.94;
+				if(sent < 10.0e6 || sent > 10.2e6)
+					stream.arrivals.push_back(sent + (sent < 10.0e6 ? 8000.0 : 500.0) * chance.Next());
+			}
+			stream.work = Work(3000.0);
+			stream.display = DisplayAt(240.0, place * 2, 16);
+			after.delayMs += rig::Look(stream, rig::Play(stream), 10.4e6, 11.2e6).delayMs / 8.0;
+		}
+		std::printf("%s", Line("240 Hz, regular again after a pause", Name("%.2f ms from arrival to screen at once", after.delayMs)).c_str());
+		Check(after.delayMs < 7.2, "display: an irregular moment still costs once it is over: " + std::to_string(after.delayMs) + " ms");
+	}
+	// ---- a stream that begins with several pictures at once: the next ones do not wait for it
+	for(const double hz : { 240.0, 60.0 })
+	{
+		double more[3] = {};
+		for(int place = 0; place < 8; place++)
+		{
+			rig::Case bunch, calm;
+			for(int i = 0; i < 900; i++)
+			{
+				calm.arrivals.push_back(150000.0 + i * 1.0e6 / 59.94);
+				bunch.arrivals.push_back(std::max(calm.arrivals.back(), 150000.0 + 7 * 1.0e6 / 59.94 + 30.0 * i));
+			}
+			bunch.work = calm.work = Work(4000.0);
+			bunch.display = calm.display = DisplayAt(hz, place * 2, 16);
+			const rig::Run a = rig::Play(bunch), b = rig::Play(calm);
+			for(int w = 0; w < 3; w++)
+			{
+				const double from = 280000.0 + w * 1.0e6;
+				more[w] += (rig::Look(bunch, a, from, from + 1.0e6).delayMs - rig::Look(calm, b, from, from + 1.0e6).delayMs) / 8.0;
+			}
+		}
+		const std::string came = Name("%+.2f ms in the first second, %+.2f in the second, %+.2f in the third", more[0], more[1], more[2]);
+		std::printf("%s", Line(Name("%.0f Hz, begins with eight pictures at once", hz), came).c_str());
+		Check(more[0] < (hz > 100.0 ? 1.0 : 11.0) && more[1] < 0.8 && more[2] < 0.5, "display: a stream that begins with a bunch of pictures: " + came);
+	}
+	// ---- one after the other, on the displays where the pictures pile up
+	cases.clear();
+	for(const double hz : { 60.0, 59.94 })
+	{
+		for(const double everyUs : { 1.5e6, 6.0e6, 20.0e6 })
+			cases.emplace_back(hz, everyUs);
+	}
+	Each(cases.size(), [&cases](size_t which) {
+		const auto [hz, everyUs] = cases[which];
+		rig::Window held, calm;
+		const int runs = 6;
+		for(int k = 0; k < runs; k++)
+		{
+			std::vector<rig::HoldUp> holdUps;
+			for(double at = 3.0e6; at < 88.0e6; at += everyUs)
+				holdUps.push_back({ at, 100000.0 });
+			rig::Case stream;
+			stream.work = Work(4000.0);
+			stream.display = DisplayAt(hz, k, runs);
+			stream.arrivals = rig::Stream(59.94, 90.0, 1500.0, 500 + static_cast<uint64_t>(k), holdUps);
+			held.delayMs += rig::Look(stream, rig::Play(stream), 60.0e6, 88.0e6).delayMs / runs;
+			stream.arrivals = rig::Stream(59.94, 90.0, 1500.0, 500 + static_cast<uint64_t>(k));
+			calm.delayMs += rig::Look(stream, rig::Play(stream), 60.0e6, 88.0e6).delayMs / runs;
+		}
+		const std::string what = Name("%.2f Hz, 100 ms held up every %.1f s", hz, everyUs / 1.0e6);
+		const std::string came = Name("%.2f ms from arrival to screen after a minute of it, %.2f without", held.delayMs, calm.delayMs);
+		Check(held.delayMs < calm.delayMs + 1.0 + 8.0e6 / everyUs, "display: hold-ups that follow each other end in a delay that stays: " + what + ": " + came);
+		return Line(what, came);
+	});
+	// ---- whatever comes: displays, streams, work, irregularity, hold-ups and hitches at random. The
+	// troubles are over after 25 seconds, and the last ones must be as without any.
+	{
+		const size_t count = 160;
+		std::vector<double> extra(count);
+		Each(count, [&extra](size_t which) {
+			const uint64_t seed = which + 1;
+			rig::Chance chance(seed * 977 + 13);
+			const auto one = [&chance](std::initializer_list<double> list) { return list.begin()[static_cast<size_t>(chance.Next() * static_cast<double>(list.size()))]; };
+			const double hz = one({ 59.9, 59.94, 59.95, 60.0, 60.03, 60.0, 75.0, 120.0, 144.0, 165.0, 240.0, 239.76 }), workUs = 800.0 + 13000.0 * chance.Next() * chance.Next(), jitterUs = 200.0 + 9000.0 * chance.Next() * chance.Next();
+			std::vector<rig::HoldUp> holdUps;
+			for(int i = 1 + static_cast<int>(chance.Next() * 9); i > 0; i--)
+				holdUps.push_back({ 1.0e6 + 23.0e6 * chance.Next(), 20000.0 + 380000.0 * chance.Next() * chance.Next() });
+			std::vector<std::pair<int, double>> hitches;
+			for(int i = static_cast<int>(chance.Next() * 6); i > 0; i--)
+				hitches.emplace_back(static_cast<int>(60.0 * (1.0 + 23.0 * chance.Next())), 18000.0 + 130000.0 * chance.Next() * chance.Next());
+			rig::Case stream;
+			stream.display = DisplayAt(hz, static_cast<int>(chance.Next() * 16), 16);
+			stream.pacing = chance.Next() < 0.7 ? "auto" : "smooth";
+			stream.arrivals = rig::Stream(59.94, 36.0, jitterUs, seed);
+			stream.work = Work(workUs);
+			const rig::Window calm = rig::Look(stream, rig::Play(stream), 28.0e6, 36.0e6);
+			stream.arrivals = rig::Stream(59.94, 36.0, jitterUs, seed, holdUps);
+			stream.work = [work = Work(workUs), hitches](int i, double at) {
+				for(const auto &[index, takes] : hitches)
+				{
+					if(index == i)
+						return takes;
+				}
+				return work(i, at);
+			};
+			const rig::Window troubled = rig::Look(stream, rig::Play(stream), 28.0e6, 36.0e6);
+			extra[which] = troubled.delayMs - calm.delayMs;
+			return std::string();
+		});
+		const auto worst = std::max_element(extra.begin(), extra.end());
+		double more = 0.0;
+		for(const double one : extra)
+			more += one / static_cast<double>(count);
+		const std::string came = Name("once over, %+.3f ms on average, %+.2f at worst (stream %.0f)", more, *worst, static_cast<double>(worst - extra.begin()) + 1.0);
+		std::printf("%s", Line(Name("%.0f streams with random troubles", static_cast<double>(count)), came).c_str());
+		Check(more < 0.15 && *worst < 6.0, "display: troubles leave a delay behind: " + came);
+	}
+}
+
+/// A display that is about as fast as the stream (what most of them are), one that is slower, a
+/// graphics card that cannot keep up: pictures wait one behind the other, in front of the display
+/// or of the thread, and the delay stays for good unless something is done about it.
+void CheckPilingUp()
+{
+	const auto played = [](double hz, double workUs, double jitterUs, const std::vector<rig::HoldUp> &holdUps, bool rule = true, const std::function<bool(double)> &losesSignal = {}) {
+		rig::Window mean;
+		const int places = 4;
+		for(int place = 0; place < places; place++)
+		{
+			rig::Case stream;
+			stream.arrivals = rig::Stream(59.94, 40.0, jitterUs, 21, holdUps);
+			stream.work = Work(workUs);
+			stream.display = DisplayAt(hz, place * 2, places * 2);
+			stream.rule = rule;
+			stream.losesSignal = losesSignal;
+			const rig::Window seen = rig::Look(stream, rig::Play(stream), 10.0e6, 40.0e6);
+			mean.delayMs += seen.delayMs / places;
+			mean.perSecond += seen.perSecond / places;
+			mean.waitedMs += seen.waitedMs / places;
+			mean.uneven = std::max(mean.uneven, seen.uneven);
+			mean.lost = std::max(mean.lost, seen.lost);
+		}
+		return mean;
+	};
+	// ---- displays about as fast as the stream, and a hold-up long ago
+	double without = 0.0;
+	for(const double hz : { 60.0, 59.95, 59.94, 59.9, 59.8, 59.1 })
+	{
+		const std::vector<rig::HoldUp> once{ { 6.0e6, 100000.0 } };
+		const rig::Window seen = played(hz, 3000.0, 1500.0, once);
+		without = std::max(without, played(hz, 3000.0, 1500.0, once, false).delayMs);
+		const std::string what = Name("%.2f Hz, held up for 100 ms long ago", hz);
+		std::printf("  %-44s %s\n", what.c_str(), rig::Tell(seen).c_str());
+		// (the work, the irregularity, half a refresh to wait on average, a whole one at most)
+		Check(seen.delayMs < 21.5, "display: pictures pile up: " + what + ": " + rig::Tell(seen));
+		// (what the display cannot show in thirty seconds, and one or two more)
+		Check(seen.lost <= static_cast<int>(std::max(0.0, 59.94 - hz) * 30.0) + 3, "display: pictures given up for nothing: " + what + ": " + rig::Tell(seen));
+	}
+	Check(without > 40.0, "display: nothing piles up without the rule either: the test shows nothing (" + std::to_string(without) + " ms)");
+	// ---- one at the stream's very rate: the phase between the two never moves, and where a late
+	// picture now and then has no refresh left, that lasts as long as the stream
+	{
+		const size_t places = 16;
+		std::vector<rig::Window> seen(places);
+		Each(places, [&seen](size_t place) {
+			rig::Case stream;
+			rig::Chance chance(4004);
+			double last = 0.0;
+			for(int i = 0; i < 2400; i++)
+			{
+				last = std::max(last + 30.0, 50000.0 + i * 1.0e6 / 59.94 - 2000.0 * std::log(1.0 - chance.Next())); // (2 ms late on average, some far more)
+				stream.arrivals.push_back(last);
+			}
+			stream.work = Work(4000.0);
+			stream.display = DisplayAt(59.94, static_cast<int>(place), 16);
+			stream.display.depth = 0;
+			seen[place] = rig::Look(stream, rig::Play(stream), 8.0e6, 39.0e6);
+			return std::string();
+		});
+		double delayMs = 0.0, lost = 0.0;
+		for(const rig::Window &one : seen)
+		{
+			delayMs += one.delayMs / static_cast<double>(places);
+			lost += one.lost / 31.0 / static_cast<double>(places);
+		}
+		const std::string came = Name("%.2f ms from arrival to screen, %.2f pictures a second never shown, over every phase", delayMs, lost);
+		std::printf("%s", Line("59.94 Hz, 2 ms late, some far more", came).c_str());
+		Check(delayMs < 21.0 && lost < 0.21, "display: at the stream's very rate: " + came);
+	}
+	// ---- slower ones: the newest picture each time the display has room for one
+	for(const double hz : { 50.0, 30.0, 24.0 })
+	{
+		const rig::Window seen = played(hz, 3000.0, 1500.0, { { 20.0e6, 100000.0 } });
+		const std::string what = Name("%.0f Hz", hz);
+		std::printf("  %-44s %s\n", what.c_str(), rig::Tell(seen).c_str());
+		Check(seen.delayMs < 1000.0 / hz + 8.4 + 1.5 && seen.perSecond > hz * 0.985 && seen.uneven < 0.01, "display: slower than the stream: " + what + ": " + rig::Tell(seen));
+	}
+	// ---- a card that has a lot to do, or too much
+	struct Load
+	{
+		double hz, workUs, jitterUs;
+	};
+	std::vector<Load> loads;
+	for(const double hz : { 240.0, 144.0, 60.0 })
+	{
+		for(const double workUs : { 12500.0, 14000.0, 15500.0, 20000.0, 24000.0 })
+		{
+			for(const double jitterUs : { 500.0, 9000.0 })
+				loads.push_back({ hz, workUs, jitterUs });
+		}
+	}
+	Each(loads.size(), [&](size_t which) {
+		const auto [hz, workUs, jitterUs] = loads[which];
+		const rig::Window seen = played(hz, workUs, jitterUs, {});
+		const bool fits = workUs < 16000.0;
+		const std::string what = Name("%.0f Hz, %.1f ms of work, up to %.1f ms late", hz, workUs / 1000.0, jitterUs / 1000.0);
+		Check(seen.uneven < 0.03, "display: uneven when the card has a lot to do: " + what + ": " + rig::Tell(seen));
+		Check(seen.delayMs < (workUs + (fits ? jitterUs * 0.6 : 8350.0) + 1.0e6 / hz * 0.7) / 1000.0 + 1.8, "display: too late when the card has a lot to do: " + what + ": " + rig::Tell(seen));
+		Check(seen.lost <= (fits ? hz < 61.0 ? 12 : 0 : 560), "display: pictures lost when the card has a lot to do: " + what + ": " + rig::Tell(seen));
+		return Line(what, rig::Tell(seen));
+	});
+	// ---- a display that does not always give its room back, or never
+	{
+		double last = 0.0;
+		const rig::Window some = played(60.0, 4000.0, 1500.0, {}, true, [&last](double at) {
+			if(at < last)
+				last = 0.0; // (another run)
+			if(at - last < 5.0e6)
+				return false;
+			last = at;
+			return true;
+		});
+		const rig::Window none = played(60.0, 4000.0, 1500.0, {}, true, [](double) { return true; });
+		std::printf("  a display that forgets to tell of its room: %s\n  one that never tells: %s\n", rig::Tell(some).c_str(), rig::Tell(none).c_str());
+		Check(some.lost <= 8 && some.delayMs < 26.0, "display: a room that is not told of: " + rig::Tell(some));
+		Check(none.lost <= 8 && none.delayMs < 26.0, "display: a room that is never told of: " + rig::Tell(none));
+	}
+	// ---- a first picture that takes long (models to load) does not make the card too slow
+	{
+		DisplayPacer pacer;
+		DisplayPacer::Clock clock;
+		int seen = 0;
+		double at = 1.0e6;
+		for(int i = 0; i < 40; i++, at += 16683.0)
+		{
+			const double workUs = i == 0 ? 84000.0 : 6000.0;
+			pacer.Schedule(static_cast<int64_t>(at + workUs), 16683.0, clock, 12500.0, static_cast<int64_t>(at + 21000.0), 0.0, workUs);
+			seen += pacer.Overloaded() ? 1 : 0;
+		}
+		Check(seen <= 20, "display: a first picture that took long has the card taken for too slow for " + std::to_string(seen) + " pictures");
+	}
+	// ---- a desktop in disorder for a few seconds, which misses half its refreshes: what has piled
+	// up by then does not stay
+	{
+		rig::Window mean;
+		for(int place = 0; place < 8; place++)
+		{
+			rig::Case stream;
+			stream.arrivals = rig::Stream(59.94, 48.0, 1500.0, 90 + static_cast<uint64_t>(place));
+			stream.work = Work(4000.0);
+			stream.display = DisplayAt(59.94, place * 2, 16);
+			stream.missed = [place](size_t refresh, double at) { return at > 10.0e6 && at < 13.0e6 && rig::Chance(refresh * 31 + static_cast<uint64_t>(place)).Next() < 0.5; };
+			mean.delayMs += rig::Look(stream, rig::Play(stream), 36.0e6, 48.0e6).delayMs / 8.0;
+			stream.missed = {};
+			mean.waitedMs += rig::Look(stream, rig::Play(stream), 36.0e6, 48.0e6).delayMs / 8.0;
+		}
+		const std::string came = Name("%.2f ms from arrival to screen half a minute later, %.2f without", mean.delayMs, mean.waitedMs);
+		std::printf("%s", Line("59.94 Hz, a desktop in disorder for 3 s", came).c_str());
+		Check(mean.delayMs < mean.waitedMs + 2.0, "display: a moment of disorder on the desktop leaves a delay behind: " + came);
+	}
+	// ---- a display Windows says nothing of (a remote desktop, a virtual display). At the stream's
+	// very rate a refresh more may stay; not two.
+	for(const double hz : { 60.0, 59.94 })
+	{
+		rig::Window mean;
+		for(int place = 0; place < 8; place++)
+		{
+			rig::Case stream;
+			stream.arrivals = rig::Stream(59.94, 40.0, 1500.0, 110 + static_cast<uint64_t>(place), { { 12.0e6, 100000.0 }, { 20.0e6, 60000.0 } });
+			stream.work = Work(4000.0);
+			stream.display = DisplayAt(hz, place * 2, 16);
+			stream.clockFrom = 1.0e12;
+			const rig::Window seen = rig::Look(stream, rig::Play(stream), 25.0e6, 40.0e6);
+			mean.delayMs += seen.delayMs / 8.0;
+			mean.lost += seen.lost;
+		}
+		const std::string came = Name("%.2f ms from arrival to screen after two hold-ups, %.1f never shown in fifteen seconds", mean.delayMs, mean.lost / 8.0);
+		std::printf("%s", Line(Name("%.2f Hz, no telling of the refreshes", hz), came).c_str());
+		Check(mean.delayMs < (hz > 59.97 ? 18.0 : 27.0) && mean.lost <= 24, "display: Windows says nothing of its refreshes: " + came);
+	}
+	// ---- a console that sends fewer pictures than it was asked for, from the first one on
+	for(const double fps : { 30.0, 20.0 })
+	{
+		rig::Window first, later;
+		for(int place = 0; place < 6; place++)
+		{
+			rig::Case stream;
+			stream.arrivals = rig::Stream(fps, 24.0, 12000.0, 70 + static_cast<uint64_t>(place));
+			stream.work = Work(4000.0);
+			stream.display = DisplayAt(240.0, place * 2, 12);
+			const rig::Run run = rig::Play(stream);
+			const rig::Window a = rig::Look(stream, run, 2.0e6, 9.0e6), b = rig::Look(stream, run, 14.0e6, 24.0e6);
+			first.delayMs += a.delayMs / 6.0;
+			first.uneven += a.uneven / 6.0;
+			later.delayMs += b.delayMs / 6.0;
+			later.uneven += b.uneven / 6.0;
+		}
+		const std::string came = Name("%.2f ms and ", first.delayMs) + Name("%.1f %% uneven in the first seconds, %.2f ms and %.1f %% later", 100.0 * first.uneven, later.delayMs, 100.0 * later.uneven);
+		std::printf("%s", Line(Name("60 asked for, %.0f sent, 12 ms late", fps), came).c_str());
+		Check(first.delayMs < later.delayMs + 2.5 && first.uneven < later.uneven + 0.04, "display: a stream slower than asked for: " + came);
+	}
+	// ---- the rule by itself
+	{
+		psr::Backlog backlog;
+		DisplayPacer::Clock clock;
+		clock.periodUs = 16667.0;
+		clock.valid = true;
+		double at = 1.0e6 + 3000.0;
+		const auto turn = [&](int inFront) {
+			at += 16667.0;
+			return backlog.GiveUp(inFront, at, clock);
+		};
+		int given = 0;
+		for(int i = 0; i < 10000; i++)
+			given += turn(0) || turn(i % 7 < 5 ? 1 : 0) ? 1 : 0;
+		Check(given == 0, "display: pictures given up although the display takes them");
+		// (as many as seven wait, and the display takes one at each refresh)
+		int inFront = 7, turns = 0;
+		for(; inFront > 0 && turns < 100; turns++)
+		{
+			if(turn(inFront))
+				inFront--;
+		}
+		Check(inFront == 0 && turns <= 6 + 6 * 3 && backlog.Count() == 7, "display: seven pictures that wait are not given up one after the other");
+		// (one that says it has no room, whatever happens)
+		turn(0);
+		for(int i = 0; i < 60; i++)
+			given += turn(1) ? 1 : 0;
+		Check(given == 3, "display: a display that never tells of its room: " + std::to_string(given) + " pictures given up in a second");
+		for(int i = 0; i < 60 * 3600; i++)
+			given += turn(1) ? 1 : 0;
+		Check(given <= 30, "display: a display that never tells of its room: " + std::to_string(given) + " pictures given up in an hour");
+		turn(0);
+		for(int i = 0; i < 5; i++)
+			Check(!turn(1), "display: a picture given up too soon");
+		Check(backlog.Near() && turn(1), "display: a picture not given up when others wait again");
+		Check(!turn(0) && !backlog.Near(), "display: a picture given up when none waits any more");
+		// (without the display's clock, no telling whether it helps: a few, then no more for a while)
+		clock.valid = false;
+		given = 0;
+		for(int i = 0; i < 600; i++)
+			given += turn(1) ? 1 : 0;
+		Check(given == 3, "display: without the display's clock: " + std::to_string(given) + " pictures given up in ten seconds");
+	}
+	// ---- too slow or not: told from the stream's own rate, whatever its last pictures did
+	{
+		DisplayPacer pacer;
+		Random random;
+		const auto slow = [&](double hz, double measuredUs) { return pacer.TooSlow(1.0e6 / hz, pacer.Steady(measuredUs, 1.0e6 / 60.0)); };
+		int wrong = 0;
+		// (a stream that begins with a bunch of pictures, then goes on, each measure two and a half
+		// in a hundred off at most: what pictures up to 12 ms late do to it)
+		for(int i = 0; i < 25; i++) // (two pictures each)
+			wrong += slow(60.0, 4000.0) || !slow(50.0, 4000.0) ? 1 : 0;
+		pacer.Reset();
+		for(int i = 0; i < 20000; i++)
+		{
+			// (hold-ups: one of half a second in thirty, then three in a row)
+			const bool heldUp = i % 1800 >= 1760 || i % 5400 < 120;
+			wrong += slow(60.0, heldUp ? 4000.0 + 300.0 * (i % 40) : 16683.0 * (0.975 + 0.05 * random.Next())) ? 1 : 0;
+		}
+		Check(wrong == 0, "display: 60 Hz taken for too slow, " + std::to_string(wrong) + " time(s)");
+		Check(slow(50.0, 16683.0), "display: moved to a display at 50 Hz, not seen");
+		Check(slow(50.0, 16683.0 * 0.95) && slow(30.0, 16683.0) && pacer.TooSlow(0.0, 16683.0), "display: 50 or 30 Hz taken for fast enough");
+		pacer.Restart();
+		Check(slow(50.0, 16683.0), "display: a new start forgets that the display is slow");
+		Check(!slow(60.0, 16683.0) && !slow(59.1, 16683.0), "display: moved back to one at 60 Hz, not seen");
+		// (a console that sends 30, or 20, whatever it was asked for: 30 Hz are enough)
+		for(int i = 0; i < 130; i++)
+			slow(30.0, 33367.0);
+		Check(!slow(30.0, 33367.0), "display: 30 Hz too slow for 30 pictures per second");
+		pacer.Reset();
+		const double asked = 1.0e6 / 60.0;
+		Check(pacer.Steady(0.0, asked) == asked && pacer.Steady(50000.0, asked) == 50000.0 && pacer.Steady(0.0, asked) == 50000.0 && pacer.Steady(5000.0, asked) == asked,
+				"display: a stream that begins at 20 per second, or with a bunch, is not taken for what it is");
+	}
+	// ---- from one display to another, on the way
+	{
+		rig::Case stream;
+		stream.arrivals = rig::Stream(59.94, 70.0, 1500.0, 33, { { 21.0e6, 90000.0 }, { 47.0e6, 150000.0 } });
+		stream.work = Work(4000.0);
+		stream.display.parts = { { 0.0, 240.0 }, { 10.0e6, 60.0 }, { 25.0e6, 50.0 }, { 35.0e6, 144.0 }, { 45.0e6, 59.94 }, { 60.0e6, 240.0 } };
+		const rig::Run run = rig::Play(stream);
+		for(size_t i = 0; i < stream.display.parts.size(); i++)
+		{
+			const auto &part = stream.display.parts[i];
+			const double until = i + 1 < stream.display.parts.size() ? stream.display.parts[i + 1].fromUs : 70.0e6;
+			const rig::Window seen = rig::Look(stream, run, part.fromUs + 4.0e6, until - 0.2e6);
+			const std::string what = Name("moved to %.2f Hz", part.hz);
+			std::printf("  %-44s %s\n", what.c_str(), rig::Tell(seen).c_str());
+			Check(seen.delayMs < 4.0 + 1000.0 / part.hz * (part.hz > 59.0 ? 2.1 : 2.5) + 1.5 && seen.perSecond > std::min(part.hz, 59.94) * 0.985, "display: from one display to another: " + what + ": " + rig::Tell(seen));
+		}
+	}
+	// ---- how the pictures come
+	{
+		using Use = psr::ArrivalPace::Use;
+		const auto feed = [](const std::vector<double> &arrivals, Use use, const std::function<void(const psr::ArrivalPace &, const psr::ArrivalPace::Turn &, int64_t)> &each) {
+			psr::ArrivalPace pace;
+			for(const double at : arrivals)
+			{
+				const auto turn = pace.Came(static_cast<int64_t>(at), use);
+				each(pace, turn, static_cast<int64_t>(at));
+			}
+		};
+		// (regular enough, or held up now and then: each picture is worked on when it comes)
+		bool early = true;
+		size_t most = 0;
+		for(const double lengthUs : { 60000.0, 80000.0, 95000.0, 300000.0 })
+		{
+			feed(rig::Stream(59.94, 20.0, 3000.0, 3, { { 6.0e6, lengthUs }, { 12.0e6, lengthUs } }), Use::Even, [&](const psr::ArrivalPace &, const psr::ArrivalPace::Turn &turn, int64_t at) {
+				early = early && turn.dueUs == at;
+				most = std::max(most, turn.most);
+			});
+		}
+		Check(early && most == 2, "arrivals: a hold-up that comes alone has the next pictures wait");
+		// (very irregular: turns that follow each other evenly, and more pictures may wait)
+		double last = 0.0, steps = 0.0;
+		int count = 0;
+		most = 0;
+		feed(rig::Stream(59.94, 20.0, 26000.0, 4), Use::Even, [&](const psr::ArrivalPace &pace, const psr::ArrivalPace::Turn &turn, int64_t at) {
+			Check(turn.dueUs >= at, "arrivals: a turn before the picture is there");
+			if(at > 5000000)
+			{
+				steps += std::fabs(static_cast<double>(turn.dueUs) - last - pace.IntervalUs());
+				count++;
+				most = std::max(most, turn.most);
+			}
+			last = static_cast<double>(turn.dueUs);
+		});
+		Check(count > 0 && steps / count < 4000.0 && most == 4, "arrivals: turns on a very irregular link are " + std::to_string(steps / std::max(1, count) / 1000.0) + " ms off each other");
+		// (what each use lets wait)
+		feed(rig::Stream(59.94, 4.0, 26000.0, 4), Use::Newest, [&](const psr::ArrivalPace &, const psr::ArrivalPace::Turn &turn, int64_t at) { Check(turn.most == 1 && turn.dueUs == at, "arrivals: only the newest was asked for"); });
+		feed(rig::Stream(59.94, 4.0, 26000.0, 4), Use::Generated, [&](const psr::ArrivalPace &, const psr::ArrivalPace::Turn &turn, int64_t at) { Check(turn.most == 4 && turn.dueUs == at, "arrivals: with frame generation nothing waits for its turn"); });
+	}
+}
+
 void CheckDisplayPacing()
 {
 	// The longest a picture may be kept back with the limits where they start: the
@@ -1468,34 +2124,6 @@ void CheckDisplayPacing()
 		pacer.Reset();
 		Check(!pacer.Off() && !pacer.TakeGaveUp(), "display: still given up after starting anew");
 	}
-	// ---- pictures that go with another (frame generation): the refresh asked for
-	// when the picture is ready in time, handed over once the one before has gone
-	// by; the next refresh when it is not
-	{
-		const Screen screen;
-		DisplayPacer pacer;
-		const DisplayPacer::Clock clock = screen.ClockAt(500000.0);
-		const double latch = screen.Refresh(std::ceil((500000.0 - screen.offsetUs) / screen.periodUs) + 2.0);
-		// (ready long before: kept until the refresh before has gone by)
-		DisplayPacer::Plan plan = pacer.Follow(latch, static_cast<int64_t>(latch - 2.0 * screen.periodUs), clock);
-		Check(plan.latchUs == latch && plan.held && !plan.late, "display: a following picture not given the refresh asked for");
-		Check(static_cast<double>(plan.presentAtUs) > latch - screen.periodUs && static_cast<double>(plan.presentAtUs) < latch - screen.periodUs + 1100.0,
-				"display: a following picture not handed over right after the refresh before its own");
-		Check(static_cast<double>(plan.latestUs) < latch && static_cast<double>(plan.latestUs) > static_cast<double>(plan.presentAtUs), "display: no time left to hand a following picture over");
-		// (ready within its time: at once)
-		plan = pacer.Follow(latch, static_cast<int64_t>(latch - 2000.0), clock);
-		Check(plan.latchUs == latch && !plan.held && plan.presentAtUs == static_cast<int64_t>(latch - 2000.0), "display: a following picture that is ready in time kept back");
-		// (ready too late for it: the refresh after)
-		plan = pacer.Follow(latch, static_cast<int64_t>(latch - 100.0), clock);
-		Check(plan.late && std::fabs(plan.latchUs - (latch + screen.periodUs)) < 1.0, "display: a following picture that is late not moved to the next refresh");
-		// (no refresh to follow, no clock: as soon as ready)
-		plan = pacer.Follow(0.0, 123456, clock);
-		Check(plan.presentAtUs == 123456 && plan.latchUs == 0.0, "display: a following picture kept back without a refresh to follow");
-		DisplayPacer::Clock none = clock;
-		none.valid = false;
-		plan = pacer.Follow(latch, 123456, none);
-		Check(plan.presentAtUs == 123456 && plan.latchUs == 0.0, "display: a following picture kept back without a clock");
-	}
 	// ---- the numbers of presentations are counted on 32 bits and wrap round: nothing
 	// changes when they do
 	{
@@ -1544,17 +2172,6 @@ void CheckDisplayPacing()
 		DisplayPacer third;
 		plan = third.Schedule(static_cast<int64_t>(ready), 16683.0, screen.ClockAt(ready), 2000.0, static_cast<int64_t>(ready) - 5000);
 		Check(plan.cut && plan.presentAtUs == static_cast<int64_t>(ready), "display: a picture handed over before it is ready because the thread was needed");
-		// (a picture that follows another: the same)
-		const DisplayPacer::Clock clock = screen.ClockAt(ready);
-		const double latch = screen.Refresh(std::ceil((ready - screen.offsetUs) / screen.periodUs) + 3.0);
-		plan = third.Follow(latch, static_cast<int64_t>(ready), clock, static_cast<int64_t>(ready) + 2000);
-		Check(plan.cut && plan.latchUs == 0.0 && plan.presentAtUs == static_cast<int64_t>(ready) + 2000, "display: a following picture waited for beyond the time the thread is needed");
-		plan = third.Follow(latch, static_cast<int64_t>(ready), clock, static_cast<int64_t>(latch));
-		Check(!plan.cut && plan.latchUs == latch, "display: a following picture not waited for although there was time");
-		// (and a refresh sooner, as far as allowed, rather than not waited for at all)
-		plan = third.Follow(latch, static_cast<int64_t>(ready), clock, static_cast<int64_t>(ready) + 6000, latch - 2.0 * screen.periodUs);
-		Check(!plan.cut && std::fabs(plan.latchUs - (latch - screen.periodUs)) < 1.0 && static_cast<double>(plan.presentAtUs) <= ready + 6000.0,
-				"display: a following picture not shown a refresh sooner when the thread is needed (" + std::to_string(plan.latchUs - latch) + ")");
 	}
 	// ---- the pictures shown another way from now on (frame generation switched on,
 	// a new try): the stream's rhythm starts from nothing, what was learnt of the
@@ -1578,240 +2195,311 @@ void CheckDisplayPacing()
 		pacer.Reset();
 		Check(pacer.GetFigures().guardUs == 600.0 && pacer.GetFigures().pictures == 0, "display: something kept when a stream begins");
 	}
-	// ---- frame generation: one thread makes and shows the pictures of an interval,
-	// the first one by the stream's rhythm, the others a set number of refreshes
-	// after it; the next picture of the stream is taken when that is done. (A
-	// picture that waits is pushed out by the one after it: lost.)
-	struct Generated
-	{
-		double periodUs = 1.0e6 / 240.0;
-		double fps = 59.94;
-		double firstWorkUs = 3000.0; // from the stream's picture being taken to the first picture shown for it being made
-		double nextWorkUs = 2000.0;  // from one picture to the next
-		int count = 3000;
-		bool bounded = true;    // no picture kept back once the next picture of the stream is due, a refresh lost to lateness won back
-		/// More work on the first picture of interval i (the graphics card kept busy by something else).
-		std::function<double(int)> moreWork;
-	};
-	struct Turns
-	{
-		int pairs = 0;
-		int uneven = 0;              // stays that are not the interval's own pattern
-		int lost = 0;                // pictures of the stream never shown
-		double worstLateUs = 0.0;    // the longest a picture of the stream waited to be taken (after the warm-up)
-		double lateAtEndUs = 0.0;    // ...and the last hundred of them, on average
-		double lateBeforeUs = 0.0;   // ...and the most just before the card is kept busy again (picture 190 to 199 of every 300)
-		uint64_t cut = 0;
-		double fits = 0.0;
-		std::vector<double> lateness;
-	};
-	const auto playGenerated = [](const Generated &given) {
-		Screen screen;
-		screen.periodUs = given.periodUs;
-		DisplayPacer pacer;
-		Random random;
-		random.state = 4242;
-		const double interval = 1.0e6 / given.fps;
-		const double slot = interval / 2.0;
-		// (the refreshes from the first picture to the second, as the renderer counts them)
-		const double toLast = std::floor(slot / screen.periodUs + 0.45);
-		// (what a whole interval makes: the second picture stays the rest)
-		const double perInterval = interval / screen.periodUs;
-		Turns result;
-		std::vector<double> arrivals;
-		for(int i = 0; i < given.count; i++)
-			arrivals.push_back(50000.0 + i * interval + 500.0 * random.Next());
-		double freeAt = 0.0;
-		double lastShown = 0.0;
-		uint32_t number = 0;
-		for(int i = 0; i < given.count; i++)
+	// ---- how late a turn may end: nearly a refresh, 5 ms at most
+	Check(DisplayPacer::Slack(1.0e6 / 240.0) == 1.0e6 / 240.0 - 500.0 && DisplayPacer::Slack(1.0e6 / 60.0) == 5000.0 && DisplayPacer::Slack(0.0) == 2000.0,
+			"display: how late a turn may end is not what it should be");
+}
+
+// ------------------------------------------------- frame generation, refresh by refresh
+
+/// A stream, a game, a graphics card and a display, played against MotionTimeline the way
+/// the renderer does (see RendererRefreshes.cpp).
+struct TimelineRun
+{
+	double hz = 240.0;
+	double fps = 59.94;
+	double workUs = 5500.0; // from a picture being taken to the pair it makes being ready
+	double carry = 0.25;    // share of the time between two pictures of the game (see RenderConfig::frameGenCarry)
+	int step = 1;
+	int count = 2400;
+	std::function<double(int)> late = [](int) { return 0.0; }; // after its time; below 0: it never comes
+	std::function<bool(int)> fresh = [](int) { return true; }; // the stream's picture n shows something new
+};
+struct TimelineResult
+{
+	double unevenMs = 0;    // from one picture shown to the next: how far the motion made is from the time gone by (RMS)
+	double delayMs = 0;     // from the stream's own time to the screen
+	double shownPerSec = 0; // different pictures
+	double frozen = 0;      // share of the refreshes
+	int backwards = 0, jumps = 0, gap = 0;
+	double back = 0;        // the furthest the motion went back, in pictures of the stream
+};
+
+TimelineResult PlayTimeline(const TimelineRun &run)
+{
+	using psr::MotionTimeline;
+	const double interval = 1.0e6 / run.fps, period = 1.0e6 / run.hz, start = 50000.0;
+	MotionTimeline line;
+	line.Reset(1.0e6 / 60.0);
+	TimelineResult out;
+	double refresh = 0.0, busyUntil = 0.0, last = -1.0e9, steps = 0.0, lags = 0.0;
+	std::vector<std::pair<double, double>> shown; // refresh, instant
+	const auto serve = [&](double until, bool ahead) {
+		for(int more = 0; more < 200; more++)
 		{
-			// (the thread is still busy when the next one comes in: this one is never shown)
-			if(i + 1 < given.count && arrivals[static_cast<size_t>(i) + 1] <= std::max(arrivals[static_cast<size_t>(i)], freeAt))
+			MotionTimeline::Rules rules;
+			rules.periodUs = period;
+			rules.step = run.step;
+			rules.handOverUs = 1900.0;
+			rules.carryUs = std::min(run.carry * line.GapInUse() * line.Line().IntervalUs(), 16700.0);
+			rules.reach = 0.6;
+			line.SetRules(rules);
+			if(refresh - rules.handOverUs >= until && !(ahead && refresh < until + 20000.0 && line.Settled(refresh)))
+				return;
+			const MotionTimeline::Show show = line.At(refresh);
+			if(show.kind != MotionTimeline::Kind::Nothing)
 			{
-				if(i >= kWarmUp)
-					result.lost++;
-				continue;
+				if(show.index < last - 1.0e-6)
+				{
+					out.backwards++;
+					out.back = std::max(out.back, last - show.index);
+				}
+				last = show.index;
+				// (once the stream's rhythm is known)
+				if(show.kind != MotionTimeline::Kind::Repeat && refresh > start + 3.0e6)
+					shown.emplace_back(refresh, show.index * interval);
 			}
-			const double arrival = arrivals[static_cast<size_t>(i)];
-			const double start = std::max(arrival, freeAt);
-			if(i >= kWarmUp)
-			{
-				result.worstLateUs = std::max(result.worstLateUs, start - arrival);
-				result.lateness.push_back(start - arrival);
-				if(i % 300 >= 190 && i % 300 < 200)
-					result.lateBeforeUs = std::max(result.lateBeforeUs, start - arrival);
-			}
-			const int64_t deadline = given.bounded ? static_cast<int64_t>(arrival + interval + DisplayPacer::Slack(screen.periodUs)) : 0;
-			const double ready = start + given.firstWorkUs + 300.0 * random.Next() + (given.moreWork ? given.moreWork(i) : 0.0);
-			DisplayPacer::Clock clock = screen.ClockAt(ready);
-			const DisplayPacer::Plan first = pacer.Schedule(static_cast<int64_t>(ready), interval, clock, 2000.0, deadline, given.bounded ? start - arrival : 0.0);
-			double at = static_cast<double>(first.presentAtUs) + (first.latestUs - first.presentAtUs >= 800 ? 300.0 : 40.0) * random.Next();
-			double shown = std::max(screen.Shown(at), lastShown > 0.0 ? lastShown + screen.periodUs : 0.0);
-			const uint32_t firstNumber = number++;
-			pacer.Presented(firstNumber, static_cast<int64_t>(at));
-			if(lastShown > 0.0 && i >= kWarmUp)
-			{
-				// (the second picture of the interval before stays what is left of that interval)
-				const double stayed = std::round((shown - lastShown) / screen.periodUs);
-				result.pairs++;
-				if(stayed != std::floor(perInterval - toLast) && stayed != std::ceil(perInterval - toLast))
-					result.uneven++;
-			}
-			const double firstShown = shown;
-			lastShown = shown;
-			const double readyNext = std::max(at, ready + given.nextWorkUs + 300.0 * random.Next());
-			clock = screen.ClockAt(readyNext);
-			DisplayPacer::Plan next;
-			if(first.latchUs > 0.0)
-				next = pacer.Follow(first.latchUs + toLast * screen.periodUs, static_cast<int64_t>(readyNext), clock, deadline, first.latchUs + screen.periodUs);
-			else
-			{
-				// (no refresh for the first one: the second in its slot, as without the
-				// pacer: counted from the beginning of the turn, the first one's slot being
-				// what the first picture's work takes, as far as a slot is longer than a refresh)
-				const double slotAt = std::max(readyNext, start + std::min(given.firstWorkUs, std::max(0.0, slot - screen.periodUs)) + slot);
-				next = pacer.Follow(0.0, static_cast<int64_t>(given.bounded ? std::min(slotAt, std::max(static_cast<double>(deadline), readyNext)) : slotAt), clock);
-			}
-			at = static_cast<double>(next.presentAtUs) + (next.latestUs - next.presentAtUs >= 800 ? 300.0 : 40.0) * random.Next();
-			shown = std::max(screen.Shown(at), lastShown + screen.periodUs);
-			pacer.Shown(firstNumber, firstShown, screen.periodUs);
-			const uint32_t nextNumber = number++;
-			pacer.Presented(nextNumber, static_cast<int64_t>(at));
-			if(i >= kWarmUp)
-			{
-				result.pairs++;
-				if(std::round((shown - lastShown) / screen.periodUs) != toLast)
-					result.uneven++;
-			}
-			pacer.Shown(nextNumber, shown, screen.periodUs);
-			lastShown = shown;
-			freeAt = at;
+			refresh += period;
 		}
-		double sum = 0.0;
-		const size_t last = std::min<size_t>(100, result.lateness.size());
-		for(size_t i = result.lateness.size() - last; i < result.lateness.size(); i++)
-			sum += result.lateness[i];
-		result.lateAtEndUs = last > 0 ? sum / static_cast<double>(last) : 0.0;
-		result.cut = pacer.GetFigures().cut;
-		result.fits = pacer.WorkThatFits(interval, screen.periodUs, toLast);
-		return result;
 	};
-	const auto tellGenerated = [](const char *what, const Turns &shown) {
-		std::printf("  %-38s in step %5.2f %% uneven, %d lost, taken up to %.2f ms late (%.2f at the end), %d not waited for\n", what,
-				100.0 * shown.uneven / std::max(1, shown.pairs), shown.lost, shown.worstLateUs / 1000.0, shown.lateAtEndUs / 1000.0, static_cast<int>(shown.cut));
+	bool any = false;
+	for(int n = 0; n < run.count; n++)
+	{
+		const double off = run.late(n);
+		if(off < 0.0)
+			continue;
+		const double arrival = start + n * interval + off, begin = std::max(arrival, busyUntil);
+		serve(begin, false);
+		line.Arrived(n, arrival);
+		if(!run.fresh(n))
+			continue;
+		serve(begin + run.workUs, true);
+		busyUntil = begin + run.workUs;
+		line.Newest(n, any);
+		any = true;
+		line.Ready(n, busyUntil);
+	}
+	for(size_t i = 1; i < shown.size(); i++)
+	{
+		const double error = (shown[i].second - shown[i - 1].second) - (shown[i].first - shown[i - 1].first);
+		steps += error * error;
+	}
+	for(const auto &[at, instant] : shown)
+		lags += at - (start + instant);
+	const double count = std::max<double>(1.0, static_cast<double>(shown.size()));
+	out.unevenMs = std::sqrt(steps / count) / 1000.0;
+	out.delayMs = lags / count / 1000.0;
+	out.shownPerSec = shown.size() < 2 ? 0.0 : (count - 1.0) / ((shown.back().first - shown.front().first) / 1.0e6);
+	out.frozen = static_cast<double>(line.GetFigures().frozen) / std::max<double>(1.0, static_cast<double>(line.GetFigures().refreshes));
+	out.jumps = static_cast<int>(line.GetFigures().jumps);
+	out.gap = line.GapInUse();
+	return out;
+}
+
+void CheckTimeline()
+{
+	Random random;
+	std::vector<double> chance;
+	for(int i = 0; i < 6000; i++)
+		chance.push_back(random.Next());
+	const auto play = [](const char *what, const TimelineRun &run, double unevenMost, double delayMost, double shownLeast) {
+		const TimelineResult r = PlayTimeline(run);
+		std::printf("  %-44s uneven by %.2f ms, %.1f ms behind, %.1f pictures per second\n", what, r.unevenMs, r.delayMs, r.shownPerSec);
+		const std::string told = std::string(what) + " (uneven by " + std::to_string(r.unevenMs) + " ms, " + std::to_string(r.delayMs) + " ms behind, " + std::to_string(r.shownPerSec) + " per second)";
+		Check(r.backwards == 0, "timeline: the motion goes backwards: " + told);
+		Check(r.jumps == 0, "timeline: the motion jumps: " + told);
+		Check(r.unevenMs < unevenMost, "timeline: uneven: " + told);
+		Check(r.delayMs < delayMost, "timeline: too late: " + told);
+		Check(r.shownPerSec > shownLeast, "timeline: too few pictures: " + told);
+		return r;
 	};
-	const auto about = [](const Turns &shown) {
-		return std::to_string(shown.uneven) + " of " + std::to_string(shown.pairs) + " uneven, " + std::to_string(shown.lost) + " lost, taken up to "
-				+ std::to_string(static_cast<int>(shown.worstLateUs)) + " us late, " + std::to_string(shown.cut) + " not waited for";
-	};
-	// ---- x2 on a 240 Hz display, little work: every picture shown stays two
-	// refreshes (three for one in 125: the stream is a hair slower than the display)
+	// ---- a game at the stream's rate, on a display that shows four refreshes for each picture
+	TimelineRun run;
+	const TimelineResult regular = play("a game at 60, 240 Hz", run, 0.25, 19.0, 239.0);
+	Check(regular.gap == 1, "timeline: a game at 60 counted as slower");
+	run.late = [&chance](int n) { return 6000.0 * chance[static_cast<size_t>(n)]; };
+	const TimelineResult irregular = play("...arriving up to 6 ms late", run, 0.25, 23.5, 239.0);
+	// (each priority costs what it says: a quarter, a half, a whole picture less to wait for)
+	run.carry = 0.0;
+	const TimelineResult quality = play("...nothing carried on", run, 0.25, 28.0, 239.0);
+	run.carry = 0.5;
+	const TimelineResult reactive = play("...half a picture carried on", run, 0.25, 19.5, 239.0);
+	run.carry = 1.0;
+	const TimelineResult fastest = play("...a whole one", run, 0.3, 15.5, 238.0);
+	Check(quality.delayMs > irregular.delayMs + 3.0 && irregular.delayMs > reactive.delayMs + 3.0 && reactive.delayMs > fastest.delayMs + 3.0, "timeline: the priorities do not order the delay");
+	// ---- half the refreshes
+	run.carry = 0.25;
+	run.step = 2;
+	const TimelineResult half = play("...a new picture every other refresh", run, 0.4, 25.0, 119.0);
+	Check(half.shownPerSec < 121.5, "timeline: more pictures than asked for");
+	// ---- a game at half the stream's rate, one that misses a beat now and then, one at any pace
+	run.step = 1;
+	run.fresh = [](int n) { return n % 2 == 0; };
+	const TimelineResult slow = play("a game at 30", run, 0.25, 42.0, 239.0);
+	Check(slow.gap == 2, "timeline: a game at 30 not counted as such");
+	std::vector<char> beat(6000, 0);
+	for(int n = 0, k = 0; n < 6000; k++)
 	{
-		Generated generated;
-		const Turns shown = playGenerated(generated);
-		tellGenerated("frame generation x2 at 240 Hz", shown);
-		Check(shown.fits > generated.firstWorkUs + 500.0, "generated: little work said not to fit (" + std::to_string(shown.fits) + ")");
-		Check(shown.uneven < shown.pairs / 60, "generated: pictures uneven in step with the display (" + about(shown) + ")");
-		Check(shown.lost == 0 && shown.cut == 0 && shown.worstLateUs < 300.0, "generated: little work, and the thread was late (" + about(shown) + ")");
+		beat[static_cast<size_t>(n)] = 1;
+		n += chance[static_cast<size_t>(k)] < 0.08 ? 3 : 2;
 	}
-	// ---- the same with a long upscaling (8 ms before the first picture is made): a
-	// turn ends after the next picture of the stream is due when its refresh is far,
-	// by less than the next turn has to spare. Still even, nothing lost.
+	run.fresh = [&beat](int n) { return beat[static_cast<size_t>(n)] != 0; };
+	play("a game at 30 that misses beats", run, 0.4, 42.0, 236.0);
+	std::vector<char> loose(6000, 0);
+	for(int n = 0, k = 0; n < 6000; k++)
 	{
-		Generated generated;
-		generated.firstWorkUs = 8000.0;
-		const Turns shown = playGenerated(generated);
-		tellGenerated("...with 8 ms of work first", shown);
-		Check(shown.fits > generated.firstWorkUs + 500.0, "generated: 8 ms of work at 240 Hz said not to fit (" + std::to_string(shown.fits) + ")");
-		Check(shown.uneven < shown.pairs / 40, "generated: uneven with a long upscaling (" + about(shown) + ")");
-		Check(shown.lost == 0 && shown.cut == 0 && shown.worstLateUs < 2300.0, "generated: a long upscaling, and the thread fell behind (" + about(shown) + ")");
+		loose[static_cast<size_t>(n)] = 1;
+		n += chance[static_cast<size_t>(k)] < 0.5 ? 1 : 2;
 	}
-	// ---- ...and the graphics card kept busy now and then (three pictures in a row
-	// take 8 ms more, every five seconds): each time a picture or two shown late,
-	// and the thread on time again within a few pictures. It used to stay a refresh
-	// behind for each of them, for good.
+	run.fresh = [&loose](int n) { return loose[static_cast<size_t>(n)] != 0; };
+	play("a game anywhere from 30 to 60", run, 0.4, 42.0, 238.0);
+	// ---- pictures lost on the way: the motion goes on over them
+	run.fresh = [](int) { return true; };
+	run.late = [&chance](int n) { return chance[static_cast<size_t>(n) + 1] < 0.02 ? -1.0 : 3000.0 * chance[static_cast<size_t>(n)]; };
+	const TimelineResult lossy = play("a picture in fifty lost", run, 0.5, 22.0, 238.0);
+	Check(lossy.frozen < 0.005, "timeline: the motion freezes when a picture is lost");
+	// ---- a stream that comes later from one moment on, for good: the motion waits, it does not go back
+	for(const double hz : { 240.0, 144.0, 120.0, 60.0 })
 	{
-		Generated generated;
-		generated.firstWorkUs = 8000.0;
-		generated.moreWork = [](int i) { return i % 300 >= 200 && i % 300 < 203 ? 8000.0 : 0.0; };
-		const Turns shown = playGenerated(generated);
-		tellGenerated("...and a card busy now and then", shown);
-		// (back on time well before the card is kept busy again; a turn that ends a
-		// little late for a while, which costs nothing, is not behind)
-		Check(shown.lateBeforeUs < 2300.0 && shown.worstLateUs < 12000.0, "generated: the thread stayed behind after the card was busy (" + about(shown) + ", "
-				+ std::to_string(static_cast<int>(shown.lateBeforeUs)) + " us late before the next time)");
-		Check(shown.lost <= 10 && shown.uneven < shown.pairs / 20, "generated: a card busy now and then costs too much (" + about(shown) + ")");
+		for(const double later : { 25.0, 40.0, 60.0, 100.0, 180.0 })
+		{
+			TimelineRun held;
+			held.hz = hz;
+			held.late = [later](int n) { return n < 400 ? 0.0 : later * 1000.0; };
+			const TimelineResult r = PlayTimeline(held);
+			const std::string told = " (" + std::to_string(later) + " ms later from then on, at " + std::to_string(hz) + " Hz)";
+			Check(r.back <= 0.1 + 1.0e-6, "timeline: the motion goes back by " + std::to_string(r.back) + " pictures" + told);
+			Check(r.shownPerSec > hz * 0.98, "timeline: too few pictures" + told);
+		}
 	}
-	// ---- one picture that takes 3 ms more now and then: that one is late, and
-	// nothing else
+	// ---- a stream that does not have the rate it was asked for
+	for(const double fps : { 30.0, 50.0, 119.88 })
 	{
-		Generated generated;
-		generated.firstWorkUs = 8000.0;
-		generated.moreWork = [](int i) { return i % 100 == 50 ? 3000.0 : 0.0; };
-		const Turns shown = playGenerated(generated);
-		tellGenerated("...and one picture late now and then", shown);
-		Check(shown.lost == 0 && shown.uneven < shown.pairs / 25, "generated: one late picture now and then costs too much (" + about(shown) + ")");
+		TimelineRun other;
+		other.fps = fps;
+		other.count = static_cast<int>(fps * 20.0);
+		other.workUs = 3000.0;
+		other.late = [&chance](int n) { return 2000.0 * chance[static_cast<size_t>(n)]; };
+		const TimelineResult r = PlayTimeline(other);
+		std::printf("  %-44s uneven by %.2f ms, %.1f ms behind, %.1f pictures per second\n", ("60 asked for, " + std::to_string(static_cast<int>(fps)) + " sent").c_str(), r.unevenMs, r.delayMs, r.shownPerSec);
+		Check(r.shownPerSec > 236.0 && r.delayMs < 1100.0 / fps + 8.0 && r.unevenMs < 0.5, "timeline: a stream at " + std::to_string(fps) + " when 60 was asked for: " + std::to_string(r.shownPerSec) + " pictures per second, "
+				+ std::to_string(r.delayMs) + " ms behind, uneven by " + std::to_string(r.unevenMs) + " ms");
 	}
-	// ---- a 165 Hz display: an interval is 2.75 refreshes, of which two are to be
-	// had. 8.5 ms of work fit...
+	// ---- the stream's rate, told from its arrivals alone: never by mistake when the link is poor
+	// (pictures milliseconds off, a hold-up now and then), and always when it is another one
 	{
-		Generated generated;
-		generated.periodUs = 1.0e6 / 165.0;
-		generated.firstWorkUs = 8500.0;
-		const Turns shown = playGenerated(generated);
-		tellGenerated("frame generation x2 at 165 Hz", shown);
-		Check(shown.fits > generated.firstWorkUs + 500.0, "generated: 8.5 ms of work at 165 Hz said not to fit (" + std::to_string(shown.fits) + ")");
-		Check(shown.uneven < shown.pairs / 40 && shown.lost == 0 && shown.cut == 0 && shown.worstLateUs < 1000.0, "generated: 165 Hz, work that fits, and not even (" + about(shown) + ")");
+		const auto arrivals = [](double fps, double spreadUs, double holdUpUs, double everyUs, double seconds, uint32_t seed) {
+			Random random;
+			random.state = seed;
+			std::vector<double> at;
+			double last = 0.0, held = everyUs;
+			for(int n = 0; n < static_cast<int>(fps * seconds); n++)
+			{
+				const double sent = 50000.0 + n * 1.0e6 / fps;
+				// (about a bell: the sum of a few)
+				double off = 0.0;
+				for(int i = 0; i < 6; i++)
+					off += random.Next() - 0.5;
+				double came = sent + 3.0 * spreadUs + off * 1.41 * spreadUs;
+				if(everyUs > 0.0 && sent > held)
+				{
+					if(sent < held + holdUpUs)
+						came = std::max(came, held + holdUpUs);
+					else
+						held += everyUs;
+				}
+				last = std::max(last + 30.0, came);
+				at.push_back(last);
+			}
+			return at;
+		};
+		int mistakes = 0;
+		for(const double spreadUs : { 2000.0, 3000.0, 4000.0 })
+		{
+			for(const double everyUs : { 4.0e6, 10.0e6 })
+			{
+				for(uint32_t seed = 1; seed <= 6; seed++)
+				{
+					psr::StreamLine line;
+					line.Reset(1.0e6 / 60.0);
+					int64_t n = 0;
+					for(const double at : arrivals(59.94, spreadUs, 60000.0, everyUs, 300.0, seed))
+						mistakes += line.Add(n++, at) ? 1 : 0;
+				}
+			}
+		}
+		std::printf("  a poor link, three hours of it: the stream taken for another rate %d time(s)\n", mistakes);
+		Check(mistakes == 0, "timeline: a poor link taken for a stream at another rate, " + std::to_string(mistakes) + " time(s)");
+		for(const double fps : { 25.0, 30.0, 50.0, 55.0, 119.88 })
+		{
+			for(const double spreadUs : { 300.0, 2000.0, 4000.0 })
+			{
+				psr::StreamLine line;
+				line.Reset(1.0e6 / 60.0);
+				int64_t n = 0;
+				for(const double at : arrivals(fps, std::min(spreadUs, 0.2e6 / fps), 0.0, 0.0, 20.0, 3))
+					line.Add(n++, at);
+				Check(std::fabs(line.IntervalUs() * fps / 1.0e6 - 1.0) < 0.01,
+						"timeline: a stream at " + std::to_string(fps) + " (" + std::to_string(spreadUs / 1000.0) + " ms off) taken for one every " + std::to_string(line.IntervalUs() / 1000.0) + " ms");
+			}
+		}
 	}
-	// ...11.5 ms do not: each turn would last three refreshes, 18 ms for an interval
-	// of 16.7, and the thread would fall 1.5 ms further behind at every picture. The
-	// renderer is told so and keeps its slots there; should it not, the thread still
-	// does not fall behind (pictures are no longer waited for, which is not even).
+	// ---- a display that is not a multiple of the stream
+	run.late = [&chance](int n) { return 3000.0 * chance[static_cast<size_t>(n)]; };
+	run.hz = 144.0;
+	play("a game at 60, 144 Hz", run, 0.9, 22.0, 143.0);
+	run.hz = 165.0;
+	play("a game at 60, 165 Hz", run, 0.9, 22.0, 164.0);
+	// ---- a screen where nothing moves: the picture stays, nothing is made, and what comes next goes from it
 	{
-		Generated generated;
-		generated.periodUs = 1.0e6 / 165.0;
-		generated.firstWorkUs = 11500.0;
-		const Turns shown = playGenerated(generated);
-		tellGenerated("...with 11.5 ms of work first", shown);
-		Check(shown.fits < generated.firstWorkUs - 500.0, "generated: 11.5 ms of work at 165 Hz said to fit (" + std::to_string(shown.fits) + ")");
-		Check(shown.lateAtEndUs < 5300.0 && shown.lost <= shown.pairs / 100, "generated: work that does not fit, and the thread fell behind (" + about(shown) + ")");
-		generated.bounded = false;
-		const Turns unbounded = playGenerated(generated);
-		Check(unbounded.lost > shown.lost + 20 || unbounded.lateAtEndUs > 8000.0, "generated: the test does not tell whether the thread falls behind (" + about(unbounded) + ")");
+		psr::MotionTimeline line;
+		line.Reset(16683.0);
+		psr::MotionTimeline::Rules rules;
+		rules.periodUs = 1.0e6 / 240.0;
+		line.SetRules(rules);
+		double at = 0.0;
+		int made = 0;
+		for(int n = 0; n < 400; n++)
+		{
+			line.Arrived(n, n * 16683.0);
+			if(n < 100)
+			{
+				line.Newest(n, n > 0);
+				line.Ready(n, n * 16683.0 + 5000.0);
+			}
+			else
+				line.Still(n);
+			for(; at < n * 16683.0 + 9000.0; at += rules.periodUs)
+			{
+				const auto kind = line.At(at).kind;
+				if(n > 110 && kind != psr::MotionTimeline::Kind::Repeat)
+					made++;
+			}
+		}
+		Check(made == 0, "timeline: " + std::to_string(made) + " pictures made on a screen where nothing moves");
+		Check(line.GetFigures().frozen < 10, "timeline: a screen where nothing moves counted as frozen");
 	}
-	// ---- a stream a hair faster than the display, 8 ms of work: no backlog that grows
+}
+
+// ------------------------------------------------------------------ colour tables
+
+void CheckColorTables()
+{
+	std::string why;
+	const auto swap = psr::ColorTable::Parse("TITLE \"red and blue\"\r\n# a comment\r\nLUT_3D_SIZE 2\r\n0 0 0\r\n0 0 1\r\n0 1 0\r\n0 1 1\r\n1 0 0\r\n1 0 1\r\n1 1 0\r\n1 1 1\r\n", why);
+	Check(swap && swap->size == 2 && swap->values.size() == 32, "colour table: a good one refused (" + why + ")");
+	// (red goes fastest: the second point is pure red, which this table turns into blue)
+	Check(swap->values[4] == 0.0f && swap->values[6] == 1.0f && swap->values[7] == 1.0f, "colour table: its points are not where they should be");
+	const auto curves = psr::ColorTable::Parse("LUT_1D_SIZE 3\n0 0 0\n0.25 0.5 0.75\n1 1 1\n", why);
+	Check(curves && curves->size == 33, "colour table: three curves refused (" + why + ")");
+	// (the middle of the grey axis: 16 of 32 in each direction)
+	const size_t middle = (16u * 33u * 33u + 16u * 33u + 16u) * 4u;
+	Check(std::fabs(curves->values[middle] - 0.25f) < 1.0e-4f && std::fabs(curves->values[middle + 1] - 0.5f) < 1.0e-4f && std::fabs(curves->values[middle + 2] - 0.75f) < 1.0e-4f, "colour table: the curves are not followed");
+	for(const char *bad : { "", "hello", "LUT_3D_SIZE 2\n0 0 0\n", "LUT_3D_SIZE 2\n0 0 0\n0 0\n", "LUT_3D_SIZE 500\n0 0 0\n", "LUT_3D_SIZE nan\n", "LUT_3D_SIZE 2\nDOMAIN_MAX 0 0 0\n",
+				 "LUT_3D_SIZE 2\nDOMAIN_MAX 100 100 100\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n", "LUT_1D_SIZE 1\n0 0 0\n" })
 	{
-		Generated generated;
-		generated.fps = 60.03;
-		generated.firstWorkUs = 8000.0;
-		generated.count = 6000;
-		const Turns shown = playGenerated(generated);
-		tellGenerated("...a stream faster than the display", shown);
-		Check(shown.worstLateUs < 1.0e6 / 240.0 - 500.0 + 300.0 && shown.lost == 0, "generated: a faster stream, and the thread fell behind (" + about(shown) + ")");
-		// (the thread loses nine microseconds a turn on such a stream: one picture
-		// shown a refresh sooner every few seconds wins them back, and that is all)
-		Check(shown.uneven < shown.pairs / 40 && shown.cut < 60, "generated: uneven with a faster stream (" + about(shown) + ")");
-		// (without those rules the thread loses those microseconds for good: a whole
-		// picture behind after a minute, and then a picture of the stream lost)
-		generated.bounded = false;
-		const Turns unbounded = playGenerated(generated);
-		Check(unbounded.worstLateUs > 8000.0 && unbounded.lost > 0, "generated: the test does not tell whether lateness adds up (" + about(unbounded) + ")");
-	}
-	// ---- what fits, in figures: whole refreshes (four at 240 Hz, two at 165 Hz), less
-	// the refreshes to the last picture but one, the limits and half a millisecond
-	{
-		const DisplayPacer pacer;
-		const double at240 = pacer.WorkThatFits(1.0e6 / 59.94, 1.0e6 / 240.0, 2.0);
-		Check(std::fabs(at240 - (4.0e6 / 240.0 - 1.0e6 / 240.0 - 600.0 - 500.0 - 500.0)) < 1.0, "generated: what fits at 240 Hz is " + std::to_string(at240));
-		const double at165 = pacer.WorkThatFits(1.0e6 / 59.94, 1.0e6 / 165.0, 1.0);
-		Check(std::fabs(at165 - (2.0e6 / 165.0 - 600.0 - 500.0 - 500.0)) < 1.0, "generated: what fits at 165 Hz is " + std::to_string(at165));
-		// (a stream a hair faster than four refreshes still has four)
-		Check(std::fabs(pacer.WorkThatFits(1.0e6 / 60.03, 1.0e6 / 240.0, 2.0) - at240) < 1.0, "generated: a stream a hair faster than the display has a refresh fewer");
-		Check(pacer.WorkThatFits(16683.0, 0.0, 2.0) == 0.0, "generated: something fits without a display period");
-		// (how late a turn may end: nearly a refresh, 5 ms at most)
-		Check(DisplayPacer::Slack(1.0e6 / 240.0) == 1.0e6 / 240.0 - 500.0 && DisplayPacer::Slack(1.0e6 / 60.0) == 5000.0 && DisplayPacer::Slack(0.0) == 2000.0,
-				"generated: how late a turn may end is not what it should be");
+		why.clear();
+		Check(!psr::ColorTable::Parse(bad, why) && !why.empty(), std::string("colour table: accepted, or refused without a word: ") + bad);
 	}
 }
 
@@ -2093,8 +2781,15 @@ int main()
 		std::printf("Lookout checks passed\n");
 		CheckRefreshClock();
 		std::printf("Display clock checks passed\n");
+		CheckOwnLateness();
+		CheckHoldUps();
+		CheckPilingUp();
 		CheckDisplayPacing();
 		std::printf("Display pacing checks passed\n");
+		CheckTimeline();
+		std::printf("Frame generation timeline checks passed\n");
+		CheckColorTables();
+		std::printf("Colour table checks passed\n");
 		CheckReflexWatch();
 		std::printf("Reflex watch checks passed\n");
 		return 0;

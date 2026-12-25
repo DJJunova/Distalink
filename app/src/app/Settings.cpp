@@ -196,6 +196,13 @@ bool Settings::Load(const std::filesystem::path &schemaFile, const std::filesyst
 			if(Normalize(*def, it.value(), normalised, ignored))
 				values_[it.key()] = std::move(normalised);
 		}
+		// "display.pacing" (up to 0.7.4) is "display.smoothness" now. The two pacings that held
+		// the pictures for the sake of the motion carry over. The one made for the shortest delay
+		// does not: every picture now goes as soon as it can without the small stutters it left,
+		// which is what the new default does.
+		const std::string pacing = JsonString(config["values"], "display.pacing");
+		if((pacing == "smooth" || pacing == "balanced") && !config["values"].contains("display.smoothness") && Find("display.smoothness"))
+			values_["display.smoothness"] = "smooth";
 	}
 	if(config.contains("ui") && config["ui"].is_object())
 		ui_ = config["ui"];

@@ -393,6 +393,10 @@ bool InputHub::Start(bool wait)
 {
 	if(running_)
 		return true;
+	{
+		std::lock_guard lock(mutex_);
+		over_ = false;
+	}
 	running_ = true;
 	ready_ = false;
 	thread_ = std::thread([this] { ThreadMain(); });
@@ -411,6 +415,7 @@ void InputHub::Stop()
 	{
 		std::lock_guard lock(mutex_);
 		running_ = false;
+		over_ = true;
 	}
 	Wake();
 	thread_.join();
@@ -431,8 +436,9 @@ void InputHub::Post(std::function<void()> task)
 {
 	{
 		std::lock_guard lock(mutex_);
-		// (SDL could not start, or the thread is gone: nothing would ever run them)
-		if(!running_)
+		// (SDL could not start, or the thread is gone: nothing would ever run them. What is
+		// asked before it starts waits for it.)
+		if(over_)
 			return;
 		tasks_.push_back(std::move(task));
 	}
@@ -456,6 +462,8 @@ void InputHub::SetTuning(const InputTuning &tuning)
 			std::lock_guard lock(mutex_);
 			live_ = tuning_;
 		}
+		if(!std::exchange(tuned_, true))
+			LogInfo("input", "Controller settings in use");
 		// Adaptive triggers switched off while a game holds an effect: the console's
 		// own "off" would be ignored from now on, so the effect is cleared here.
 		if(liveTriggerEffects_ && !live_.triggerEffects)
@@ -1833,6 +1841,9 @@ void InputHub::ThreadMain()
 	{
 		LogError("input", "SDL could not start: {}", SDL_GetError());
 		running_ = false;
+		std::lock_guard lock(mutex_);
+		over_ = true;
+		tasks_.clear();
 		return;
 	}
 	wakeEvent_ = SDL_RegisterEvents(1);

@@ -12,9 +12,9 @@
  * or shipped with it are under NVIDIA's own licence, which is not an open-source
  * licence.
  *
- * Every call happens on Distalink's render thread. Those that work with NGX (all
- * but the Reflex* ones) are made with its Direct3D device lock held; see the note
- * on the Reflex* entries for those.
+ * Every call happens on Distalink's render thread, FrameGenCreate excepted. Those that
+ * work with NGX (all but the Reflex* and FrameGen* ones) are made with its Direct3D
+ * device lock held; see the notes on the others.
  */
 #pragma once
 
@@ -27,7 +27,7 @@ extern "C" {
 
 /* Changes whenever the table below changes: Distalink refuses a module made for
    another version of it. */
-#define PSR_NVIDIA_API_VERSION 3u /* 2: PsrNvDlssFrame says what its motion is multiplied by; 3: NVIDIA Reflex */
+#define PSR_NVIDIA_API_VERSION 4u /* 2: PsrNvDlssFrame says what its motion is multiplied by; 3: NVIDIA Reflex; 4: Video Frame Generation */
 
 /* The one function distalink_nvidia.dll exports (type: PsrNvidiaGetApiFn). */
 #define PSR_NVIDIA_ENTRY_POINT "PsrNvidiaGetApi"
@@ -128,6 +128,15 @@ typedef struct PsrNvReflexReport
 	uint32_t gpuFrameUs;  /* from the end of the picture before to the end of this one */
 } PsrNvReflexReport;
 
+/* Video Frame Generation: how much work goes into each picture (FrameGenCreate). */
+enum
+{
+	PSR_NV_FRAMEGEN_LOW = 0,
+	PSR_NV_FRAMEGEN_MEDIUM = 1,
+	PSR_NV_FRAMEGEN_HIGH = 2
+};
+typedef struct PsrNvFrameGen PsrNvFrameGen;
+
 typedef struct PsrNvidiaApi
 {
 	uint32_t size;    /* sizeof(PsrNvidiaApi) as the module was built */
@@ -189,6 +198,25 @@ typedef struct PsrNvidiaApi
 	int (*ReflexMarker)(IUnknown *device, int marker, uint64_t frame);
 	int (*ReflexStatus)(IUnknown *device, PsrNvReflexStatus *status);
 	int (*ReflexReports)(IUnknown *device, PsrNvReflexReport *reports, int capacity);
+
+	/* Video Frame Generation, of NVIDIA's Video Effects SDK: pictures between two
+	   pictures of a video, made by a neural network from the two alone (GeForce RTX 40
+	   series and later). Nothing of it is in this module or shipped with it: `folder`
+	   holds the libraries it runs on, which Distalink fetches from NVIDIA when the user
+	   asks for them. It has nothing to do with NGX: these work without Create.
+	   FrameGenCreate: a network for pictures of that size and precision (8 or 10 bits
+	   per colour); mode: PSR_NV_FRAMEGEN_*. It takes from a third of a second to a second
+	   or two and may be called on a thread of its own, without the device lock; NULL when
+	   it cannot run (another card, libraries that are missing).
+	   The others, on the render thread, with the device lock held. FrameGenPair: the two
+	   pictures the next ones go between; follows: `previous` is what `current` was in the
+	   call before. FrameGenPicture: the picture at instant t (0 < t < 1) into a texture of
+	   the same size and format. They return non-zero on success; the card does the work in
+	   order with the drawing around it. */
+	PsrNvFrameGen *(*FrameGenCreate)(ID3D11Device *device, const wchar_t *folder, int width, int height, int tenBit, int mode, PsrNvLogFn log, void *logUser);
+	void (*FrameGenDestroy)(PsrNvFrameGen *generator);
+	int (*FrameGenPair)(PsrNvFrameGen *generator, ID3D11Texture2D *previous, ID3D11Texture2D *current, int follows);
+	int (*FrameGenPicture)(PsrNvFrameGen *generator, float t, ID3D11Texture2D *output);
 } PsrNvidiaApi;
 
 /* NULL when the module does not provide this version of the table. */

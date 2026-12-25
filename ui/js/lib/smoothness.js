@@ -1,0 +1,83 @@
+// What the settings pages add to the settings about smoothness: a line under some of them,
+// and the installation of NVIDIA's engine (its files are NVIDIA's: the host fetches them from
+// NVIDIA once the user has accepted its licence).
+import { t } from './i18n.js';
+import { run, setSetting, resetSetting } from './actions.js';
+import { askDialog, confirmDialog } from './dialogs.js';
+import { getState } from '../store.js';
+import { fmtNumber } from './format.js';
+import { frameGenInfo, priorityInfo, vfgInfo, isOn } from './framegen.js';
+
+const LICENCE_URL = 'https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/';
+const TERMS_URL = 'https://www.nvidia.com/en-us/agreements/enterprise-software/product-specific-terms-for-ai-products/';
+
+const kit = () => (getState().app && getState().app.vfg) || null;
+
+/** Asks for NVIDIA's licence to be accepted, then has the host fetch the files. false: refused. */
+export async function installVfg() {
+  const vfg = kit();
+  const total = fmtNumber(Math.round(((vfg && vfg.totalBytes) || 0) / 1000000));
+  for (;;) {
+    const answer = await askDialog({
+      title: t('vfg.dialog.title'),
+      text: t('vfg.dialog.text', { total }),
+      bullets: [t('vfg.dialog.where'), t('vfg.dialog.licence'), t('vfg.dialog.remove')],
+      focus: 3,
+      choices: [
+        { id: 'cancel', label: t('common.cancel') },
+        { id: 'licence', label: t('vfg.dialog.readLicence') },
+        { id: 'terms', label: t('vfg.dialog.readTerms') },
+        { id: 'ok', label: t('vfg.dialog.accept'), variant: 'primary' },
+      ],
+    });
+    // (the texts open in the browser, the question stays)
+    if (answer === 'licence') await run('app.openExternal', { url: LICENCE_URL });
+    else if (answer === 'terms') await run('app.openExternal', { url: TERMS_URL });
+    else if (answer !== 'ok') return false;
+    else break;
+  }
+  return (await run('vfg.install', { licenceAccepted: true })).ok;
+}
+
+export async function removeVfg() {
+  const ok = await confirmDialog({ title: t('vfg.remove.title'), text: t('vfg.remove.text'), confirmLabel: t('vfg.remove') });
+  if (ok) await run('vfg.remove');
+}
+
+/** A setting changed from a page: NVIDIA's engine is only chosen once its files are there or on their way. */
+export async function changeSetting(key, value) {
+  if (key === 'image.frameGenEngine' && value === 'nvidia') {
+    const vfg = kit();
+    if (vfg && !['ready', 'downloading'].includes(vfg.state) && !(await installVfg())) return undefined;
+  }
+  return setSetting(key, value);
+}
+
+/** The lines under the settings, by key. fps: of the usual profile. */
+export function smoothnessExtras({ settings, system, app, fps }) {
+  const gen = {
+    value: settings['image.frameGen'],
+    refreshHz: system.display ? system.display.refreshHz : 0,
+    fps,
+    priority: settings['image.frameGenPriority'],
+    cadence: settings['image.frameGenCadence'] !== false,
+  };
+  const able = !!(system.gpu && system.gpu.vfg);
+  const engineShown = isOn(gen.value) && able;
+  const engine = vfgInfo({
+    engine: isOn(gen.value) ? settings['image.frameGenEngine'] : 'distalink',
+    able,
+    vfg: app && app.vfg,
+    install: installVfg,
+    cancel: () => run('vfg.cancel').then(() => resetSetting('image.frameGenEngine')),
+    remove: removeVfg,
+  });
+  const main = frameGenInfo(gen);
+  return {
+    // (with generation off, or on a card that cannot run NVIDIA's engine, the engine's own line
+    // is not shown: NVIDIA's files, if there are any, are told of here, and can be deleted)
+    'image.frameGen': !engineShown && engine ? { ...main, text: `${main.text} ${engine.text}`.trim(), actions: engine.actions } : main,
+    'image.frameGenPriority': priorityInfo(gen),
+    'image.frameGenEngine': engine,
+  };
+}

@@ -77,6 +77,9 @@ export interface AppInfo {
   maximized: boolean;
   /** New versions, from the releases published on GitHub (shown in About). */
   update: UpdateState;
+  /** The files of NVIDIA Video Frame Generation, fetched on demand (see "vfg.install").
+   *  error: "network", "disk" or "verify" when the last download failed. */
+  vfg?: { state: "absent" | "downloading" | "ready" | "error"; receivedBytes: number; totalBytes: number; diskBytes: number; error: string | null };
 }
 
 /** Where the application stands with its updates. Nothing is downloaded during a stream and
@@ -134,6 +137,8 @@ export interface SystemInfo {
     /** NVIDIA Reflex can be used: an NVIDIA card, the NVIDIA module, and a driver that has
      *  not refused it (it is asked the first time a stream wants it). */
     reflex?: boolean;
+    /** A card NVIDIA Video Frame Generation runs on (its files are another matter: AppInfo.vfg). */
+    vfg?: boolean;
     /** The optional NVIDIA module (nvidia/distalink_nvidia.dll next to the program), which
      *  vsrSdk, rtxHdr and dlss come from: "incompatible" when it is there but made for
      *  another version of Distalink. */
@@ -322,14 +327,23 @@ export interface StreamStats {
   renderMs: number;
   /** Frame generation ("image.frameGen"): pictures computed by the host between the console's.
    *  displayFps: pictures shown per second, generated ones included (equals `fps` when off).
-   *  frameGen: the factor in use, 1 when none; never more than the display can show:
-   *  min(factor chosen, floor(system.display.refreshHz / fps of the stream)).
-   *  frameGenDelayMs: the delay the generation adds, 0 when off ((k - 1) / k of a stream
-   *  picture, plus the time to compute).
+   *  frameGen: pictures shown for each of the stream's, 1 when none; not always a whole number
+   *  (2.4 on a 144 Hz display).
+   *  frameGenDelayMs: the delay the generation adds, the time to compute included; 0 when off.
+   *  frameGenEngine: "distalink" or "nvidia", "" when off. frameGenCarried, frameGenFrozen: of
+   *  the refreshes, the shares given a picture made past the last one received, and nothing new.
    *  A host that does not generate pictures leaves them out: read as fps / 1 / 0. */
   displayFps?: number;
   frameGen?: number;
   frameGenDelayMs?: number;
+  frameGenEngine?: "" | "distalink" | "nvidia";
+  frameGenCarried?: number;
+  frameGenFrozen?: number;
+  /** From a picture's arrival to the refresh of the display that shows it (0: not known), and
+   *  the share of the pictures shown just as long as they should be over the last second (below 0:
+   *  not known). */
+  displayDelayMs?: number;
+  evenness?: number;
   /** Frame generation following the game ("image.frameGenCadence"): pictures per second the
    *  game itself produces, when the host found that the console sends each of them several
    *  times (a 30 per second game inside a 60 per second stream); 0 or absent otherwise. The
@@ -350,8 +364,15 @@ export interface Commands {
   "app.window": { args: { action: "minimize" | "maximize" | "restore" | "close" | "toggleFullscreen" }; result: void };
   "app.openPath": { args: { kind: "logs" | "captures" | "data" }; result: void };
   "app.openExternal": { args: { url: string }; result: void };
-  /** Shows the system's folder picker. `path` is null when the user cancelled. */
-  "app.pickFolder": { args: { title?: string; initial?: string }; result: { path: string | null } };
+  /** Shows the system's folder picker, or its file picker when `file` says of what kind
+   *  ("*.cube"). `path` is null when the user cancelled. */
+  "app.pickFolder": { args: { title?: string; initial?: string; file?: string }; result: { path: string | null } };
+  /** NVIDIA Video Frame Generation: has its files fetched from NVIDIA (AppInfo.vfg tells how it
+   *  goes), once the user has accepted NVIDIA's licence. Error: card (none that runs it). */
+  "vfg.install": { args: { licenceAccepted: true }; result: void };
+  "vfg.cancel": { args: void; result: void };
+  /** Deletes them; "image.frameGenEngine" goes back to Distalink's own. */
+  "vfg.remove": { args: void; result: void };
   "app.quit": { args: void; result: void };
   /** Starts a sign-in to the Microsoft account (the code arrives in xbox.login). */
   "xbox.login": { args: void; result: void };

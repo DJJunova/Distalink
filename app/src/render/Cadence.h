@@ -15,9 +15,7 @@ namespace psr {
 /// game have to be spread over the whole time the game takes to make one.
 ///
 /// Each picture comes with one figure: how much it differs from the picture
-/// before (see Renderer::IssueMeasure). The figure comes late, a picture or two
-/// after the picture itself: Predict says meanwhile what the cadence makes of a
-/// picture, and Feed, when the figure is there, whether that still holds.
+/// before (see Renderer::IssueMeasure).
 ///
 /// A repeated picture is not exactly the same as the first: the encoder uses the
 /// quiet moment to refine it. So there is no fixed limit between "new" and
@@ -35,6 +33,11 @@ namespace psr {
 ///    last gaps: one picture that slips, as games do, is not a change of pace),
 ///    when fewer than half of the gaps between them are the cadence's, or when
 ///    the two kinds no longer differ.
+///
+/// Without a cadence, a copy is still told on its own when there is no doubt: a game
+/// that runs at 45 or 50 pictures per second, or at 60 and misses one now and then. In
+/// the middle of pictures that differ a lot, one that differs from the one before by
+/// next to nothing (as little as the copies of a real console do) is a copy.
 ///
 /// Every doubt goes the same way: no cadence, every picture is a new one, which
 /// is what the stream looks like to a renderer that knows nothing of all this.
@@ -58,11 +61,6 @@ public:
 	/// ever: after half a second of that the cadence itself is no longer known);
 	/// without one, nothing can be learnt across the hole it leaves.
 	Kind Missed(int skipped = 0);
-	/// What the cadence says a picture still to be measured is. before[i]: pictures
-	/// of the stream never seen right before the i-th picture after the last one
-	/// fed; the answer is about the last of the `count`. Without a cadence: new.
-	Kind Predict(const int *before, int count) const;
-
 	bool Locked() const { return locked_; }
 	/// Pictures of the stream per picture of the game (1: no cadence found).
 	int Ratio() const { return locked_ ? ratio_ : 1; }
@@ -81,6 +79,8 @@ public:
 
 private:
 	bool Learn();
+	/// Without a cadence: is a picture that differs by that much a copy, among those around it?
+	bool CopyAmongMoving(double change) const;
 
 	std::deque<double> window_; // the last pictures, whatever their kind
 	bool locked_ = false;

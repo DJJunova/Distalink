@@ -36,6 +36,13 @@ public:
 	void Show(int showCommand);
 	HWND Handle() const { return hwnd_; }
 
+	/// The window has no surface of its own (see Create): until the renderer has drawn in
+	/// it, which waits for the graphics driver, there is only a hole in a frame. Cover fills
+	/// it at once with the colour of the frame, under the interface; Uncover takes that away
+	/// a moment later, once the renderer's own picture is surely on screen.
+	void Cover();
+	void Uncover();
+
 	void SetFullscreen(bool fullscreen);
 	bool Fullscreen() const { return fullscreen_; }
 	bool Maximized() const;
@@ -52,6 +59,14 @@ public:
 	/// The child window that carries the web interface was (re)created: put the
 	/// resize border back above it.
 	void RaiseResizeHandle();
+
+	/// Square corners (while a stream is shown in a window), or those Windows 11 gives
+	/// every window. It composes the desktop anew for a window whose corners are
+	/// rounded, and its picture is then on screen a refresh later than it could be;
+	/// with square ones the display takes the picture straight from the window, the
+	/// interface over it included. Measured on Windows 11 at 240 Hz: 7.4 ms from the
+	/// arrival of a picture to the screen instead of 11.1.
+	void SetSquareCorners(bool square);
 
 	/// Colour of the window frame drawn by Windows (COLORREF) and dark frame flag.
 	void SetFrameAppearance(COLORREF border, bool dark);
@@ -74,6 +89,7 @@ public:
 private:
 	static LRESULT CALLBACK WindowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
 	static LRESULT CALLBACK ResizeHandleProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
+	void RemoveCover();
 	LRESULT HandleMessage(UINT message, WPARAM wParam, LPARAM lParam);
 	void LayoutResizeHandle();
 	/// Fullscreen: covers the monitor the window is on, as it is now.
@@ -83,6 +99,8 @@ private:
 
 	HWND hwnd_ = nullptr;
 	HWND resizeHandle_ = nullptr;
+	HWND cover_ = nullptr;
+	COLORREF frameColor_ = RGB(0xEC, 0xEE, 0xF2);
 	Events events_;
 	bool listeningToRawInput_ = false;
 	bool fullscreen_ = false;

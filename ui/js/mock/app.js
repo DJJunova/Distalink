@@ -204,12 +204,43 @@ export function registerAppCommands(core) {
     core.state.app = { ...core.state.app, update: { current: core.state.app.version, ...update } };
     core.emitState('app');
   };
-  const PREVIEW_UPDATE = { latest: '0.8.0', sizeBytes: 104_000_000, url: 'https://github.com/DJJunova/Distalink/releases/latest' };
+  const PREVIEW_UPDATE = { latest: '0.9.0', sizeBytes: 104_000_000, url: 'https://github.com/DJJunova/Distalink/releases/latest' };
   c['app.update.check'] = () => {
     const update = core.state.app.update || {};
     if (['checking', 'downloading', 'installing'].includes(update.state)) return;
     setUpdate({ state: 'checking' });
     setTimeout(() => setUpdate({ state: 'available', checkedAt: Date.now(), ...PREVIEW_UPDATE }), 900);
+  };
+  // NVIDIA Video Frame Generation: its files, "downloaded" in a few seconds.
+  let vfgTimer = 0;
+  const setVfg = (vfg) => {
+    core.state.app = { ...core.state.app, vfg: { ...core.state.app.vfg, ...vfg } };
+    core.emitState('app');
+  };
+  c['vfg.install'] = ({ licenceAccepted } = {}) => {
+    if (core.state.system.gpu.vfg !== true) core.fail('card', 'No card for it');
+    if (licenceAccepted !== true) core.fail('invalid_args', 'licenceAccepted');
+    clearInterval(vfgTimer);
+    setVfg({ state: 'downloading', receivedBytes: 0, error: null });
+    vfgTimer = setInterval(() => {
+      const { receivedBytes, totalBytes } = core.state.app.vfg;
+      const next = Math.min(totalBytes, receivedBytes + totalBytes / 12);
+      if (next < totalBytes) setVfg({ receivedBytes: next });
+      else {
+        clearInterval(vfgTimer);
+        setVfg({ state: 'ready', receivedBytes: totalBytes });
+      }
+    }, 250);
+  };
+  c['vfg.cancel'] = () => {
+    clearInterval(vfgTimer);
+    setVfg({ state: 'absent', receivedBytes: 0 });
+  };
+  c['vfg.remove'] = () => {
+    clearInterval(vfgTimer);
+    core.state.settings = { ...core.state.settings, 'image.frameGenEngine': 'distalink' };
+    core.emitState('settings');
+    setVfg({ state: 'absent', receivedBytes: 0 });
   };
   // Patch notes: made-up ones, written the way the releases are (English, a rule, French).
   const release = (version, day, en, fr) => ({

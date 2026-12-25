@@ -20,6 +20,13 @@ constexpr double kFloor = 0.01;
 constexpr double kContrast = 4.0;
 /// The smallest amount told from nothing.
 constexpr double kTiny = 1.0e-6;
+/// Without a cadence, a copy differs by no more than this from its original (on a real
+/// console: 0 to 0.03 by the bit rate), and by this many times less than the pictures of a
+/// moving scene around it, of which there must be that many among the last ones.
+constexpr double kSame = 0.02;
+constexpr double kFarLess = 25.0;
+constexpr size_t kAround = 24;
+constexpr size_t kMoving = 10;
 
 double Median(const std::deque<double> &values)
 {
@@ -74,30 +81,6 @@ CadenceDetector::Kind CadenceDetector::Missed(int skipped)
 	}
 	afterNew_ = 0;
 	return Kind::New;
-}
-
-CadenceDetector::Kind CadenceDetector::Predict(const int *before, int count) const
-{
-	Kind kind = Kind::New;
-	if(!locked_)
-		return kind;
-	// Counting on from the last picture fed: so many copies after each new picture.
-	int after = afterNew_;
-	for(int i = 0; i < count; i++)
-	{
-		after += std::max(before[i], 0);
-		if(after < ratio_ - 1)
-		{
-			kind = Kind::Repeat;
-			after++;
-		}
-		else
-		{
-			kind = Kind::New;
-			after = 0;
-		}
-	}
-	return kind;
 }
 
 double CadenceDetector::NewLevel() const
@@ -181,6 +164,19 @@ bool CadenceDetector::Learn()
 	return true;
 }
 
+bool CadenceDetector::CopyAmongMoving(double change) const
+{
+	if(change > kSame)
+		return false;
+	std::deque<double> moving;
+	for(size_t i = window_.size() > kAround ? window_.size() - kAround : 0; i < window_.size(); i++)
+	{
+		if(window_[i] > kSame)
+			moving.push_back(window_[i]);
+	}
+	return moving.size() >= kMoving && change * kFarLess <= Median(moving);
+}
+
 CadenceDetector::Kind CadenceDetector::Feed(double change, int skipped)
 {
 	if(!(change >= 0.0)) // (a figure that is not one)
@@ -210,7 +206,13 @@ CadenceDetector::Kind CadenceDetector::Feed(double change, int skipped)
 		// The picture that completes the pattern: its kind is known at once.
 		if(Learn())
 			return afterNew_ > 0 ? Kind::Repeat : Kind::New;
-		return Kind::New;
+		if(!CopyAmongMoving(change))
+		{
+			afterNew_ = 0;
+			return Kind::New;
+		}
+		afterNew_ = std::min(afterNew_ + 1, 1000000);
+		return Kind::Repeat;
 	}
 
 	// ---- judged against the usual amounts of the two kinds

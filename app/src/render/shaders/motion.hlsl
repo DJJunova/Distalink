@@ -198,26 +198,46 @@ float4 PSSolve(VSOut i) : SV_Target
 // earlier (things mostly go on moving as they did), the motion found the other
 // way round, no motion at all, and a few tries further away.
 
-// How badly a motion brings the other picture onto this one around a texel:
-// mean difference over nine places. tex0: this picture, tex2: the other.
-float Cost(float2 uv, float2 v)
+// This picture around a texel, three rows of three (tex0): the motions tried for a texel are
+// all compared with the same nine places.
+struct Nine
 {
-	float2 shift = v * size0.zw;
+	float3 a, b, c;
+};
+
+Nine Around(float2 uv)
+{
+	Nine n;
+	float2 o = size0.zw;
+	n.a = float3(tex0.SampleLevel(sampPoint, uv + float2(-o.x, -o.y), 0).r, tex0.SampleLevel(sampPoint, uv + float2(0, -o.y), 0).r, tex0.SampleLevel(sampPoint, uv + float2(o.x, -o.y), 0).r);
+	n.b = float3(tex0.SampleLevel(sampPoint, uv + float2(-o.x, 0), 0).r, tex0.SampleLevel(sampPoint, uv, 0).r, tex0.SampleLevel(sampPoint, uv + float2(o.x, 0), 0).r);
+	n.c = float3(tex0.SampleLevel(sampPoint, uv + float2(-o.x, o.y), 0).r, tex0.SampleLevel(sampPoint, uv + float2(0, o.y), 0).r, tex0.SampleLevel(sampPoint, uv + float2(o.x, o.y), 0).r);
+	return n;
+}
+
+// How badly a motion brings the other picture (tex2) onto this one around a texel: mean
+// difference over the nine places. What the other picture has at each of them is a bilinear
+// reading; the nine, a texel apart, share the sixteen texels read here in four fetches.
+float Cost(Nine here, float2 uv, float2 v)
+{
+	float2 pos = uv * size0.xy + v; // in texels
 	// (outside the other picture there is nothing to compare with: neither a
 	// match nor a mismatch, a fixed middling price)
-	float2 centre = uv + shift;
-	if(any(centre < 0.0) || any(centre > 1.0))
+	if(any(pos < 0.0) || any(pos > size0.xy))
 		return 0.03;
-	float sum = 0.0;
-	for(int y = -1; y <= 1; y++)
-	{
-		for(int x = -1; x <= 1; x++)
-		{
-			float2 p = uv + float2(x, y) * size0.zw * args2.z;
-			sum += abs(tex0.SampleLevel(sampLinear, p, 0).r - tex2.SampleLevel(sampLinear, p + shift, 0).r);
-		}
-	}
-	return sum / 9.0;
+	float2 base = floor(pos - 0.5);
+	float2 f = pos - 0.5 - base;
+	float4 tl = tex2.GatherRed(sampPoint, base * size0.zw);
+	float4 tr = tex2.GatherRed(sampPoint, (base + float2(2.0, 0.0)) * size0.zw);
+	float4 bl = tex2.GatherRed(sampPoint, (base + float2(0.0, 2.0)) * size0.zw);
+	float4 br = tex2.GatherRed(sampPoint, (base + 2.0) * size0.zw);
+	// (a fetch gives, in this order: bottom left, bottom right, top right, top left)
+	float3 r0 = lerp(float3(tl.w, tl.z, tr.w), float3(tl.z, tr.w, tr.z), f.x);
+	float3 r1 = lerp(float3(tl.x, tl.y, tr.x), float3(tl.y, tr.x, tr.y), f.x);
+	float3 r2 = lerp(float3(bl.w, bl.z, br.w), float3(bl.z, br.w, br.z), f.x);
+	float3 r3 = lerp(float3(bl.x, bl.y, br.x), float3(bl.y, br.x, br.y), f.x);
+	float3 sum = abs(here.a - lerp(r0, r1, f.y)) + abs(here.b - lerp(r1, r2, f.y)) + abs(here.c - lerp(r2, r3, f.y));
+	return dot(sum, float3(1.0, 1.0, 1.0)) / 9.0;
 }
 
 float Hash(float2 p, float seed)
@@ -231,15 +251,16 @@ float Hash(float2 p, float seed)
 // is or reversed; 2 / -2: the motion of the place this texel's point has in the
 // other picture, found by following it), args.w: tex1 to this level's texels.
 // args2.x: how far the neighbours are looked at (texels), args2.y: how far the
-// tries go, args2.z: spacing of the nine places compared, args2.w: what a motion
-// must gain, per texel it differs from the motion so far, to replace it.
+// tries go, args2.w: what a motion must gain, per texel it differs from the
+// motion so far, to replace it.
 float4 PSSearch(VSOut i) : SV_Target
 {
+	Nine here = Around(i.uv);
 	float2 own = tex3.SampleLevel(sampLinear, i.uv, 0).xy * args.xy;
 	float2 bestV = own;
-	float best = Cost(i.uv, own);
+	float best = Cost(here, i.uv, own);
 	float2 texel = size0.zw;
-#define TRY(candidate) { float2 c_ = (candidate); float cost_ = Cost(i.uv, c_) + args2.w * min(length(c_ - own), 8.0); if(cost_ < best) { best = cost_; bestV = c_; } }
+#define TRY(candidate) { float2 c_ = (candidate); float cost_ = Cost(here, i.uv, c_) + args2.w * min(length(c_ - own), 8.0); if(cost_ < best) { best = cost_; bestV = c_; } }
 	// what the neighbours have: near ones, then further
 	static const float2 ring[8] = { float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1), float2(0.7, 0.7), float2(-0.7, 0.7), float2(0.7, -0.7),
 		float2(-0.7, -0.7) };
@@ -333,7 +354,8 @@ float4 PSChoose(VSOut i) : SV_Target
 	float4 a = tex3.SampleLevel(sampPoint, i.uv, 0);
 	float4 b = tex1.SampleLevel(sampPoint, i.uv, 0);
 	a.xy *= args.xy;
-	return Cost(i.uv, b.xy) + 0.0005 < Cost(i.uv, a.xy) ? b : a;
+	Nine here = Around(i.uv);
+	return Cost(here, i.uv, b.xy) + 0.0005 < Cost(here, i.uv, a.xy) ? b : a;
 }
 
 // ------------------------------------------------------------------------
@@ -351,28 +373,39 @@ float Apart(float2 a, float2 b)
 	return saturate((d - 0.5) / (0.75 + 0.25 * max(length(a), length(b))));
 }
 
+// This picture (tex0) at a texel (e) and at the four next to it: right, left, below, above.
+struct Five
+{
+	float e;
+	float4 next;
+};
+
+Five Next(float2 uv)
+{
+	Five n;
+	float2 o = size0.zw;
+	n.e = tex0.SampleLevel(sampPoint, uv, 0).r;
+	n.next = float4(tex0.SampleLevel(sampPoint, uv + float2(o.x, 0), 0).r, tex0.SampleLevel(sampPoint, uv - float2(o.x, 0), 0).r,
+			tex0.SampleLevel(sampPoint, uv + float2(0, o.y), 0).r, tex0.SampleLevel(sampPoint, uv - float2(0, o.y), 0).r);
+	return n;
+}
+
 // What a motion is worth for a texel. x: how badly the two pictures agree along
 // it, here and just around; y: how far the other field, at the place it lands
 // on, is from saying the same (1 as well when it lands outside the picture).
-// tex0: this picture, tex2: the other one, tex1: the other field.
-float2 Worth(float2 uv, float2 f)
+// here: this picture there, tex2: the other one, tex1: the other field.
+float2 Worth(Five here, float2 uv, float2 f)
 {
 	float2 land = uv + args.x * f * size0.zw;
 	if(any(land < 0.0) || any(land > 1.0))
 		return float2(0.0, 1.0);
 	float2 o = size0.zw;
-	float m = abs(tex0.SampleLevel(sampPoint, uv, 0).r - tex2.SampleLevel(sampLinear, land, 0).r) * 2.0;
-	m += abs(tex0.SampleLevel(sampPoint, uv + float2(o.x, 0), 0).r - tex2.SampleLevel(sampLinear, land + float2(o.x, 0), 0).r);
-	m += abs(tex0.SampleLevel(sampPoint, uv - float2(o.x, 0), 0).r - tex2.SampleLevel(sampLinear, land - float2(o.x, 0), 0).r);
-	m += abs(tex0.SampleLevel(sampPoint, uv + float2(0, o.y), 0).r - tex2.SampleLevel(sampLinear, land + float2(0, o.y), 0).r);
-	m += abs(tex0.SampleLevel(sampPoint, uv - float2(0, o.y), 0).r - tex2.SampleLevel(sampLinear, land - float2(0, o.y), 0).r);
+	float4 there = float4(tex2.SampleLevel(sampLinear, land + float2(o.x, 0), 0).r, tex2.SampleLevel(sampLinear, land - float2(o.x, 0), 0).r,
+			tex2.SampleLevel(sampLinear, land + float2(0, o.y), 0).r, tex2.SampleLevel(sampLinear, land - float2(0, o.y), 0).r);
+	float m = abs(here.e - tex2.SampleLevel(sampLinear, land, 0).r) * 2.0 + dot(abs(here.next - there), float4(1.0, 1.0, 1.0, 1.0));
 	// (one of the four texels around the place it lands on moves the same way)
-	float apart = 1.0;
-	for(int k = 0; k < 4; k++)
-	{
-		float2 p = land + float2((k & 1) ? 0.5 : -0.5, (k & 2) ? 0.5 : -0.5) * o;
-		apart = min(apart, Apart(tex1.SampleLevel(sampPoint, p, 0).xy, f));
-	}
+	float4 x = tex1.GatherRed(sampPoint, land), y = tex1.GatherGreen(sampPoint, land);
+	float apart = min(min(Apart(float2(x.x, y.x), f), Apart(float2(x.y, y.y), f)), min(Apart(float2(x.z, y.z), f), Apart(float2(x.w, y.w), f)));
 	return float2(m / 6.0, apart);
 }
 
@@ -381,8 +414,7 @@ float2 Worth(float2 uv, float2 f)
 float4 PSMark(VSOut i) : SV_Target
 {
 	float2 f = tex3.SampleLevel(sampPoint, i.uv, 0).xy;
-	float2 worth = Worth(i.uv, f);
-	return float4(f, worth);
+	return float4(f, Worth(Next(i.uv), i.uv, f));
 }
 
 // tex3: this field, marked. Each texel takes, among its own motion and those of
@@ -397,16 +429,19 @@ float4 PSMark(VSOut i) : SV_Target
 float4 PSAgree(VSOut i) : SV_Target
 {
 	float4 own = tex3.SampleLevel(sampPoint, i.uv, 0);
-	float here = tex0.SampleLevel(sampPoint, i.uv, 0).r;
+	Five here = Next(i.uv);
 	float2 texel = size0.zw;
 	float2 bestV = own.xy;
-	float bestLeft = own.z;
+	float2 bestWorth = own.zw;
 	// What a motion costs: how badly the pictures agree along it (which says little
 	// when the other picture does not show the point: two plain places always
 	// agree), the other field's disagreement, how different the texel it is taken
 	// from looks, and whether that texel's own point is one both pictures show.
 	// (its own motion stays unless another is clearly better)
 	float best = own.z * (1.0 - 0.75 * own.w) + 1.25 * args.y * own.w - 0.001;
+	// (nothing costs less than nothing: a motion that good is the one)
+	if(best <= 0.0)
+		return float4(own.xy, own.z, any(own.xy != 0.0) ? 1.0 : 0.0);
 	static const float2 ring[8] = { float2(1, 0), float2(-1, 0), float2(0, 1), float2(0, -1), float2(0.7, 0.7), float2(-0.7, 0.7), float2(0.7, -0.7),
 		float2(-0.7, -0.7) };
 	for(int r = 0; r < 3; r++)
@@ -419,20 +454,30 @@ float4 PSAgree(VSOut i) : SV_Target
 				break;
 			float2 q = i.uv + ring[k] * (r == 0 ? float2(1.0, 1.0) / max(abs(ring[k].x), abs(ring[k].y)) : float2(reach, reach)) * texel;
 			float4 n = tex3.SampleLevel(sampPoint, q, 0);
-			float2 worth = Worth(i.uv, n.xy);
-			float alike = abs(tex0.SampleLevel(sampPoint, q, 0).r - here);
+			// (the same motion as its own, or as the one taken so far, as most of them have: what
+			// that one is worth here is known already. It still counts as a vote for it: skipped,
+			// one wrong vector spread along the side a camera's turn brings into the picture.)
+			float2 toOwn = n.xy - own.xy, toBest = n.xy - bestV, worth;
+			[branch]
+			if(dot(toOwn, toOwn) < 0.0025)
+				worth = own.zw;
+			else if(dot(toBest, toBest) < 0.0025)
+				worth = bestWorth;
+			else
+				worth = Worth(here, i.uv, n.xy);
+			float alike = abs(tex0.SampleLevel(sampPoint, q, 0).r - here.e);
 			// (a motion taken from a texel whose own point the other picture does not show is worth less)
 			float cost = worth.x * (1.0 - 0.75 * worth.y) + args.y * worth.y + args.z * alike + 0.25 * args.y * n.w;
 			if(cost < best)
 			{
 				best = cost;
 				bestV = n.xy;
-				bestLeft = worth.x;
+				bestWorth = worth;
 			}
 		}
 	}
 	// (z: the difference left, w: 1 where it moves, as the field has them)
-	return float4(bestV, bestLeft, any(bestV != 0.0) ? 1.0 : 0.0);
+	return float4(bestV, bestWorth.x, any(bestV != 0.0) ? 1.0 : 0.0);
 }
 
 #define SORT2(a, b) { float2 lo = min(a, b); b = max(a, b); a = lo; }

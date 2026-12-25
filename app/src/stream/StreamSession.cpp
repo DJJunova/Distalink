@@ -1158,7 +1158,7 @@ int32_t PSR_CALL StreamSession::VideoCallback(const uint8_t *buffer, size_t size
 			}
 		}
 	}
-	const bool decoded = self->decoder_.Submit(buffer, size);
+	const bool decoded = self->decoder_.Submit(buffer, size, framesLost);
 	// After a decoder restart only a keyframe can resume the picture: reporting
 	// a failure makes the console send one.
 	if(self->decoder_.TakeKeyframeRequest())
@@ -1553,8 +1553,13 @@ void StreamSession::EmitStats(int64_t now)
 			{ "upscaleMs", std::round(render.upscaleMs * 100.0) / 100.0 },
 			{ "renderMs", std::round(render.renderMs * 100.0) / 100.0 },
 			{ "displayFps", round1(render.displayFps) },
-			{ "frameGen", render.frameGen },
+			{ "frameGen", round1(render.frameGen) },
 			{ "frameGenDelayMs", round1(render.frameGenDelayMs) },
+			{ "frameGenEngine", render.frameGenEngine },
+			{ "frameGenCarried", std::round(render.frameGenCarried * 1000.0) / 1000.0 },
+			{ "frameGenFrozen", std::round(render.frameGenFrozen * 10000.0) / 10000.0 },
+			{ "displayDelayMs", round1(render.displayDelayMs) },
+			{ "evenness", std::round(render.evenness * 1000.0) / 1000.0 },
 			{ "frameGenGpuMs", std::round(render.frameGenGpuMs * 100.0) / 100.0 },
 			{ "gameFps", round1(render.gameFps) },
 			{ "health", static_cast<int>(std::lround(health)) },

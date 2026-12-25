@@ -473,6 +473,7 @@ void App::LaunchStream(StreamRequest request)
 	stream_->Start(std::move(request));
 	// (after the start: the rate of the stream asked for is part of it)
 	ApplyRenderConfig();
+	ReadPictureTable(); // (its file may have been worked on since)
 }
 
 void App::OnStreamChanged()
@@ -542,6 +543,8 @@ void App::OnStreamChanged()
 		}
 		LeaveStreamWindow();
 	}
+	if(active != wasStreamActive_)
+		UpdateWindowCorners();
 	wasStreamActive_ = active;
 	wasStreaming_ = streaming;
 
@@ -716,7 +719,7 @@ void App::LoadHotkeys()
 {
 	hotkeys_.clear();
 	static const char *const actions[] = { "quickMenu", "fullscreen", "hud", "screenshot", "mute",
-		"captureMouse", "compare", "disconnect", "psButton", "watch" };
+		"captureMouse", "compare", "disconnect", "psButton", "watch", "frameGen", "look" };
 	for(const char *action : actions)
 	{
 		Hotkey hotkey;
@@ -779,6 +782,15 @@ void App::RunHotkey(const std::string &action)
 		ApplyRenderConfig();
 		PushState({ "stream" });
 	}
+	else if(action == "frameGen")
+	{
+		// (on again as it was: see ApplyRenderConfig)
+		const std::string now = settings_.GetString("image.frameGen");
+		ChangeSetting("image.frameGen", now == "off" ? frameGenBefore_ : "off");
+		Toast("info", now == "off" ? Tr("Génération d'images activée.", "Frame generation on.") : Tr("Génération d'images coupée.", "Frame generation off."));
+	}
+	else if(action == "look")
+		NextLook();
 	else if(action == "disconnect")
 	{
 		LogInfo("session", "Stop asked for by the keyboard shortcut");
@@ -989,6 +1001,7 @@ void App::CmdStreamStop(int64_t id, const json &args)
 		// Test playback shown as a stream: "disconnecting" ends it.
 		devPlayback_->Stop();
 		devPlayback_.reset();
+		UpdateWindowCorners();
 		LeaveStreamWindow();
 		SetMouseCaptured(false);
 		UpdateInputRouting();

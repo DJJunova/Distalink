@@ -7,6 +7,7 @@
 #include "app/SystemInfo.h"
 #include "app/ReleaseNotes.h"
 #include "app/Updater.h"
+#include "app/VfgKit.h"
 #include "audio/AudioOutput.h"
 #include "input/InputHub.h"
 #include "render/D3DDevice.h"
@@ -31,6 +32,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -92,6 +94,8 @@ struct LaunchOptions
 	/// Test playback: one picture in playLateEvery comes playLateMs late.
 	int playLateMs = 0;
 	int playLateEvery = 0;
+	/// Test playback: one picture in playLostEvery never comes.
+	int playLostEvery = 0;
 	/// "key=value" settings applied for this run (the value is JSON, or plain text).
 	std::vector<std::string> overrides;
 	/// Adds a pretend paired console at this address (see tools/mock_console.py).
@@ -113,6 +117,8 @@ struct LaunchOptions
 	/// Looks for a new version right away, even in an automated run (which never
 	/// installs anything).
 	bool checkUpdate = false;
+	/// Fetches the libraries of NVIDIA Video Frame Generation at once (NVIDIA's licence is accepted by whoever runs it).
+	bool fetchVfg = false;
 	/// A pretend Xbox account whose streaming servers are this test server
 	/// (http://127.0.0.1:port, tests/xbox_fake_console.cpp); with devConnect, a
 	/// stream to its console starts by itself.
@@ -153,10 +159,22 @@ private:
 
 	// ---- life cycle
 	bool CreateWeb();
-	bool LetWebStart(int maxWaitMs);
+	void StartDevice();
+	bool WaitForDevice();
 	void OnCloseRequest();
 	void EnterStreamWindow();
 	void LeaveStreamWindow();
+	/// The window's corners: square while a picture is shown in it (see
+	/// MainWindow::SetSquareCorners), unless the settings say otherwise.
+	void UpdateWindowCorners();
+	/// The folder of NVIDIA's Video Frame Generation libraries; empty when they are not there.
+	/// Where the libraries of NVIDIA Video Frame Generation are, when that engine is chosen
+	/// and they are there and checked; empty otherwise.
+	std::wstring VfgFolder();
+	bool CanRunVfg() const;
+	std::shared_ptr<const ColorTable> PictureTable();
+	void ReadPictureTable();
+	void TellTableTrouble();
 	void Shutdown();
 	void Fatal(const std::wstring &message);
 	static void CALLBACK TimerProc(HWND window, UINT message, UINT_PTR id, DWORD time);
@@ -244,10 +262,14 @@ private:
 	void CmdUpdateCheck(int64_t id, const json &args);
 	void CmdUpdateInstall(int64_t id, const json &args);
 	void CmdReleaseNotes(int64_t id, const json &args);
+	void CmdVfgInstall(int64_t id, const json &args);
+	void CmdVfgCancel(int64_t id, const json &args);
+	void CmdVfgRemove(int64_t id, const json &args);
 	void CmdXboxLogin(int64_t id, const json &args);
 	void CmdXboxLoginCancel(int64_t id, const json &args);
 	void CmdXboxLogout(int64_t id, const json &args);
 	void CmdXboxRefresh(int64_t id, const json &args);
+	void CmdDevStart(int64_t id, const json &args);
 	void CmdDevReport(int64_t id, const json &args);
 	void CmdDevSanitize(int64_t id, const json &args);
 
@@ -259,6 +281,10 @@ private:
 	void ApplyLogLevel();
 	void ApplyFrame(const json &frame);
 	void LoadHotkeys();
+	/// A setting changed by the application itself, as the interface would.
+	void ChangeSetting(const std::string &key, const json &value);
+	/// The next picture style ("image.look"), and its name on screen.
+	void NextLook();
 	void OnSettingChanged(const std::string &key);
 	std::filesystem::path CapturesDir() const;
 	/// Lets the page show the captures as pictures. The folder is never created
@@ -351,6 +377,13 @@ private:
 	LaunchOptions options_;
 	bool shuttingDown_ = false;
 	bool uiReady_ = false;
+	/// Init is past the graphics device: the state can be told and commands obeyed.
+	bool started_ = false;
+	/// What the page sent before that, in order.
+	std::vector<std::string> earlyMessages_;
+	/// Creates device_ while the rest of the application starts.
+	std::thread deviceThread_;
+	bool deviceCreated_ = false;
 	/// The controllers' thread has said once what it found: SDL is up.
 	bool inputAnnounced_ = false;
 
@@ -398,6 +431,18 @@ private:
 	Worker ioWorker_{ L"Distalink io" };
 	Worker diagWorker_{ L"Distalink diagnostics" };
 	Updater updater_;
+	VfgKit vfgKit_;
+	/// What frame generation was set to before the shortcut switched it off.
+	std::string frameGenBefore_ = "auto";
+	/// The libraries of NVIDIA's frame generation wait for the end of the stream to be downloaded.
+	bool vfgWaiting_ = false;
+	void TellVfgWaits();
+	// The colour table last read ("image.lut"), from which file and when that file was written
+	std::shared_ptr<const ColorTable> table_;
+	std::string tableFile_;
+	std::filesystem::file_time_type tableWritten_;
+	std::string tableAsked_;    // ...and the one last asked for (see ReadPictureTable)
+	bool tableTrouble_ = false; // it could not be read, and the user has not been told yet
 	ReleaseNotes releaseNotes_;
 	/// The patch notes of a version just found wait for the end of the stream.
 	bool releaseNotesWaiting_ = false;
@@ -527,9 +572,7 @@ private:
 	int64_t devWarmupDropped_ = -1;
 	/// Pictures shown and generated pictures given up by then, and when that was.
 	uint64_t devWarmupShown_ = 0;
-	uint64_t devWarmupGivenUp_ = 0;
-	int64_t devWarmupWaitUs_ = 0;
-	uint64_t devWarmupWaits_ = 0;
+	uint64_t devWarmupMissed_ = 0;
 	int64_t devWarmupAtMs_ = 0;
 	bool devConnectDone_ = false;
 	int64_t bridgeTestAtMs_ = 0;

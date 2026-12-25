@@ -297,7 +297,9 @@ typedef struct psr_event {
 typedef struct psr_session_callbacks {
 	/* One complete access unit (Annex B). The buffer has at least 64 bytes of
 	 * readable padding after size. Return non-zero when the unit was handed to
-	 * the decoder successfully; zero makes the console send a recovery frame. */
+	 * the decoder successfully; zero makes the console send a recovery frame.
+	 * frames_lost: pictures of the stream that are missing right before this one,
+	 * whether they were lost or skipped (psr_session_stats counts the lost ones). */
 	int32_t (PSR_CALL *video)(const uint8_t *buf, size_t size, int32_t frames_lost, int32_t frame_recovered, void *user);
 	void (PSR_CALL *audio_format)(uint32_t channels, uint32_t rate, void *user);
 	/* Interleaved signed 16-bit PCM; frames = samples per channel. */

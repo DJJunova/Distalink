@@ -35,6 +35,8 @@ public:
 		lateMs_ = ms;
 		lateEvery_ = every;
 	}
+	/// Before Start: one picture in `every` never comes (it is decoded, the ones after it stay whole).
+	void SetLost(int every) { lostEvery_ = every; }
 	/// Before Start: the pictures are handed over at their exact time (to a tenth of
 	/// a millisecond, not to the system timer's millisecond), each one late by
 	/// something between nothing and `ms`: the irregularity of a network, chosen.
@@ -61,6 +63,7 @@ private:
 	std::function<void()> hook_;
 	int lateMs_ = 0;
 	int lateEvery_ = 0;
+	int lostEvery_ = 0;
 	double jitterMs_ = -1.0;
 };
 

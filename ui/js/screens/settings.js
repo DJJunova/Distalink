@@ -14,8 +14,8 @@ import { useApp, getState } from '../store.js';
 import { t, pick } from '../lib/i18n.js';
 import { getSections, settingsSections, findSection, isProfileItem, missingCapability, searchText, fold, getItemContext, homeOf } from '../lib/schema.js';
 import { useAdvanced, viewGroups } from '../lib/settings-view.js';
-import { frameGenInfo, cadenceInfo } from '../lib/framegen.js';
-import { setSetting, resetSetting, run } from '../lib/actions.js';
+import { changeSetting, smoothnessExtras } from '../lib/smoothness.js';
+import { resetSetting, run } from '../lib/actions.js';
 import { href, navigate } from '../lib/router.js';
 import { confirmDialog } from '../lib/dialogs.js';
 import { defaultProfile } from '../lib/domain.js';
@@ -87,7 +87,7 @@ function SectionNav({ sections, current, onSearchClear }) {
 }
 
 export function Settings({ route }) {
-  const [settings, system, profiles] = useApp((s) => [s.settings, s.system, s.profiles]);
+  const [settings, system, profiles, app] = useApp((s) => [s.settings, s.system, s.profiles, s.app]);
   const [query, setQuery] = useState('');
   const advanced = useAdvanced();
   const sections = settingsSections();
@@ -105,7 +105,7 @@ export function Settings({ route }) {
   const listed = overview ? [] : sections.filter((s) => s === asked || viewGroups(s.groups, { advanced, system }).groups.length > 0);
   const section = asked || listed[0] || sections[0];
   const getValue = (key) => settings[key];
-  const onChange = (key, value) => setSetting(key, value);
+  const onChange = (key, value) => changeSetting(key, value);
   const onReset = (key) => resetSetting(key);
   const usual = defaultProfile(profiles);
 
@@ -139,15 +139,9 @@ export function Settings({ route }) {
   };
 
   // Lines computed for some settings, under their help.
-  const genFor = {
-    value: settings['image.frameGen'],
-    refreshHz: system.display ? system.display.refreshHz : 0,
-    fps: Number(usual && usual.values['video.fps']) || 60,
-  };
   const extras = {
     'image.upscaler': inspectGraphics ? { text: t('settings.graphicsDetecting') } : null,
-    'image.frameGen': frameGenInfo(genFor),
-    'image.frameGenCadence': cadenceInfo(genFor),
+    ...smoothnessExtras({ settings, system, app, fps: Number(usual && usual.values['video.fps']) || 60 }),
   };
 
   const renderItem = (entry) =>
