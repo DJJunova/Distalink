@@ -404,6 +404,7 @@ void CheckInput()
 		std::this_thread::sleep_for(60ms);
 		hub.SetNavEnabled(false);
 		std::this_thread::sleep_for(60ms);
+		take(); // (a trigger held repeats, as long as the interface has it)
 		for(const psr_controller_state &state : capture.All())
 			Check(state.buttons == 0 && state.l2 == 0 && state.r2 < 40, "The button that closed the menu reached the game");
 		pull(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 255);
