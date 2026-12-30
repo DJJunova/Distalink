@@ -5,7 +5,7 @@ import { useApp, useSession } from '../store.js';
 import { t, typo } from '../lib/i18n.js';
 import { useTrack } from '../lib/stream-track.js';
 import { run, retryStream, stopStream, runDiagnostic } from '../lib/actions.js';
-import { isXbox } from '../lib/domain.js';
+import { isPlayStation, isCapture } from '../lib/domain.js';
 import { href, navigate } from '../lib/router.js';
 import { showScene } from '../lib/scene.js';
 import { usePad } from '../lib/nav.js';
@@ -66,6 +66,7 @@ export function Join() {
   const cons = consoles.find((c) => c.id === consoleId) || null;
   const profile = profiles.find((p) => p.id === ((restarting && restarting.profileId) || stream.profileId)) || null;
   const name = cons ? cons.name : t('connect.theConsole');
+  const card = isCapture(cons);
   const cancel = () => stopStream(false);
   useEffect(() => {
     showScene(consoleId || '', 'join');
@@ -79,7 +80,7 @@ export function Join() {
   let actions = html`<${Button} variant="outline" size="lg" data-skip onClick=${cancel}>${pads ? html`<${Icon} name="pad-right" size=${23} />` : null}${t('connect.cancel')}<//>`;
   if (phase === 'error') {
     const err = stream.error || { code: 'error', message: '', canRetry: false };
-    title = t('connect.error.title');
+    title = t(card ? 'cards.join.error' : 'connect.error.title');
     text = err.message ? typo(err.message) : t('connect.error.fallback');
     progress = html`<p class="mono subtle selectable">${t('connect.error.code', { code: err.code })}</p>`;
     const diagnose = async () => {
@@ -87,17 +88,22 @@ export function Join() {
       navigate(href('settings', 'connection', 'network'));
       runDiagnostic(cons ? { consoleId: cons.id } : {});
     };
+    const options = async () => {
+      await stopStream(false);
+      navigate(href('settings', 'consoles', cons.id));
+    };
     actions = html`${err.canRetry && cons ? html`<${Button} variant="primary" size="lg" icon="refresh" autofocus data-first="true" onClick=${() => retryStream(cons.id)}>${t('common.retry')}<//>` : null}
-      ${isXbox(cons) ? null : html`<${Button} variant="outline" size="lg" icon="activity" onClick=${diagnose}>${t('network.runDiag')}<//>`}
+      ${cons && !isPlayStation(cons) ? null : html`<${Button} variant="outline" size="lg" icon="activity" onClick=${diagnose}>${t('network.runDiag')}<//>`}
+      ${card ? html`<${Button} variant="outline" size="lg" icon="settings" onClick=${options}>${t('cards.settings')}<//>` : null}
       <${Button} variant="outline" size="lg" onClick=${cancel}>${t('connect.backHome')}<//>`;
   } else if (phase === 'ending' && !restarting) {
     title = t('connect.ending.title');
-    text = t('connect.ending.text', { name });
+    text = card ? '' : t('connect.ending.text', { name });
     actions = null;
   } else {
     let share = null;
-    title = t('connect.connecting.title');
-    text = profile ? t('connect.connecting.text', { profile: profile.name }) : '';
+    title = t(card ? 'cards.join.title' : 'connect.connecting.title');
+    text = card ? t('cards.join.text') : profile ? t('connect.connecting.text', { profile: profile.name }) : '';
     if (restarting && phase !== 'pin') {
       // A profile switch: the old session ends, the new one starts.
       title = t('connect.restarting.title');

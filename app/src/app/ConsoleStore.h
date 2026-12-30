@@ -26,6 +26,23 @@ struct SessionSummary
 	double avgBitrateMbps = 0;
 };
 
+/// What is asked of a capture card.
+struct CaptureOptions
+{
+	/// Which one (see CaptureDevice::id), and what Windows calls it.
+	std::string device;
+	std::string deviceName;
+	/// Its format (see CaptureFormat::Id), empty: the best one for playing.
+	std::string format;
+	/// Where its sound comes from: empty, its own; "none"; or the id of a sound input.
+	std::string sound;
+	/// Its colours, when what it says of them is wrong: "auto", "limited", "full"; "auto",
+	/// "601", "709", "2020".
+	std::string range = "auto";
+	std::string matrix = "auto";
+	bool operator==(const CaptureOptions &) const = default;
+};
+
 struct ConsoleEntry
 {
 	/// MAC address as 12 lowercase hex digits; "manual-<host>" until a console
@@ -64,6 +81,10 @@ struct ConsoleEntry
 	std::string xboxType;
 	/// Remote play is turned off in the console's settings.
 	bool xboxStreamingOff = false;
+	/// A capture card of this PC (id "capture-..."), for the console plugged into it: no
+	/// pairing, no address, nothing but its picture and its sound.
+	bool capture = false;
+	CaptureOptions card;
 
 	// ---- not saved
 	ConsoleStatus status = ConsoleStatus::Unknown;
@@ -80,7 +101,9 @@ struct ConsoleEntry
 	std::string unreadablePin;
 
 	bool Placeholder() const { return id.rfind("manual-", 0) == 0; }
-	bool Persistent() const { return registered || manual || hidden || xbox || !unreadableAuth.empty(); }
+	bool Persistent() const { return registered || manual || hidden || xbox || capture || !unreadableAuth.empty(); }
+	/// Its state is what the local network says of it.
+	bool OnNetwork() const { return !xbox && !capture; }
 	std::string RegistKeyText() const;
 };
 
@@ -117,6 +140,8 @@ public:
 	bool ApplyXboxConsoles(const std::vector<XboxConsoleInfo> &list);
 	/// Signed out of the Microsoft account: its consoles leave the list.
 	bool RemoveXboxConsoles();
+	/// Adds (or returns) the entry of a capture card.
+	ConsoleEntry &AddCapture(const std::string &device, const std::string &name);
 	/// Stores the result of a successful pairing. Returns the console's id.
 	std::string ApplyRegistration(const psr_registered_host &registered, const std::string &host, bool ps5);
 

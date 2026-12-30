@@ -1,7 +1,7 @@
 // Mock commands: stream.* with a realistic session life cycle and statistics.
 import { isOn, stepOf, delayMs } from '../lib/framegen.js';
 import { resolveUpscaler, isAiUpscaler } from './core.js';
-import { RUNNING_APPS, thumbnail } from './seed.js';
+import { RUNNING_APPS, cardOffer, thumbnail } from './seed.js';
 
 const RES = { 360: [640, 360], 540: [960, 540], 720: [1280, 720], 1080: [1920, 1080], 1440: [2560, 1440], 2160: [3840, 2160] };
 const LOWER_PROFILE = ['stability', 'away'];
@@ -57,7 +57,8 @@ export function registerStreamCommands(core) {
   function sample() {
     const s = st();
     const profile = profileOf(s.profileId);
-    const targetFps = profile.values['video.fps'];
+    const card = s.via === 'card';
+    const targetFps = card ? s.video.fps : profile.values['video.fps'];
     const kb = (s.requested && s.requested.bitrateKbps) || profile.values['video.bitrate'] || 15000;
     const internet = s.via === 'internet';
     const now = Date.now();
@@ -112,8 +113,8 @@ export function registerStreamCommands(core) {
       gameFps: generating && slow ? gameFps : 0,
       displayDelayMs: Math.round((9 + (generating ? added : 0) + rnd(-0.4, 0.4)) * 10) / 10,
       evenness: Math.round((1 - Math.min(0.2, jitter / 400)) * 1000) / 1000,
-      bitrateMbps: Math.round(bitrate * 10) / 10,
-      latencyMs: Math.round(latency * 10) / 10,
+      bitrateMbps: card ? 0 : Math.round(bitrate * 10) / 10,
+      latencyMs: card ? 0 : Math.round(latency * 10) / 10,
       jitterMs: Math.round(jitter * 10) / 10,
       lossPct: Math.round(loss * 10) / 10,
       framesLost,
@@ -153,6 +154,12 @@ export function registerStreamCommands(core) {
     enterStreaming(token);
   }
 
+  function cardVideo(cons) {
+    const offer = cardOffer(cons, true);
+    const f = offer.formats.find((x) => x.id === offer.running) || offer.formats[0];
+    return { width: f.width, height: f.height, fps: f.fps, codec: f.pixels, hdr: f.hdr && core.state.system.display.hdr, bits: f.hdr ? 10 : 8 };
+  }
+
   function enterStreaming(token) {
     if (!alive(token)) return;
     const s = st();
@@ -172,7 +179,7 @@ export function registerStreamCommands(core) {
     const tenBit = hdr || (codec === 'hevc' && profile.values['video.codec'] === 'hevc' && !!cons && cons.kind === 'PS5'
       && (depth === '10' || (depth === 'auto' && (display.bits >= 10 || display.hdr))));
     if (!acc) acc = { n: 0, latency: 0, loss: 0, bitrate: 0 };
-    if (cons && !cons.runningApp) {
+    if (cons && !cons.runningApp && s.via !== 'card') {
       core.state.consoles = core.state.consoles.map((x) => (x.id === cons.id ? { ...x, status: 'ready', runningApp: RUNNING_APPS[0], lastSeen: Date.now() } : x));
       core.emitState('consoles');
     }
@@ -182,7 +189,7 @@ export function registerStreamCommands(core) {
       error: null,
       pinIncorrect: false,
       reconnect: null,
-      video: { width, height, fps: profile.values['video.fps'], codec, hdr, bits: tenBit ? 10 : 8 },
+      video: s.via === 'card' ? cardVideo(cons) : { width, height, fps: profile.values['video.fps'], codec, hdr, bits: tenBit ? 10 : 8 },
       // active:false = an AI upscaler was requested but the driver is not applying it.
       upscaler: { id: up.id, label: up.label, active: !(isAiUpscaler(up.id) && core.flags.vsrInactive), outWidth: display.width, outHeight: display.height },
       // (as the host does: NVIDIA Reflex is in use when it is asked for and the card has it)
@@ -248,7 +255,7 @@ export function registerStreamCommands(core) {
       const lastSession = {
         startedAt: s.startedAt,
         durationSec: Math.max(1, Math.round((Date.now() - s.startedAt) / 1000)),
-        profileName: profile.name,
+        profileName: s.via === 'card' ? `${s.video.height}p, ${s.video.fps} i/s` : profile.name,
         avgLatencyMs: Math.round((acc.latency / acc.n) * 10) / 10,
         lossPct: Math.round((acc.loss / acc.n) * 100) / 100,
         avgBitrateMbps: Math.round((acc.bitrate / acc.n) * 10) / 10,
@@ -287,6 +294,7 @@ export function registerStreamCommands(core) {
       via: via === 'internet' ? 'internet' : 'lan',
       requested: { bitrateKbps: chosen.values['video.bitrate'] || automatic },
     };
+    if (cons.platform === 'capture') Object.assign(core.state.stream, { profileId: null, via: 'card', requested: { bitrateKbps: 0 } });
     acc = null;
     wakeAsked = wake === true;
     runStart(token);
@@ -476,6 +484,10 @@ export function registerStreamCommands(core) {
 
   // ---------------------------------------------------------------- development hooks
   core.streamDev = {
+    /** A capture card played in another format: it is taken again. */
+    cardChanged(consoleId) {
+      if (st().phase === 'streaming' && st().consoleId === consoleId) setStream({ video: cardVideo(core.findConsole(consoleId)) });
+    },
     drop() {
       if (st().phase !== 'streaming') return;
       const token = ++core.streamToken;

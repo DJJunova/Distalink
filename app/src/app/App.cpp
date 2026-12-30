@@ -272,6 +272,7 @@ bool App::Init(int showCommand)
 	}
 	psn_.Load(Paths::ConfigDir() / L"psn.json");
 	InitXbox();
+	InitCards();
 	InitGames();
 	StartTrace("accounts read");
 
@@ -327,6 +328,10 @@ bool App::Init(int showCommand)
 	if(options_.recordStream)
 		psSession_->SetRecording(CapturesDir(), 1ull << 30);
 	xboxSession_ = std::make_unique<XboxSession>(&device_, &renderer_, &audio_, &input_);
+	cardSession_ = std::make_unique<CaptureSession>(&renderer_, &audio_, &input_);
+	cardSession_->SetOpened([this](const std::string &consoleId, const std::vector<CaptureFormat> &offered, bool soundWithPictures, const CaptureFormat &chosen) {
+		OnCardOpened(consoleId, offered, soundWithPictures, chosen);
+	});
 	stream_ = psSession_.get();
 	RemoteSession::Callbacks callbacks;
 	callbacks.changed = [this] { OnStreamChanged(); };
@@ -360,6 +365,7 @@ bool App::Init(int showCommand)
 	};
 	callbacks.psnToken = [this] { return PsnTokenForStream(); };
 	xboxSession_->SetCallbacks(callbacks);
+	cardSession_->SetCallbacks(callbacks);
 	psSession_->SetCallbacks(std::move(callbacks));
 
 	shield_.Create(instance_, window_.Handle(), [this](float x, float y) { input_.MousePosition(x, y); });
@@ -677,6 +683,9 @@ void App::Shutdown()
 		psSession_->Shutdown();
 	if(xboxSession_)
 		xboxSession_->Shutdown();
+	if(cardSession_)
+		cardSession_->Shutdown();
+	StopCards();
 	boost_.End();
 	ClipCursor(nullptr);
 	shield_.Destroy();
@@ -743,6 +752,8 @@ void App::OnTick()
 		psSession_->Tick();
 	if(xboxSession_)
 		xboxSession_->Tick();
+	if(cardSession_)
+		cardSession_->Tick();
 	OnWatchTick(now);
 	if(previewTellAtMs_ != 0 && now >= previewTellAtMs_)
 		TellPreview();
@@ -806,6 +817,7 @@ void App::OnSlowTick(int64_t now)
 {
 	OnUpdateTick(now);
 	OnXboxTick(now);
+	OnCardTick(now);
 	OnGamesTick(now);
 
 	// Settings forced from the command line are for that run only.
@@ -1533,7 +1545,7 @@ json App::StreamJson()
 		stream["video"] = { { "width", snapshot.video.width },
 			{ "height", snapshot.video.height },
 			{ "fps", snapshot.fps },
-			{ "codec", snapshot.video.hevc ? "hevc" : "h264" },
+			{ "codec", !snapshot.cardPixels.empty() ? snapshot.cardPixels : snapshot.video.hevc ? "hevc" : "h264" },
 			// (an HDR10 stream asked for its 10 bits alone is shown as SDR: "HEVC 10 bits")
 			{ "hdr", snapshot.video.hdr && !tenBitSdr },
 			{ "bits", snapshot.video.tenBit ? 10 : 8 } };
@@ -1587,7 +1599,7 @@ json App::StreamJson()
 	stream["fullscreen"] = window_.Fullscreen();
 	stream["watch"] = WatchJson();
 	stream["mouseCaptured"] = mouseCaptured_;
-	stream["via"] = snapshot.internet ? "internet" : "lan";
+	stream["via"] = snapshot.internet ? "internet" : stream_ && stream_->Request().isCapture && !DevStreamShown() ? "card" : "lan";
 	stream["media"] = { { "audio", snapshot.carriesAudio }, { "video", snapshot.carriesVideo } };
 	// What was asked of the console; the statistics carry what really arrives.
 	stream["requested"] = { { "bitrateKbps", snapshot.requestedBitrateKbps } };
@@ -1920,6 +1932,7 @@ void App::ApplyRenderConfig()
 		config.streamFps = options_.playFps > 0 ? static_cast<int>(std::lround(options_.playFps)) : 60;
 	else if(stream_ && stream_->Active())
 		config.streamFps = stream_->Request().fps;
+	streamFpsGiven_ = config.streamFps;
 	config.forceHdr = options_.forceHdr;
 	config.pacing = settings_.GetString("display.smoothness");
 	config.vsync = settings_.GetBool("display.vsync");

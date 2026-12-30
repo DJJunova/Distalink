@@ -4,7 +4,7 @@ import { html, useState } from '../lib/preact.js';
 import { useApp, useSession, useStreamerMode } from '../store.js';
 import { t, typo } from '../lib/i18n.js';
 import { fmtMs, fmtPct, fmtLink, fmtAgo, fmtNumber } from '../lib/format.js';
-import { primaryAdapter, mainConsole, VERDICT_TONE, adapterLabel, mask, isXbox } from '../lib/domain.js';
+import { primaryAdapter, mainConsole, VERDICT_TONE, adapterLabel, mask, isPlayStation } from '../lib/domain.js';
 import { runDiagnostic } from '../lib/actions.js';
 import { href } from '../lib/router.js';
 import { usePref } from '../lib/prefs.js';
@@ -66,7 +66,7 @@ function Result({ result, at }) {
 
 function Diagnostic() {
   const allConsoles = useApp((s) => s.consoles);
-  const consoles = allConsoles.filter((c) => !isXbox(c));
+  const consoles = allConsoles.filter(isPlayStation);
   const selectedId = useSession((s) => s.selectedConsoleId);
   const hide = useStreamerMode();
   const { diag, target: measured, running, last, failed, result, at } = useDiagnostic();

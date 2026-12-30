@@ -139,7 +139,7 @@ export function Hud({ mode, position, warnOnly, stream }) {
         set('display', s.displayDelayMs > 0 ? fmtMs(s.displayDelayMs, 1) : '–');
         set('even', s.evenness >= 0 ? fmtPct(s.evenness * 100, 1) : '–');
       }
-      if (mode === 'graph') {
+      if (mode === 'graph' && latCanvas.current) {
         set('latNow', fmtMs(s.latencyMs, s.latencyMs < 10 ? 1 : 0));
         set('bitNow', fmtMbps(s.bitrateMbps));
         drawSeries(latCanvas.current, series('latencyMs'), 10);
@@ -160,7 +160,7 @@ export function Hud({ mode, position, warnOnly, stream }) {
   const up = stream.upscaler;
   // A stream in 10 bits says so ("HEVC 10 bits"), an HDR one says HDR.
   const depth = video && video.hdr ? ' HDR' : video && video.bits === 10 ? ` ${t('hud.out.bits10')}` : '';
-  const source = video ? `${video.width} × ${video.height} · ${video.fps} ${t('unit.fps')} · ${video.codec === 'hevc' ? 'HEVC' : 'H.264'}${depth}` : '–';
+  const source = video ? `${video.width} × ${video.height} · ${video.fps} ${t('unit.fps')} · ${{ hevc: 'HEVC', h264: 'H.264' }[video.codec] || video.codec}${depth}` : '–';
   const upSize = up && up.outWidth > 0 && up.outHeight > 0 ? `${up.outWidth} × ${up.outHeight}` : '';
   // DLSS, FSR, XeSS: the host's label says what runs and what enlarged the picture before it.
   const upName = up && (hostNamed(up.id) && up.label ? up.label : up.id ? upscalerShort(up.id, up.label) : up.label);
@@ -173,20 +173,22 @@ export function Hud({ mode, position, warnOnly, stream }) {
       .join(' · ') || '–';
   // The console is free to send less than what was asked for: both are shown.
   const askedKbps = stream.requested ? stream.requested.bitrateKbps : 0;
+  // (a capture card has no network: neither its delay nor its rate means anything)
+  const card = stream.via === 'card';
   const asked = askedKbps > 0 ? ` · ${t('hud.bitrateAsked', { v: fmtKbpsAsMbps(askedKbps) })}` : '';
 
   return html`<div class="hud" ref=${root} data-mode=${mode} data-pos=${position} data-health="good" role="group" aria-label=${t('hud.label')}>
     <div class="hud-line">
       <span class="hud-health"><i class="hud-dot" /><span data-k="health" /></span>
       <span class="hud-v" data-k="fps" />
-      <span class="hud-v" data-k="latency" />
-      <span class="hud-v" data-k="bitrate" />
+      <span class="hud-v" data-k="latency" hidden=${card} />
+      <span class="hud-v" data-k="bitrate" hidden=${card} />
       <span class="hud-v" data-k="loss" hidden />
     </div>
     ${mode !== 'compact'
       ? html`<div class="hud-more"><dl class="hud-grid">
           <div><dt>${t('metric.jitter')}</dt><dd data-k="jitter" /></div>
-          <div><dt>${t('hud.decode')}</dt><dd data-k="decode" /></div>
+          <div><dt>${t(card ? 'hud.read' : 'hud.decode')}</dt><dd data-k="decode" /></div>
           <div><dt>${t('hud.upscale')}</dt><dd data-k="upscale" /></div>
           <div><dt>${t('hud.render')}</dt><dd data-k="render" /></div>
           <div><dt>${t('hud.displayDelay')}</dt><dd data-k="display" /></div>
@@ -194,12 +196,12 @@ export function Hud({ mode, position, warnOnly, stream }) {
           <div><dt>${t('hud.framesLost')}</dt><dd data-k="lost" /></div>
           <div><dt>${t('hud.framesDropped')}</dt><dd data-k="dropped" /></div>
           <div class="hud-wide"><dt>${t('hud.source')}</dt><dd>${source}</dd></div>
-          <div class="hud-wide"><dt>${t('hud.bitrate')}</dt><dd><span data-k="bitrateFull" />${asked}</dd></div>
+          <div class="hud-wide" hidden=${card}><dt>${t('hud.bitrate')}</dt><dd><span data-k="bitrateFull" />${asked}</dd></div>
           <div class="hud-wide"><dt>${t('hud.output')}</dt><dd>${output}</dd></div>
           <div class="hud-wide" data-k="frameGenRow" hidden><dt>${t('hud.frameGen')}</dt><dd data-k="frameGen" /></div>
-          <div class="hud-wide"><dt>${t('hud.route')}</dt><dd>${stream.via === 'internet' ? t('hud.via.internet') : t('hud.via.lan')}</dd></div>
+          <div class="hud-wide"><dt>${t('hud.route')}</dt><dd>${t(`hud.via.${stream.via}`)}</dd></div>
         </dl>
-        ${mode === 'graph'
+        ${mode === 'graph' && !card
           ? html`<div class="hud-charts">
               <figure><figcaption><span>${t('hud.chart.latency')}</span><span data-k="latNow" /></figcaption><canvas ref=${latCanvas} aria-hidden="true" /></figure>
               <figure><figcaption><span>${t('hud.chart.bitrate')}</span><span data-k="bitNow" /></figcaption><canvas ref=${bitCanvas} aria-hidden="true" /></figure>

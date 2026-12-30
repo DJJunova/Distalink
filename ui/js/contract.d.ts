@@ -210,16 +210,22 @@ export interface Console {
   /** The picture of this console: at, when its last session left it (ms since 1970; 0: it is one
    *  of those that come with the interface); small, the address of a small version of it. */
   scene: { at: number; small: string };
-  /** Stable id: the MAC address as 12 hex digits; "xbox-<serverId>" for an Xbox. */
+  /** Stable id: the MAC address as 12 hex digits; "xbox-<serverId>" for an Xbox; "capture-..."
+   *  for a capture card. */
   id: string;
   name: string;
   /** "xbox": a console of the Microsoft account, reached through Xbox Live (no pairing,
    *  no address; registered is always true, status comes from Xbox Live). */
-  platform: "playstation" | "xbox";
-  kind: "PS5" | "PS4" | "Xbox";
+  /** "capture": a capture card of this PC, for whatever is plugged into it by HDMI (no pairing, no
+   *  address, nothing to ask of the console; status: "ready" when it is plugged in, else "offline"). */
+  platform: "playstation" | "xbox" | "capture";
+  kind: "PS5" | "PS4" | "Xbox" | "HDMI";
   model: string;                 // "PlayStation 5", "Xbox Series X"...
   /** Xbox only: remote play is turned off in the console's settings. */
   streamingOff?: boolean;
+  /** Capture card only: what it is asked for. format: an id of CardOffer.formats, "" for the best.
+   *  sound: "" for the card's own, "none", or an id of CardOffer.sounds. */
+  card?: { format: string; sound: string; range: "auto" | "limited" | "full"; matrix: "auto" | "601" | "709" | "2020" };
   /** Paired with this PC: required before streaming. */
   registered: boolean;
   status: ConsoleStatus;
@@ -239,6 +245,19 @@ export interface Console {
   /** Linked through PSN, so it can be reached from outside the home network. */
   internetPlay: boolean;
   lastSession: SessionSummary | null;
+}
+
+export interface CardOffer {
+  formats: Array<{ id: string; width: number; height: number; fps: number; pixels: string; hdr: boolean; compressed: boolean }>;
+  /** The one taken when the format is "", and the one in use while it is played. */
+  best: string | null;
+  running: string | null;
+  /** The sound inputs of Windows; the one that is part of the card ("" when none is), and
+   *  whether the card gives its sound with its pictures instead. */
+  sounds: DeviceChoice[];
+  ownSound: string;
+  soundWithPictures: boolean;
+  problem: "missing" | "inUse" | "refused" | "failed" | null;
 }
 
 export interface SessionSummary {
@@ -313,9 +332,10 @@ export interface StreamState {
   reconnect: { attempt: number; max: number } | null;
   /** Side-by-side comparison of the received picture and the upscaled one. */
   compare: { enabled: boolean; split: number };
-  /** What is really received, read from the bitstream. bits: its colour depth; hdr: shown as
+  /** What is really received, read from the bitstream. codec: "h264", "hevc", or how a capture
+   *  card hands its pictures over ("NV12", "YUY2", "MJPEG", "P010"...). bits: its colour depth; hdr: shown as
    *  HDR (false for a PS5's HDR10 picture asked for its 10 bits alone, shown as SDR). */
-  video: { width: number; height: number; fps: number; codec: "h264" | "hevc"; hdr: boolean; bits: 8 | 10 } | null;
+  video: { width: number; height: number; fps: number; codec: string; hdr: boolean; bits: 8 | 10 } | null;
   /** model: DLSS only, the model in use ("K", "L", "M"), otherwise "". The label already says it. */
   upscaler: { id: string; label: string; model?: string; active: boolean; outWidth: number; outHeight: number };
   /** What the display receives: an HDR10 picture or an SDR one, 8 or 10 bits per colour.
@@ -345,7 +365,8 @@ export interface StreamState {
     watching: { rumble: boolean; picture: boolean; sound: boolean };
     fired: { reason: "rumble" | "picture" | "sound" | "lost" | "ended"; at: number } | null;
   };
-  via: "lan" | "internet";
+  /** "card": a capture card. Its statistics have no latencyMs nor bitrateMbps (0). */
+  via: "lan" | "internet" | "card";
   /** What this session carries ("session.media"): the console can be asked to keep the
    *  picture, the sound or both for itself. */
   media: { audio: boolean; video: boolean };
@@ -422,6 +443,12 @@ export interface Commands {
   "xbox.logout": { args: void; result: void };
   /** Asks Xbox Live for the consoles' states again. */
   "xbox.refresh": { args: void; result: void };
+  /** What this PC could take a picture from: capture cards first (`card`, a guess), then webcams
+   *  and the like. Nothing is opened. consoleId: it is already among the consoles. */
+  "cards.list": { args: void; result: Array<{ id: string; name: string; card: boolean; consoleId: string | null }> };
+  "cards.add": { args: { id: string }; result: { consoleId: string } };
+  /** What a card offers. It is opened for a moment for that, unless it is being played. */
+  "cards.offer": { args: { consoleId: string }; result: CardOffer };
   /** Asks GitHub now (the answer arrives in app.update). With "system.updates" on "install",
    *  a version found starts downloading. */
   "app.update.check": { args: void; result: void };
@@ -478,7 +505,7 @@ export interface Commands {
 
   "consoles.scan": { args: void; result: void };
   "consoles.addManual": { args: { host: string }; result: void };
-  "consoles.update": { args: { id: string; patch: Partial<Pick<Console, "name" | "pinned" | "hidden" | "defaultProfileId">> & { host?: string } }; result: void };
+  "consoles.update": { args: { id: string; patch: Partial<Pick<Console, "name" | "pinned" | "hidden" | "defaultProfileId">> & { host?: string; card?: Partial<Console["card"]> } }; result: void };
   "consoles.remove": { args: { id: string }; result: void };
   "consoles.wake": { args: { id: string }; result: void };
   /** Pairing. The 8 digit code comes from the console: Settings > System > Remote Play > Link Device. */

@@ -2,7 +2,7 @@
 
 **[English](README.md)** · **[Télécharger la dernière version](https://github.com/DJJunova/Distalink/releases/latest)**
 
-Application Windows pour jouer à distance sur une PS5, une PS4 ou une Xbox (One, Series X|S), dans l'esprit de chiaki et de PXPlay : découverte et réveil des consoles, flux vidéo et audio, manette DualSense, et mise à l'échelle 4K par RTX Video Super Resolution, DLSS, FSR ou XeSS. Une PlayStation passe par le réseau local avec le protocole de chiaki-ng ; une Xbox, chez toi comme ailleurs, par les serveurs de Microsoft.
+Application Windows pour jouer à distance sur une PS5, une PS4 ou une Xbox (One, Series X|S), dans l'esprit de chiaki et de PXPlay : découverte et réveil des consoles, flux vidéo et audio, manette DualSense, et mise à l'échelle 4K par RTX Video Super Resolution, DLSS, FSR ou XeSS. Une PlayStation passe par le réseau local avec le protocole de chiaki-ng ; une Xbox, chez toi comme ailleurs, par les serveurs de Microsoft ; toute autre console, par une carte de capture.
 
 ![L'accueil de Distalink : la dernière image du jeu, et un bouton pour y retourner](docs/images/home.jpg)
 
@@ -42,6 +42,7 @@ Version 1.0.
 | Touches du clavier et boutons de la manette réaffectables, raccourcis à la manette, glissements tactiles avec les flèches | fait |
 | Captures d'écran, profils, raccourcis | fait |
 | Xbox (One, Series X et S) : connexion au compte Microsoft avec un code (microsoft.com/link), liste et réveil des consoles par Xbox Live, lecture à distance en WebRTC (H.264 1080p ou 720p à 60 i/s, son Opus, manette et vibrations, clavier de la console), image passée par la même chaîne que la PS5 (RTX VSR, DLSS, génération d'images, HUD, captures) | fait, vérifié de bout en bout contre une Xbox simulée (`tests/xbox_fake_console.cpp` : session, connexion chiffrée, 60 i/s affichées en 4K, paquets perdus redemandés et récupérés, bouton et vibration) |
+| Cartes de capture (USB par Media Foundation, internes et anciennes par DirectShow) : image jusqu'en 4K à 60 i/s, 1080p à 120 i/s ou HDR selon la carte, son, choix automatique du format, reprise après un débranchement ou une coupure, même chaîne d'image que la PS5 | fait, vérifié dans le programme avec une fausse carte que Windows liste comme une vraie (`tests/fake_card.cpp`) : 4K à 60 i/s sans image perdue, 1080p à 120 i/s, tous les formats de pixels, carte occupée, débranchée, muette ; et par Media Foundation avec une fausse source (`tests/capture_check.cpp`) |
 | Mises à jour automatiques depuis les versions publiées sur GitHub, bouton « Rechercher les mises à jour » | fait ; recherche, téléchargement et vérification SHA-256 essayés contre la version 0.3.0 publiée, **l'installation silencieuse elle-même sera vue à la première mise à jour réelle** |
 | Diagnostic réseau (latence, gigue et pertes par ping, vérification que la Lecture à distance répond) | fait, vérifié face à une vraie PS5 : 2,8 ms mesurés en Ethernet |
 | Flux sans image ou sans son, action à la mise en veille du PC, consoles masquées, mode diffusion, journal nettoyé | fait |
@@ -83,6 +84,24 @@ Ce que la console envoie : du H.264 en 1080p ou 720p à 60 images par seconde, s
 
 Distalink suit ce que les projets publics Greenlight, xbox-xcloud-player et xal-node (UnknownSKL), XStreaming (Geocld) et Better xCloud (redphx) ont décrit de ce protocole ; la connexion WebRTC passe par [libdatachannel](https://github.com/paullouisageneau/libdatachannel) et [libjuice](https://github.com/paullouisageneau/libjuice) (licence MPL 2.0).
 
+### Carte de capture
+
+Une carte de capture amène dans Distalink l'image HDMI de n'importe quelle console (PS5, Switch, console rétro) : la vraie image, en 4K si la carte sait la transmettre au PC, sans la limite de 1080p de la lecture à distance.
+
+1. Branche la sortie HDMI de la console à l'entrée (IN) de la carte, et la carte au PC. Sur une PS5, désactive **Paramètres > Système > HDMI > Activer HDCP** : sinon l'image est noire.
+2. Dans Distalink, **Ajouter une console** : la carte est dans la liste, clique sur **Ajouter**. Si elle n'y est pas, « Ma carte n'est pas dans la liste » montre toutes les sources vidéo de Windows, webcams comprises. Lister n'allume aucune caméra.
+3. Clique sur **Jouer**. Une carte ne sert qu'un programme à la fois : ferme OBS ou l'application du fabricant.
+
+La page de la carte (**Réglages > Consoles et profils**), et la rubrique **Carte** du menu en jeu, règlent :
+
+- **Format** : en automatique, 60 images par seconde d'abord, puis la plus grande image, sans compression si possible. Le 120 images par seconde et le HDR (10 bits) se choisissent, et s'activent aussi sur la console.
+- **Son** : celui de la carte, reconnu tout seul, ou n'importe quelle entrée son de Windows.
+- **Niveaux** et **Couleurs** : pour une carte qui décrit mal son image (noirs gris ou bouchés, teintes de travers).
+
+Rien ne repart vers la console : la manette reste reliée à elle. Si la console change d'image ou si la carte est débranchée, Distalink attend et reprend tout seul.
+
+Mesuré avec la fausse carte, sur un PC à RTX 5080 et écran 240 Hz : 0,5 ms pour lire une image 4K (0,1 ms en 1080p, 8 ms en 4K compressée MJPEG), environ 6 ms de son arrivée à l'écran, aucune image perdue.
+
 ### Mises à jour
 
 Distalink demande à GitHub, au démarrage puis toutes les 12 heures, si une nouvelle version est publiée (**Réglages > Application**, où se trouve aussi le bouton **Rechercher les mises à jour**). Il n'envoie rien d'autre que sa propre version.
@@ -97,7 +116,7 @@ Une installation ne démarre jamais pendant un flux, ni quand Windows s'éteint.
 
 ### À propos de la 4K
 
-Ni une PS5 ni une Xbox n'envoient plus que du 1080p en lecture à distance, quelle que soit l'application. Distalink demande donc du 1080p au débit le plus élevé et l'agrandit sur le PC. Les profils « 1440p (essai) » et « 2160p (essai) » demandent quand même ces résolutions à la console ; si elle refuse, l'application le dit, et dans tous les cas elle affiche la résolution réellement reçue.
+Ni une PS5 ni une Xbox n'envoient plus que du 1080p en lecture à distance, quelle que soit l'application. Distalink demande donc du 1080p au débit le plus élevé et l'agrandit sur le PC. Les profils « 1440p (essai) » et « 2160p (essai) » demandent quand même ces résolutions à la console ; si elle refuse, l'application le dit, et dans tous les cas elle affiche la résolution réellement reçue. Une carte de capture n'a pas cette limite.
 
 La mise à l'échelle **Automatique** utilise le filtre **Lanczos** : une image nette pour un coût presque nul. Quand **Régularité du mouvement** est sur **Fluidité maximale**, elle prend **RTX Video Super Resolution** sur les cartes compatibles. Une méthode choisie par son nom (RTX VSR, DLSS, FSR, XeSS…) s'applique toujours telle quelle.
 
@@ -442,7 +461,7 @@ Scripts utiles pendant le développement :
 | `tools\mock_games.py` | faux services de Sony et de Microsoft pour la liste des derniers jeux (option `--dev-games`) |
 | `tools\make_icon.py` | dessine l'icône de l'application (`app\res\Distalink.ico`) |
 
-`Distalink.exe` accepte des options de test, décrites en tête de `app\src\main.cpp` : lecture d'un flux H.264 / HEVC à la place d'une console (`--play`), capture de l'image rendue (`--shot`, `--shot-window` pour la fenêtre entière telle qu'elle est présentée, un fichier `.raw` pour les valeurs exactes envoyées à l'écran), sortie HDR forcée sur un écran qui ne l'est pas (`--force-hdr`), capture d'une image générée précise et fréquence d'écran simulée pour la génération d'images (`--shot-phase`, `--display-hz`, `--play-fps`, et `--shot-series` pour enregistrer toutes les images affichées d'une suite d'images du flux), images en retard ou perdues (`--play-late`, `--play-lost`), enregistrement du flux reçu d'une console pour le rejouer (`--record-stream`), console simulée (`--dev-console`), autotest de toutes les commandes de l'interface (`--bridge-test`), vigie et vibration simulée (`--dev-watch`, `--dev-rumble`), etc. Trois programmes de contrôle se compilent à la demande (`cmake --build <dossier> --target <nom>`) : `psr_input_check` (manettes, clavier et souris, avec une manette virtuelle), `psr_logic_check` (rythme à l'écran, génération d'images, cadence du jeu, tables de couleurs et vigie, sur des chiffres construits ou enregistrés) et `xbox_fake_console` (une Xbox simulée).
+`Distalink.exe` accepte des options de test, décrites en tête de `app\src\main.cpp` : lecture d'un flux H.264 / HEVC à la place d'une console (`--play`), capture de l'image rendue (`--shot`, `--shot-window` pour la fenêtre entière telle qu'elle est présentée, un fichier `.raw` pour les valeurs exactes envoyées à l'écran), sortie HDR forcée sur un écran qui ne l'est pas (`--force-hdr`), capture d'une image générée précise et fréquence d'écran simulée pour la génération d'images (`--shot-phase`, `--display-hz`, `--play-fps`, et `--shot-series` pour enregistrer toutes les images affichées d'une suite d'images du flux), images en retard ou perdues (`--play-late`, `--play-lost`), enregistrement du flux reçu d'une console pour le rejouer (`--record-stream`), console simulée (`--dev-console`), autotest de toutes les commandes de l'interface (`--bridge-test`), vigie et vibration simulée (`--dev-watch`, `--dev-rumble`), etc. Des programmes de contrôle se compilent à la demande (`cmake --build <dossier> --target <nom>`) : `psr_input_check` (manettes, clavier et souris, avec une manette virtuelle), `psr_logic_check` (rythme à l'écran, génération d'images, cadence du jeu, tables de couleurs, vigie et formats des cartes de capture, sur des chiffres construits ou enregistrés), `psr_capture_check` (cartes de capture, avec une fausse carte et une fausse source ; `--register` la laisse dans la liste de Windows pour un essai du programme, `--unregister` l'en retire) et `xbox_fake_console` (une Xbox simulée).
 
 ## Organisation
 

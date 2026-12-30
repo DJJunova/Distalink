@@ -116,9 +116,11 @@ void App::SetWatch(bool armed)
 	const std::string picture = settings_.GetString("watch.picture");
 	config.pictureShare = picture == "off" ? 0.0 : picture == "low" ? 0.6 : picture == "high" ? 0.1 : 0.3;
 	config.sound = settings_.GetBool("watch.sound");
-	// A session that carries no picture or no sound has none to watch.
+	// A session that carries no picture or no sound has none to watch; a card brings no vibration.
 	if(stream_ && stream_->Streaming() && !DevStreamShown())
 	{
+		if(stream_->Request().isCapture)
+			config.rumble = false;
 		const StreamSnapshot snapshot = stream_->Snapshot();
 		if(!snapshot.carriesVideo)
 			config.pictureShare = 0.0;

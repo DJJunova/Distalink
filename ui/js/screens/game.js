@@ -231,8 +231,8 @@ function Reconnecting({ stream, attempts, max, pads }) {
   const total = stream.reconnect ? stream.reconnect.max : max;
   return html`<div class="back" role="alertdialog" aria-label=${t('phase.reconnecting')}>
     <${Spinner} large />
-    <h2 class="display">${t('connect.reconnecting.title')}</h2>
-    <p>${shown > 0 && total > 0 ? t('connect.reconnecting.attempt', { n: shown, max: total }) : t('connect.reconnecting.text')}</p>
+    <h2 class="display">${t(stream.via === 'card' ? 'cards.waiting.title' : 'connect.reconnecting.title')}</h2>
+    <p>${stream.via === 'card' ? t('cards.waiting.text') : shown > 0 && total > 0 ? t('connect.reconnecting.attempt', { n: shown, max: total }) : t('connect.reconnecting.text')}</p>
     <${Button} data-skip onClick=${() => stopStream(false)}>${t('stream.stopSession')}<//>
     ${pads ? html`<p class="hold muted small"><${Icon} name="pad-right" size=${20} />${t('stream.holdToStop')}</p>` : null}
   </div>`;
@@ -254,7 +254,8 @@ export function Game() {
   const streaming = stream.phase === 'streaming';
   const kbOpen = streaming && stream.keyboard.open && !kbHidden;
   const panel = menuOpen || kbOpen || !streaming;
-  const lower = lowerProfileFor(profiles, stream.profileId);
+  const card = stream.via === 'card';
+  const lower = card ? null : lowerProfileFor(profiles, stream.profileId);
   const hudMode = settings['hud.mode'];
   const fallback = settings['net.qualityFallback'];
   const menuKey = settings['hotkey.quickMenu'];
@@ -412,11 +413,11 @@ export function Game() {
     };
   }, [hideSec, panel]);
 
-  const asking = streaming && trouble && !askOff && !menuOpen;
+  const asking = streaming && !card && trouble && !askOff && !menuOpen;
   const chord = settings['input.menuChord'];
   const signs = [];
   if (stream.audio.muted) signs.push(html`<${Sign} key="mute" icon="volume-off">${t('qm.volumeMuted')}<//>`);
-  if (streaming && loss > 0) signs.push(html`<${Sign} key="loss" icon="wifi" tone="warn">${t('stream.lossWarning', { v: fmtPct(loss) })}<//>`);
+  if (streaming && loss > 0) signs.push(html`<${Sign} key="loss" icon=${card ? 'alert' : 'wifi'} tone="warn">${t(card ? 'cards.lossWarning' : 'stream.lossWarning', { v: fmtPct(loss) })}<//>`);
   if (picture.inactive) signs.push(html`<${Sign} key="vsr" icon="alert" tone="warn">${t('stream.upscalerInactive', { method: picture.method })}<//>`);
   if (stream.compare && stream.compare.enabled) signs.push(html`<${Sign} key="cmp" icon="compare">${t('stream.compareOn')}<//>`);
   if (stream.mouseCaptured) signs.push(html`<${Sign} key="mouse" icon="mouse">${t('stream.mouseCaptured', { key: settings['hotkey.captureMouse'] })}<//>`);

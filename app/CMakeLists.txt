@@ -105,7 +105,11 @@ target_link_libraries(Distalink PRIVATE
 	ZLIB::ZLIB
 	"${PSR_CORE_DIR}/distalink_core.lib"
 	d3d11 dxgi dxguid dwmapi shlwapi windowscodecs wlanapi avrt winmm iphlpapi ws2_32
-	ole32 oleaut32 uuid shell32 user32 gdi32 advapi32 crypt32 version propsys powrprof winhttp bcrypt)
+	ole32 oleaut32 uuid shell32 user32 gdi32 advapi32 crypt32 version propsys powrprof winhttp bcrypt
+	mfplat mf mfreadwrite mfuuid strmiids cfgmgr32 delayimp)
+# Windows' media libraries are only loaded when a capture card is used (and some editions of
+# Windows do not have them: see MediaFoundationCapture.cpp).
+target_link_options(Distalink PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mf.dll /DELAYLOAD:mfreadwrite.dll)
 
 # NVIDIA's AI upscalers -- RTX Video Super Resolution driven directly and RTX
 # Video HDR (RTX Video SDK), the experimental DLSS mode (DLSS SDK) -- live in a
@@ -304,7 +308,7 @@ target_link_libraries(psr_input_check PRIVATE SDL3::SDL3 WIL::WIL nlohmann_json:
 # by, the watch kept on NVIDIA Reflex's wait, the pictures behind the interface.
 # tests/logic_check.cpp.
 add_executable(psr_logic_check EXCLUDE_FROM_ALL
-	../tests/logic_check.cpp src/app/Scenes.cpp src/app/StreamWatch.cpp src/render/ArrivalPace.cpp src/render/Backdrop.cpp src/render/Cadence.cpp src/render/ColorTable.cpp src/render/DisplayPacer.cpp
+	../tests/logic_check.cpp src/capture/CaptureFormats.cpp src/app/Scenes.cpp src/app/StreamWatch.cpp src/render/ArrivalPace.cpp src/render/Backdrop.cpp src/render/Cadence.cpp src/render/ColorTable.cpp src/render/DisplayPacer.cpp
 	src/render/MotionTimeline.cpp src/render/NetworkPlan.cpp src/render/RefreshClock.cpp src/render/ReflexWatch.cpp
 	src/util/Log.cpp src/util/Picture.cpp src/util/Strings.cpp src/util/WindowCapture.cpp)
 target_include_directories(psr_logic_check PRIVATE src)
@@ -321,6 +325,22 @@ target_include_directories(psr_games_check PRIVATE src)
 target_compile_definitions(psr_games_check PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 target_compile_options(psr_games_check PRIVATE /utf-8 /EHsc /W4)
 target_link_libraries(psr_games_check PRIVATE WIL::WIL nlohmann_json::nlohmann_json crypt32 winhttp windowscodecs ole32)
+
+# What plays a capture card, with a pretend one (distalink_fake_card.dll) that Windows lists
+# like a real one: tests/capture_check.cpp, tests/fake_card.cpp.
+add_library(distalink_fake_card SHARED EXCLUDE_FROM_ALL ../tests/fake_card.cpp ../tests/fake_card.def)
+add_executable(psr_capture_check EXCLUDE_FROM_ALL
+	../tests/capture_check.cpp src/capture/CaptureDevices.cpp src/capture/CaptureFormats.cpp src/capture/CapturePicture.cpp src/capture/CaptureSound.cpp
+	src/capture/DirectShowCapture.cpp src/capture/MediaFoundationCapture.cpp src/util/Log.cpp src/util/Strings.cpp)
+add_dependencies(psr_capture_check distalink_fake_card)
+foreach(target distalink_fake_card psr_capture_check)
+	target_include_directories(${target} PRIVATE src ${FFMPEG_INCLUDE_DIRS})
+	target_link_directories(${target} PRIVATE ${FFMPEG_LIBRARY_DIRS})
+	target_compile_definitions(${target} PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+	target_compile_options(${target} PRIVATE /utf-8 /EHsc /W4 /permissive- /Zc:__cplusplus /wd4100 /wd4324)
+	target_link_libraries(${target} PRIVATE WIL::WIL ${FFMPEG_LIBRARIES} mfplat mf mfreadwrite mfuuid strmiids cfgmgr32 avrt propsys ole32 oleaut32 uuid
+		user32 advapi32 crypt32 bcrypt ws2_32 dbghelp)
+endforeach()
 
 foreach(target Distalink psr_input_check)
 	add_custom_command(TARGET ${target} POST_BUILD

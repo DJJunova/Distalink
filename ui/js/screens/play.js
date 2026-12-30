@@ -4,7 +4,7 @@ import { html, useState, useEffect, useRef } from '../lib/preact.js';
 import { useApp, useSession, setSession } from '../store.js';
 import { t } from '../lib/i18n.js';
 import { fmtWhen, fmtDuration, fmtNumber, fmtResName, fmtAgo } from '../lib/format.js';
-import { primaryAction, consoleState, profileOf, resolveUpscalerId, upscalerShort } from '../lib/domain.js';
+import { primaryAction, consoleState, profileOf, isCapture, resolveUpscalerId, upscalerShort } from '../lib/domain.js';
 import { href, navigate } from '../lib/router.js';
 import { startStream, scanConsoles, wakeConsole } from '../lib/actions.js';
 import { QUICK_PRESETS, currentPreset, applyPreset } from '../lib/quick-presets.js';
@@ -23,6 +23,7 @@ const RecentGames = lazy(() => import('../components/recent-games.js'), 'RecentG
 function lastLine(cons) {
   if (!cons.registered) return t(['ready', 'standby'].includes(cons.status) ? 'play.needsPairing' : 'play.pairOnce');
   const s = cons.lastSession;
+  if (cons.status === 'offline' && isCapture(cons)) return t('cards.offline');
   if (cons.status === 'offline' && cons.lastSeen > 0) return t('play.lastSeen', { when: fmtAgo(cons.lastSeen) });
   if (!s) return t('play.never');
   const vars = { when: fmtWhen(s.startedAt + s.durationSec * 1000), duration: fmtDuration(s.durationSec) };
@@ -30,19 +31,20 @@ function lastLine(cons) {
 }
 
 /** What the express choice gives on this PC: "4K par RTX VSR, jusqu'à 240 images par seconde". */
-function result({ settings, system, profile }) {
+function result({ settings, system, profile, rate }) {
   const height = (system.display && system.display.height) || 1080;
-  const fps = Number(profile && profile.values['video.fps']) || 60;
+  const fps = rate || Number(profile && profile.values['video.fps']) || 60;
   const shown = shownFps(settings['image.frameGen'], (system.display && system.display.refreshHz) || 0, fps);
   const id = resolveUpscalerId(settings, system);
   const vars = { out: fmtResName(height), method: id === 'lanczos' ? t('play.fastFilter') : upscalerShort(id), n: fmtNumber(Math.max(shown, fps)) };
   return t(shown > fps ? 'play.result.more' : 'play.result', vars);
 }
 
-function Express({ profile }) {
+/** rate: pictures per second a capture card is asked for (0: a stream, whose profile says it). */
+function Express({ profile, rate }) {
   const [settings, system] = useApp((s) => [s.settings, s.system]);
   const current = currentPreset(settings, system);
-  const line = result({ settings, system, profile });
+  const line = result({ settings, system, profile, rate });
   return html`<div class="play-ex">
       <${Segmented}
         value=${current}
@@ -145,7 +147,7 @@ export function Play() {
             </button>`
           : null}
       </div>
-      <${Express} profile=${profileOf(cons, profiles)} />
+      <${Express} profile=${isCapture(cons) ? null : profileOf(cons, profiles)} rate=${isCapture(cons) ? Number((/@(\d+)/.exec(cons.card.format) || [])[1]) || 60 : 0} />
     </div>
     <div class="shelves">
       <${Shelf} consoles=${consoles} current=${cons.id} onPick=${(id) => setSession({ selectedConsoleId: id })} onGo=${go} />

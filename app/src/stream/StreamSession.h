@@ -96,6 +96,10 @@ struct StreamRequest
 		/// The console's text fields are typed on this PC (its own keyboard is not shown).
 		bool keyboard = false;
 	} xbox;
+
+	// A capture card of this PC: whatever is plugged into it (see CaptureSession).
+	bool isCapture = false;
+	CaptureOptions capture;
 };
 
 /// What the interface shows about the stream (see StreamState in contract.d.ts).
@@ -122,11 +126,14 @@ struct StreamSnapshot
 	bool carriesVideo = true;
 	/// What was asked of the console (it may well send less): kb/s, 0 when unknown.
 	int requestedBitrateKbps = 0;
+	/// A capture card: how its pictures come ("NV12", "MJPEG"). Empty for a stream.
+	std::string cardPixels;
 };
 
 /// What the application asks of a stream, whatever the console: a PlayStation
-/// through Remote Play (StreamSession) or an Xbox through its streaming servers
-/// (XboxSession). Main thread only.
+/// through Remote Play (StreamSession), an Xbox through its streaming servers
+/// (XboxSession), or anything plugged into a capture card (CaptureSession).
+/// Main thread only.
 class RemoteSession
 {
 public:

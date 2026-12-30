@@ -1,5 +1,5 @@
 // Mock commands: consoles.* (discovery, wake, pairing).
-import { DISCOVERY_STATUS, newcomerConsole } from './seed.js';
+import { DISCOVERY_STATUS, newcomerConsole, CARDS, cardOffer } from './seed.js';
 
 function hexId(host) {
   let h = 0;
@@ -33,6 +33,7 @@ export function registerConsoleCommands(core) {
     const streamingId = core.state.stream.phase !== 'idle' ? core.state.stream.consoleId : null;
     core.state.consoles = core.state.consoles.map((cons) => {
       if (cons.id === streamingId) return cons;
+      if (cons.platform === 'capture') return { ...cons, status: 'ready', lastSeen: now };
       let status = DISCOVERY_STATUS[cons.id];
       if (!status) status = cons.status === 'unknown' || cons.status === 'offline' ? 'ready' : cons.status;
       if (cons.status === 'ready' || cons.status === 'standby') status = cons.status;
@@ -116,8 +117,55 @@ export function registerConsoleCommands(core) {
       next.hidden = patch.hidden;
       if (patch.hidden) next.pinned = false;
     }
+    if (patch && patch.card) {
+      if (cons.platform !== 'capture') core.fail('invalid', 'Not a capture card');
+      next.card = { ...cons.card, ...patch.card };
+    }
     replaceConsole(id, next);
     core.emitState('consoles');
+    if (next.card && next.card.format !== cons.card.format) core.streamDev.cardChanged(id);
+  };
+
+  // Capture cards: one is plugged into the PC of the preview, with a webcam.
+  c['cards.list'] = async () => {
+    await core.sleep(120);
+    return CARDS.map((d) => ({ ...d, consoleId: (core.state.consoles.find((x) => x.platform === 'capture' && x.deviceId === d.id) || {}).id || null }));
+  };
+  c['cards.add'] = ({ id }) => {
+    const device = CARDS.find((d) => d.id === id);
+    if (!device) core.fail('not_found', 'This card is not plugged in');
+    const known = core.state.consoles.find((x) => x.platform === 'capture' && x.deviceId === id);
+    if (known) return { consoleId: known.id };
+    const cons = {
+      id: `capture-${CARDS.indexOf(device)}`,
+      deviceId: id,
+      name: device.name,
+      platform: 'capture',
+      kind: 'HDMI',
+      model: device.name,
+      registered: true,
+      status: 'ready',
+      host: '',
+      manual: false,
+      firmware: '',
+      runningApp: null,
+      lastSeen: Date.now(),
+      defaultProfileId: null,
+      pinned: false,
+      hidden: false,
+      internetPlay: false,
+      lastSession: null,
+      card: { format: '', sound: '', range: 'auto', matrix: 'auto' },
+    };
+    core.state.consoles = [...core.state.consoles, cons];
+    core.emitState('consoles');
+    return { consoleId: cons.id };
+  };
+  c['cards.offer'] = async ({ consoleId }) => {
+    const cons = core.findConsole(consoleId);
+    if (!cons || cons.platform !== 'capture') core.fail('not_found', 'Unknown console');
+    await core.sleep(350);
+    return cardOffer(core.findConsole(consoleId), core.state.stream.consoleId === consoleId && core.state.stream.phase !== 'idle');
   };
 
   c['consoles.remove'] = ({ id }) => {

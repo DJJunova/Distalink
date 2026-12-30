@@ -260,6 +260,9 @@ void App::RegisterCommands()
 		{ "xbox.loginCancel", &App::CmdXboxLoginCancel },
 		{ "xbox.logout", &App::CmdXboxLogout },
 		{ "xbox.refresh", &App::CmdXboxRefresh },
+		{ "cards.list", &App::CmdCardsList },
+		{ "cards.add", &App::CmdCardsAdd },
+		{ "cards.offer", &App::CmdCardsOffer },
 		{ "games.link", &App::CmdGamesLink },
 	};
 	if(StartTraceOn())
@@ -307,7 +310,7 @@ void App::CmdAppReady(int64_t id, const json &)
 		// per start.
 		if(psn_.SignedIn() && psn_.HasAccountId() && !AutomatedRun()
 				&& std::any_of(consoles_.All().begin(), consoles_.All().end(),
-						[](const ConsoleEntry &console) { return console.registered && !console.xbox && console.psnDeviceUid.empty(); }))
+						[](const ConsoleEntry &console) { return console.registered && console.OnNetwork() && console.psnDeviceUid.empty(); }))
 			LinkPsnDevices();
 	}
 }

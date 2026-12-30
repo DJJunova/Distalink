@@ -28,7 +28,7 @@
 
 ![The Distalink home screen: the last picture of the game, and one button to be back in it](docs/images/home.jpg)
 
-Distalink streams your PlayStation 5, PlayStation 4 or Xbox (One, Series X|S) to a Windows PC: a PlayStation over your local network with the Remote Play protocol of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng), an Xbox at home or away through Microsoft's servers, over WebRTC. It is built for large, high-refresh-rate displays: the picture is decoded on the graphics card, enlarged to 4K with the best method your PC offers, and shown with as little delay as possible.
+Distalink streams your PlayStation 5, PlayStation 4 or Xbox (One, Series X|S) to a Windows PC: a PlayStation over your local network with the Remote Play protocol of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng), an Xbox at home or away through Microsoft's servers, over WebRTC. Any other console, or these in their native picture, comes in by HDMI through a capture card. It is built for large, high-refresh-rate displays: the picture is decoded on the graphics card, enlarged to 4K with the best method your PC offers, and shown with as little delay as possible.
 
 Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps your settings, paired consoles and PlayStation Network sign-in.
 
@@ -36,6 +36,7 @@ Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps yo
 
 - **Finds and wakes your PlayStation** on the local network, or adds it by address; playing away from home through PSN is in too, but PlayStation Network has refused some sessions (HTTP 403 on its notification connection), for a reason not found yet.
 - **Xbox too** (One, Series X|S), at home or away, through Microsoft's servers: sign in with a code on microsoft.com/link, your consoles are listed and woken from here, the picture (H.264, 1080p or 720p at 60 fps) goes through the same 4K upscaling and frame generation as a PS5's, with sound, controller and rumble. Checked end to end against a pretend console.
+- **Capture cards**: whatever is plugged into one (PS5, Switch, a retro console, a camera's HDMI output) is shown with its sound, up to native 4K at 60 fps, 1080p at 120 fps or HDR, depending on the card. USB cards and adapters go through Media Foundation, internal and older ones through DirectShow. The picture then takes the same way as a stream's: upscaling, frame generation, HUD, lookout, screenshots. Measured with a pretend 4K60 card on an RTX 5080 PC: 0.5 ms to read a picture, about 6 ms from its arrival to the display at 240 Hz, none lost.
 - **Up to 1080p at 60 frames per second**, H.264 or HEVC, HDR 10-bit included, bitrate up to 100 Mb/s, decoded on the GPU (D3D11VA), with a receive path hardened for high bitrates.
 - **4K upscaling**, one selector: RTX Video Super Resolution (driven by Distalink with four quality levels, or by the driver), **DLSS 4.5 / 4**, **AMD FSR** (FSR 4 on the Radeon cards that have it, FSR 3.1 elsewhere), **Intel XeSS**, Lanczos, bicubic. DLSS, FSR and XeSS are made for games; on a video stream Distalink enlarges the picture first, then hands it to them to steady it from one picture to the next (see [About 4K](#about-4k) for what that measures).
 - **Frame generation**, from x2 up to a new picture at every refresh of your display, computed by Distalink on the GPU from the stream's motion. Rebuilt in 0.8 the other way round: every refresh has its own instant of the game, and the picture of that instant is made for it. The motion is just as even with a game at 60, at 30 or irregular, with late or lost pictures, and on a 144 or 165 Hz display. Part of the usual delay is spared by carrying the motion of the last picture on for a few milliseconds; you choose how far (see [Frame generation](#frame-generation)). On GeForce RTX 40 series cards and later, NVIDIA Video Frame Generation can be the engine.
@@ -72,9 +73,15 @@ Download **`Distalink-…-Setup.exe`** from the [latest release](https://github.
 2. In Distalink, **Add a console > Link my Microsoft account** shows a code to enter on microsoft.com/link. The sign-in happens on Microsoft's own page: Distalink never sees your password.
 3. Your consoles appear in the list, with their state: click **Play**, or **Wake and play** for one in Sleep mode. Away from home, if the connection fails, forward ports 9002 and 3074 to the console on your router.
 
+**Any console, through a capture card**
+
+1. Plug the console's HDMI output into the card's input, and the card into the PC. On a PS5, turn off **Settings > System > HDMI > Enable HDCP**: the picture is black otherwise.
+2. In Distalink, **Add a console**: the card is listed, click **Add**. Close the programs that use it (OBS, the maker's application): a card serves one at a time.
+3. Click **Play**. The best format for playing is chosen (60 fps first, then the largest picture); 120 fps, HDR, the sound input and the colours are on the card's page, and in the menu over the game. The controller stays linked to the console: nothing goes back through a card.
+
 Later versions install themselves (see **Settings > Application**), with the components you chose.
 
-Requirements: 64-bit Windows 10 (1809 or later) or Windows 11, the Microsoft Edge WebView2 component (part of Windows 11), and a PS5 or PS4 with Remote Play enabled, or an Xbox One or Series X|S with remote features enabled and its Microsoft account. A graphics card that decodes HEVC is recommended; RTX Video Super Resolution and DLSS need an NVIDIA RTX card, FSR and XeSS a graphics card with Direct3D 12 (any make).
+Requirements: 64-bit Windows 10 (1809 or later) or Windows 11, the Microsoft Edge WebView2 component (part of Windows 11), and a PS5 or PS4 with Remote Play enabled, or an Xbox One or Series X|S with remote features enabled and its Microsoft account, or any console with an HDMI output and a capture card. A graphics card that decodes HEVC is recommended; RTX Video Super Resolution and DLSS need an NVIDIA RTX card, FSR and XeSS a graphics card with Direct3D 12 (any make).
 
 ## The interface
 
@@ -101,7 +108,7 @@ After a game, NVIDIA's libraries are given back three seconds later: the program
 
 ## About 4K
 
-Neither a PlayStation nor an Xbox sends more than 1080p over remote play, whatever the application. Distalink asks for 1080p at the highest bitrate and enlarges it on your PC; it always shows the resolution it really receives.
+Neither a PlayStation nor an Xbox sends more than 1080p over remote play, whatever the application. Distalink asks for 1080p at the highest bitrate and enlarges it on your PC; it always shows the resolution it really receives. A capture card has no such limit: it brings the console's own HDMI picture, in 4K if the card can pass it to the PC.
 
 DLSS, FSR and XeSS are made for games: they assemble pictures a game shifts by a fraction of a pixel every time, with their exact motion and depth. A video stream has none of that, so Distalink enlarges the picture first (RTX Video Super Resolution when it is there, the Lanczos filter otherwise), then hands it to the chosen technology at its own size, to steady it from one picture to the next. Since 0.8.4 what it gives back is held to the picture of the moment: no colour strays from those that picture has at the same place, and what moves gets back the detail it lost. Measured on a game-like test scene whose exact picture is known at every instant (960 x 540, HEVC at 8 Mb/s, enlarged to 1080p; RTX 5080, DLSS 4.5, FSR 3.1.6, XeSS 2.0.2):
 

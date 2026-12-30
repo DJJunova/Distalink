@@ -12,6 +12,8 @@
 #include "app/Updater.h"
 #include "app/VfgKit.h"
 #include "audio/AudioOutput.h"
+#include "capture/CaptureDevices.h"
+#include "capture/CaptureSession.h"
 #include "input/InputHub.h"
 #include "render/D3DDevice.h"
 #include "render/Renderer.h"
@@ -25,6 +27,10 @@
 #include "util/Worker.h"
 #include "xbox/XboxAccount.h"
 #include "xbox/XboxSession.h"
+
+#include <windows.h>
+
+#include <cfgmgr32.h>
 
 #include <atomic>
 #include <filesystem>
@@ -277,6 +283,9 @@ private:
 	void CmdXboxLoginCancel(int64_t id, const json &args);
 	void CmdXboxLogout(int64_t id, const json &args);
 	void CmdXboxRefresh(int64_t id, const json &args);
+	void CmdCardsList(int64_t id, const json &args);
+	void CmdCardsAdd(int64_t id, const json &args);
+	void CmdCardsOffer(int64_t id, const json &args);
 	void CmdGamesLink(int64_t id, const json &args);
 	void CmdSceneShow(int64_t id, const json &args);
 	void CmdSceneChoose(int64_t id, const json &args);
@@ -333,6 +342,8 @@ private:
 	bool StartStream(const std::string &consoleId, const std::string &profileId, const std::string &via, std::string &errorCode,
 			std::string &errorMessage);
 	void LaunchStream(StreamRequest request);
+	/// A session other than this one is under way.
+	bool AnotherSession(const RemoteSession *wanted) const;
 	void OnStreamChanged();
 	void OnStreamUnstable();
 	void UpdateInputRouting();
@@ -382,6 +393,17 @@ private:
 	void OnXboxTick(int64_t now);
 	void WakeXbox(const ConsoleEntry &console);
 	bool StartXboxStream(const ConsoleEntry &console, const StreamProfile &profile, std::string &errorCode, std::string &errorMessage);
+
+	// ---- capture cards (AppCapture.cpp)
+	void InitCards();
+	void WatchCards();
+	void StopCards();
+	void OnCardTick(int64_t now);
+	void RefreshCards(std::function<void()> then = {});
+	void ApplyCards();
+	bool StartCard(const ConsoleEntry &console, std::string &errorCode, std::string &errorMessage);
+	void OnCardOpened(const std::string &consoleId, const std::vector<CaptureFormat> &offered, bool soundWithPictures, const CaptureFormat &chosen);
+	bool PatchCard(int64_t id, ConsoleEntry &console, const json &patch);
 
 	// ---- what is behind the interface (AppScene.cpp)
 	struct ScenePicture
@@ -462,9 +484,24 @@ private:
 	AudioOutput audio_;
 	std::unique_ptr<StreamSession> psSession_;
 	std::unique_ptr<XboxSession> xboxSession_;
-	/// The session the application drives: the PlayStation one, or the Xbox one
-	/// from the moment a stream to an Xbox is asked for.
+	std::unique_ptr<CaptureSession> cardSession_;
+	/// The session the application drives: the PlayStation one, or the Xbox one or
+	/// the capture card's from the moment one of these is asked for.
 	RemoteSession *stream_ = nullptr;
+
+	// Capture cards: those plugged in when last looked at, and what each added one offers.
+	std::vector<CaptureDevice> cards_;
+	struct CardOffer
+	{
+		std::vector<CaptureFormat> formats;
+		std::string running;
+		bool soundWithPictures = false;
+	};
+	std::unordered_map<std::string, CardOffer> cardOffers_;
+	HCMNOTIFICATION cardNotices_[2] = {};
+	int64_t cardsDueMs_ = 0;
+	/// The pace the renderer was last told: a card only says its own once it is open.
+	int streamFpsGiven_ = 0;
 
 	// Xbox: the Microsoft account, its sign-in in progress, its consoles' list.
 	XboxAccount xbox_;
