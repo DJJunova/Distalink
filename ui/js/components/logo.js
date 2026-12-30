@@ -1,23 +1,12 @@
-// The Distalink mark: a controller with two arcs above it (the remote link).
-// Same geometry as the application icon (tools/make_icon.py), on a 256 unit grid.
-// It is drawn in the current text colour; the cross and the two buttons take the
-// colour of the tile behind them (.brand-mark paints that tile with --accent), so
-// the mark follows the accent chosen in Appearance.
+// The Distalink mark: a controller with two arcs above it (the remote link). Same geometry as
+// the application icon (tools/make_icon.py), on a 256 unit grid, drawn in the text's colour with
+// the cross and the two buttons cut out of it.
 import { html } from '../lib/preact.js';
 
-/** small: heavier details, for sizes around 30 px where thin shapes would vanish. */
-export function LogoGlyph({ small = false }) {
-  const stroke = small ? 22 : 14;
-  const bar = small ? 18 : 12;
-  const len = small ? 44 : 36;
-  const dot = small ? 13 : 9;
-  return html`<svg class="brand-glyph" viewBox="0 0 256 256" aria-hidden="true">
-    <path d="M84 76 A62 62 0 0 1 172 76" fill="none" stroke="currentColor" stroke-opacity="0.55" stroke-width=${stroke} stroke-linecap="round" />
-    <path d="M104 96 A34 34 0 0 1 152 96" fill="none" stroke="currentColor" stroke-width=${stroke} stroke-linecap="round" />
-    <rect x="52" y="124" width="152" height="76" rx="38" fill="currentColor" />
-    <rect x=${96 - len / 2} y=${162 - bar / 2} width=${len} height=${bar} rx=${bar / 2} fill="var(--accent)" />
-    <rect x=${96 - bar / 2} y=${162 - len / 2} width=${bar} height=${len} rx=${bar / 2} fill="var(--accent)" />
-    <circle cx="158" cy="172" r=${dot} fill="var(--accent)" />
-    <circle cx="178" cy="152" r=${dot} fill="var(--accent)" />
+export function LogoGlyph() {
+  return html`<svg viewBox="0 0 256 256" aria-hidden="true">
+    <path d="M84 76 A62 62 0 0 1 172 76" fill="none" stroke="currentColor" stroke-opacity="0.6" stroke-width="16" stroke-linecap="round" />
+    <path d="M104 96 A34 34 0 0 1 152 96" fill="none" stroke="currentColor" stroke-width="16" stroke-linecap="round" />
+    <path fill="currentColor" fill-rule="evenodd" d="M90 124h76a38 38 0 0 1 0 76H90a38 38 0 0 1 0-76zM89.500 142a6.500 6.500 0 0 1 13 0v13.500H116a6.500 6.500 0 0 1 0 13h-13.500V182a6.500 6.500 0 0 1-13 0v-13.500H76a6.500 6.500 0 0 1 0-13h13.500zM158 162a10 10 0 1 0 0 20a10 10 0 1 0 0-20zM178 142a10 10 0 1 0 0 20a10 10 0 1 0 0-20z" />
   </svg>`;
 }

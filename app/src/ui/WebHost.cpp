@@ -69,8 +69,11 @@ bool WebHost::Create(HWND parent, const Options &options, std::function<void(boo
 	SetEnvironmentVariableW(L"WEBVIEW2_DEFAULT_BACKGROUND_COLOR", L"00000000");
 
 	auto environmentOptions = Microsoft::WRL::Make<CoreWebView2EnvironmentOptions>();
-	// The interface is local and trusted; these features only add background work.
-	std::wstring arguments = L"--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI,OverscrollHistoryNavigation";
+	// The interface is local and trusted; the first four features only add background work.
+	// SkiaGraphite is the newer of the browser's two ways to draw a page. For this one it
+	// makes no picture sooner and takes far more: measured on the settings, 442 MB reserved
+	// and 265 MB of video memory with it, 289 and 123 with the other.
+	std::wstring arguments = L"--disable-features=msSmartScreenProtection,msWebOOUI,msPdfOOUI,OverscrollHistoryNavigation,SkiaGraphite";
 	if(options_.renderWhenCovered)
 		arguments += L",CalculateNativeWinOcclusion";
 	arguments += L" --disable-background-networking --no-first-run";
@@ -322,6 +325,14 @@ void WebHost::SetVisible(bool visible)
 {
 	if(controller_)
 		controller_->put_IsVisible(visible ? TRUE : FALSE);
+}
+
+void WebHost::SetMemoryLow(bool low)
+{
+	if(!webview_)
+		return;
+	if(auto webview19 = webview_.try_query<ICoreWebView2_19>())
+		webview19->put_MemoryUsageTargetLevel(low ? COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW : COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
 }
 
 void WebHost::Focus()

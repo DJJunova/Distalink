@@ -24,19 +24,8 @@ export async function loadSchema() {
   return schema;
 }
 
-export const getSchema = () => schema;
 export const getSections = () => (schema ? schema.sections : []);
-/** A section by its id, or by an id it used to have (`aliases`: sections merged since). */
-export const findSection = (id) => getSections().find((s) => s.id === id || (Array.isArray(s.aliases) && s.aliases.includes(id))) || null;
 export const getItem = (key) => (byKey.has(key) ? byKey.get(key).item : null);
-export const getItemContext = (key) => byKey.get(key) || null;
-/** The sections the settings screen lists: a section with a `page` lives on that screen. */
-export const settingsSections = () => getSections().filter((s) => !s.page);
-/** Where a setting is shown: { item, section, group, page } ("settings" or the screen of its section). */
-export function homeOf(key) {
-  const ctx = byKey.get(key);
-  return ctx ? { ...ctx, page: ctx.section.page || 'settings' } : null;
-}
 export const defaultOf = (key) => (byKey.has(key) ? byKey.get(key).item.default : undefined);
 export const isProfileItem = (item) => item.scope === 'profile';
 
@@ -63,11 +52,6 @@ export function sectionsForScope(scope) {
     if (groups.length) out.push({ ...section, groups });
   }
   return out;
-}
-
-/** true when every item of the section lives in profiles. */
-export function isProfileOnlySection(section) {
-  return section.groups.every((g) => g.items.every(isProfileItem));
 }
 
 /** Reads a capability path such as "gpu.vsrDriver" in AppState.system. */
@@ -206,15 +190,6 @@ export function formatValue(item, value) {
     default:
       return String(value);
   }
-}
-
-/** Text used by the search box for one item. */
-export function searchText(item, system) {
-  const parts = [item.key, item.label && item.label.fr, item.label && item.label.en, item.help && item.help.fr, item.help && item.help.en];
-  if (item.options) for (const o of item.options) {
-    if (o.status !== 'soon' && !missingCapability(system, o.needs)) parts.push(o.label && o.label.fr, o.label && o.label.en);
-  }
-  return parts.filter(Boolean).join(' ');
 }
 
 /** Lower-case, accent-free form for matching. */

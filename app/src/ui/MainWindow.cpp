@@ -245,6 +245,20 @@ void MainWindow::RaiseResizeHandle()
 		SetWindowPos(resizeHandle_, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
+void MainWindow::HidePointer(bool hide)
+{
+	if(pointerHidden_ == hide)
+		return;
+	pointerHidden_ = hide;
+	// (Windows only asks again when it moves)
+	POINT at{};
+	if(hwnd_ && GetCursorPos(&at) && WindowFromPoint(at) == hwnd_)
+	{
+		pointer_ = at;
+		SetCursor(hide ? nullptr : LoadCursorW(nullptr, IDC_ARROW));
+	}
+}
+
 void MainWindow::SetSquareCorners(bool square)
 {
 	if(!hwnd_)
@@ -442,6 +456,31 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 		case kTaskMessage:
 			MainThread::Drain();
 			return 0;
+
+		case WM_MOUSEMOVE:
+		{
+			// (Windows also says so when a window comes or goes under a pointer that stays still)
+			POINT at{};
+			GetCursorPos(&at);
+			if(at.x == pointer_.x && at.y == pointer_.y)
+				break;
+			pointer_ = at;
+			if(events_.onPointer)
+				events_.onPointer();
+			break;
+		}
+		case WM_LBUTTONDOWN:
+		case WM_RBUTTONDOWN:
+			if(events_.onPointer)
+				events_.onPointer();
+			break;
+		case WM_SETCURSOR:
+			if(pointerHidden_ && LOWORD(lParam) == HTCLIENT)
+			{
+				SetCursor(nullptr);
+				return TRUE;
+			}
+			break;
 
 		case kNotifyMessage:
 			// (version 4 of the notification icon: the event is the low word)

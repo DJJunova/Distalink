@@ -1,32 +1,19 @@
 // Pairing wizard: PSN identity -> 8 digit code shown by the console -> key exchange.
 // Driven by `consoles.register` and the "regist.state" events; can be cancelled at any time.
-import { html, cx, useState, useEffect, useRef } from '../lib/preact.js';
+import { html, useState, useEffect, useRef } from '../lib/preact.js';
 import { on } from '../bridge.js';
 import { useApp, useStreamerMode } from '../store.js';
 import { t, typo, has } from '../lib/i18n.js';
 import { run, startStream } from '../lib/actions.js';
 import { href, navigate } from '../lib/router.js';
-import { PageHeader, Button, ButtonLink, Notice, Spinner, EmptyState } from '../components/ui.js';
+import { mask } from '../lib/domain.js';
+import { showScene } from '../lib/scene.js';
+import { usePad, useFirstFocus } from '../lib/nav.js';
+import { Button, Notice, Spinner, EmptyState } from '../components/ui.js';
 import { Icon } from '../components/icon.js';
 import { CodeInput } from '../components/form.js';
-import { ConsoleAvatar } from '../components/console-avatar.js';
-import { psnLogin } from '../components/status.js';
-import { mask } from '../lib/domain.js';
-
-const STEP_IDS = ['account', 'code', 'link'];
-
-function Stepper({ current, skipAccount }) {
-  const steps = skipAccount ? STEP_IDS.slice(1) : STEP_IDS;
-  const index = current === 'done' ? steps.length : steps.indexOf(current);
-  return html`<ol class="stepper" aria-label=${t('pair.steps')}>
-    ${steps.map(
-      (id, i) => html`<li key=${id} data-state=${i < index ? 'done' : i === index ? 'current' : 'todo'} aria-current=${i === index ? 'step' : null}>
-        <span class="stepper-num">${i < index ? html`<${Icon} name="check" size=${14} />` : i + 1}</span>
-        <span>${t(`pair.step.${id}`)}</span>
-      </li>`,
-    )}
-  </ol>`;
-}
+import { Digits } from '../components/digits.js';
+import { psnLogin } from '../components/accounts.js';
 
 function AccountStep({ psn }) {
   const [busy, setBusy] = useState(false);
@@ -53,13 +40,9 @@ function AccountStep({ psn }) {
     if (!res.ok) setError(res.error.code === 'not_implemented' ? t('common.soonNotice') : t('pair.account.invalid'));
   };
 
-  return html`<div class="stack stack--loose">
-    <div>
-      <h2 class="wizard-title display">${t('pair.account.title')}</h2>
-      <p class="muted pretty">${t('pair.account.text')}</p>
-    </div>
-    <div class="row row--wrap">
-      <${Button} variant="primary" size="lg" icon="globe" busy=${busy} onClick=${login}>${t('psn.login')}<//>
+  return html`<div><h2 class="display">${t('pair.account.title')}</h2><p class="flow-text">${t('pair.account.text')}</p></div>
+    <div class="flow-end">
+      <${Button} variant="primary" size="lg" icon="globe" data-first="true" busy=${busy} onClick=${login}>${t('psn.login')}<//>
       ${psn.hasAccountId ? null : html`<${Button} variant="ghost" size="lg" aria-expanded=${manual ? 'true' : 'false'} onClick=${() => setManual(!manual)}>${t('pair.account.manualToggle')}<//>`}
     </div>
     ${busy ? html`<${Notice} icon="external">${t('pair.account.window')}<//>` : null}
@@ -71,7 +54,6 @@ function AccountStep({ psn }) {
               id="pair-account"
               class="input mono"
               type="text"
-              style="max-width:32rem"
               placeholder="AbCdEfGhIjk="
               maxlength="16"
               autocomplete="off"
@@ -89,8 +71,7 @@ function AccountStep({ psn }) {
           </div>
           <div><${Button} type="submit" variant="solid" busy=${saving}>${t('pair.account.manualSave')}<//></div>
         </form>`
-      : null}
-  </div>`;
+      : null}`;
 }
 
 function CodeStep({ cons, code, setCode, consolePin, setConsolePin, onSubmit, note }) {
@@ -106,19 +87,17 @@ function CodeStep({ cons, code, setCode, consolePin, setConsolePin, onSubmit, no
       if (ready) onSubmit();
     }}
   >
-    <div>
-      <h2 class="wizard-title display">${t('pair.code.title')}</h2>
-      <p class="muted pretty">${t('pair.code.text', { name: cons.name })}</p>
-    </div>
+    <div><h2 class="display">${t('pair.code.title')}</h2><p class="flow-text">${t('pair.code.text', { name: cons.name })}</p></div>
     ${off ? html`<${Notice} tone="warn" title=${t('pair.code.offTitle')}>${t('pair.code.offText')}<//>` : null}
-    <ol class="wizard-steps">
+    <ol class="steps">
       <li>${t(ps4 ? 'pair.code.ps4.step1' : 'pair.code.step1')}</li>
       <li>${t(ps4 ? 'pair.code.ps4.step2' : 'pair.code.step2')}</li>
       <li>${t('pair.code.step3')}</li>
     </ol>
     <div class="field">
       <span class="field-label">${t('pair.code.label')}</span>
-      <${CodeInput} length=${8} group=${4} value=${code} onChange=${setCode} label=${t('pair.code.label')} autoFocus large />
+      <${CodeInput} length=${8} group=${4} value=${code} onChange=${setCode} label=${t('pair.code.label')} autoFocus />
+      <${Digits} length=${8} value=${code} onChange=${setCode} />
       <p class="field-help">${t('pair.code.help')}</p>
       ${note ? html`<p class="field-error" role="status">${note}</p>` : null}
     </div>
@@ -128,10 +107,8 @@ function CodeStep({ cons, code, setCode, consolePin, setConsolePin, onSubmit, no
           <${CodeInput} length=${4} value=${consolePin} onChange=${setConsolePin} label=${t('pair.code.consolePin')} />
           <p class="field-help">${t('pair.code.consolePinHelp')}</p>
         </div>`
-      : html`<div><button type="button" class="link small" onClick=${() => setMore(true)}>${t('pair.code.consolePinToggle')}</button></div>`}
-    <div class="row row--wrap">
-      <${Button} variant="primary" size="lg" type="submit" icon="link" disabled=${!ready}>${t('action.pair')}<//>
-    </div>
+      : html`<div><button type="button" class="link" onClick=${() => setMore(true)}>${t('pair.code.consolePinToggle')}</button></div>`}
+    <div class="flow-end"><${Button} variant="primary" size="lg" type="submit" icon="link" disabled=${!ready}>${t('action.pair')}<//></div>
   </form>`;
 }
 
@@ -139,7 +116,7 @@ function CodeStep({ cons, code, setCode, consolePin, setConsolePin, onSubmit, no
  * The wizard itself, reusable (also embedded in the first-run flow).
  * onDone(consoleId) after success, onCancel() when the user leaves.
  */
-export function PairingFlow({ consoleId, onDone, onCancel, doneLabel }) {
+export function PairingFlow({ consoleId, onDone, onCancel }) {
   const [consoles, psn] = useApp((s) => [s.consoles, s.psn]);
   const hide = useStreamerMode();
   // A console added by its address is known by that address until it answers or is paired:
@@ -160,7 +137,6 @@ export function PairingFlow({ consoleId, onDone, onCancel, doneLabel }) {
   const [consolePin, setConsolePin] = useState('');
   const [message, setMessage] = useState('');
   const [note, setNote] = useState('');
-  const startedWithAccount = useRef(psn.hasAccountId);
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
 
@@ -196,9 +172,9 @@ export function PairingFlow({ consoleId, onDone, onCancel, doneLabel }) {
   );
 
   if (!cons) {
-    return html`<div class="tile"><${EmptyState} icon="console" title=${t('pair.missing.title')} text=${t('pair.missing.text')}>
-      <${Button} variant="primary" onClick=${onCancel}>${t('nav.consoles')}<//>
-    <//></div>`;
+    return html`<${EmptyState} icon="console" title=${t('pair.missing.title')} text=${t('pair.missing.text')}>
+      <${Button} variant="primary" onClick=${onCancel}>${t('common.back')}<//>
+    <//>`;
   }
 
   const submit = async () => {
@@ -221,71 +197,36 @@ export function PairingFlow({ consoleId, onDone, onCancel, doneLabel }) {
     }
   };
 
-  const step = !psn.hasAccountId ? 'account' : phase === 'form' ? 'code' : phase === 'success' ? 'done' : 'link';
-
   let body;
-  if (step === 'account') {
-    body = html`<${AccountStep} psn=${psn} />`;
-  } else if (phase === 'form') {
-    body = html`<${CodeStep} cons=${cons} code=${code} setCode=${setCode} consolePin=${consolePin} setConsolePin=${setConsolePin} onSubmit=${submit} note=${note} />`;
-  } else if (phase === 'running') {
-    body = html`<div class="wizard-state" role="status">
-      <${Spinner} large />
-      <h2 class="wizard-title display">${t('pair.running.title')}</h2>
-      <p class="muted pretty">${message || t('pair.running.text')}</p>
-      <${Button} onClick=${() => run('consoles.registerCancel')}>${t('common.cancel')}<//>
-    </div>`;
+  if (!psn.hasAccountId) body = html`<${AccountStep} psn=${psn} />`;
+  else if (phase === 'form') body = html`<${CodeStep} cons=${cons} code=${code} setCode=${setCode} consolePin=${consolePin} setConsolePin=${setConsolePin} onSubmit=${submit} note=${note} />`;
+  else if (phase === 'running') {
+    body = html`<div role="status"><h2 class="display">${t('pair.running.title')}</h2><p class="flow-text">${message || t('pair.running.text')}</p></div>
+      <div class="flow-end"><${Spinner} /><${Button} data-first="true" onClick=${() => run('consoles.registerCancel')}>${t('common.cancel')}<//></div>`;
   } else if (phase === 'success') {
-    body = html`<div class="wizard-state" role="status">
-      <span class="wizard-icon wizard-icon--ok"><${Icon} name="check" size=${30} /></span>
-      <h2 class="wizard-title display">${t('pair.success.title', { name: cons.name })}</h2>
-      <p class="muted pretty">${t('pair.success.text')}</p>
-      <div class="row row--wrap" style="justify-content:center">
-        <${Button} variant="primary" size="lg" icon="play" onClick=${() => { startStream(cons.id, cons.status === 'standby' ? { wake: true } : undefined); onDone(cons.id); }}>
-          ${cons.status === 'standby' ? t('action.wakeAndPlay') : t('action.connect')}
-        <//>
-        <${Button} size="lg" onClick=${() => onDone(cons.id)}>${doneLabel || t('common.done')}<//>
-      </div>
-    </div>`;
+    const asleep = cons.status === 'standby';
+    body = html`<div role="status"><h2 class="display">${t('pair.success.title', { name: cons.name })}</h2><p class="flow-text">${t('pair.success.text')}</p></div>
+      <div class="flow-end">
+        <${Button} variant="primary" size="lg" icon="play" data-first="true" autofocus onClick=${() => { startStream(cons.id, asleep ? { wake: true } : undefined); onDone(cons.id); }}>${asleep ? t('action.wakeAndPlay') : t('play.go')}<//>
+        <${Button} size="lg" onClick=${() => onDone(cons.id)}>${t('pair.later')}<//>
+      </div>`;
   } else {
-    body = html`<div class="wizard-state">
-      <span class="wizard-icon wizard-icon--bad"><${Icon} name="close" size=${30} /></span>
-      <h2 class="wizard-title display">${t('pair.failed.title')}</h2>
-      <p class="pretty" role="alert">${message}</p>
-      <div class="row row--wrap" style="justify-content:center">
-        <${Button}
-          variant="primary"
-          size="lg"
-          icon="refresh"
-          onClick=${() => {
-            setCode('');
-            setPhase('form');
-          }}
-        >${t('pair.failed.retry')}<//>
+    body = html`<div><h2 class="display">${t('pair.failed.title')}</h2><p class="flow-text" role="alert">${message}</p></div>
+      <div class="flow-end">
+        <${Button} variant="primary" size="lg" icon="refresh" data-first="true" autofocus onClick=${() => { setCode(''); setPhase('form'); }}>${t('pair.failed.retry')}<//>
         <${Button} size="lg" onClick=${onCancel}>${t('common.cancel')}<//>
-      </div>
-    </div>`;
+      </div>`;
   }
-
-  return html`<div class="wizard">
-    <div class="wizard-head">
-      <${ConsoleAvatar} console=${cons} large />
-      <div class="grow">
-        <p class="strong">${cons.name}</p>
-        <p class="muted small">${cons.model}${cons.host ? ` · ${mask(cons.host, hide)}` : ''}</p>
-      </div>
-      <${Stepper} current=${step} skipAccount=${startedWithAccount.current} />
-    </div>
-    <section class=${cx('tile', 'wizard-body')}>${body}</section>
-  </div>`;
+  return html`<div class="row"><span class="r-icon"><${Icon} name="console" size=${24} /></span><div class="grow"><p class="strong">${cons.name}</p><p class="muted small">${[cons.model, mask(cons.host, hide)].filter(Boolean).join(' · ')}</p></div>
+      ${phase === 'form' ? html`<${Button} variant="ghost" onClick=${onCancel}>${t('pair.leave')}<//>` : null}</div>
+    <div class="flow-part" key=${psn.hasAccountId ? phase : 'account'}>${body}</div>`;
 }
 
 export function Pairing({ route }) {
-  const back = () => navigate(href('consoles'));
-  return html`<div class="page page--form">
-    <${PageHeader} title=${t('pair.title')} subtitle=${t('pair.subtitle')} back=${href('consoles')}>
-      <${ButtonLink} variant="ghost" href=${href('consoles')}>${t('pair.leave')}<//>
-    <//>
-    <${PairingFlow} consoleId=${route.parts[1]} onDone=${back} onCancel=${back} />
-  </div>`;
+  const root = useRef(null);
+  const leave = () => navigate(href('home'));
+  useEffect(() => showScene(route.parts[1] || '', 'flow'), []);
+  useFirstFocus('pair', root);
+  usePad('back', leave);
+  return html`<main class="flow" ref=${root}><div class="flow-box"><${PairingFlow} consoleId=${route.parts[1]} onDone=${leave} onCancel=${leave} /></div></main>`;
 }

@@ -4,6 +4,7 @@
 #include "render/D3DDevice.h"
 #include "render/PassTimer.h"
 #include "render/RenderTools.h"
+#include "shaders/backdrop.h"
 #include "shaders/video.h"
 #include "util/Log.h"
 #include "util/Strings.h"
@@ -326,11 +327,14 @@ bool Renderer::Start(HWND window, D3DDevice *device, std::wstring rtxDataDir)
 	window_ = window;
 	device_ = device;
 	rtxDataDir_ = std::move(rtxDataDir);
-	rtxPending_ = device_->Info().Nvidia() && RtxVideo::ModuleInstalled() && !rtxDataDir_.empty();
+	rtxThere_ = device_->Info().Nvidia() && RtxVideo::ModuleInstalled() && !rtxDataDir_.empty();
+	rtxPending_ = rtxThere_.load();
 	rtxRequested_ = false;
+	rtxLoaded_ = false;
 	// (FSR and XeSS run on any graphics card: nothing here depends on its maker)
 	upscalersPending_ = Upscalers::ModuleInstalled();
 	upscalersRequested_ = false;
+	streamEndedUs_ = idleDrawnUs_ = 0;
 	deviceLost_ = false;
 	// Started again after a device loss, it begins like a new one: nothing decided
 	// for the stream that was on screen still holds (the accurate timer among them,
@@ -498,12 +502,15 @@ void Renderer::SetConfig(const RenderConfig &config)
 		SetEvent(wakeEvent_);
 }
 
-void Renderer::SetStreaming(bool streaming)
+void Renderer::SetStreaming(bool streaming, bool still)
 {
-	streaming_ = streaming;
 	if(streaming)
-		RequestStreamGraphics();
-	else
+	{
+		still_ = still; // (kept when it ends: what is left behind depends on what it was)
+		RequestStreamGraphics(); // (before the stream is seen: its first picture waits for it)
+	}
+	streaming_ = streaming;
+	if(!streaming)
 		ClearQueue();
 	{
 		std::lock_guard lock(stateMutex_);
@@ -666,10 +673,25 @@ void Renderer::RequestRtxCapabilities()
 		SetEvent(wakeEvent_);
 }
 
-// Return true when this stream needs optional technologies that have not been looked for yet.
+bool Renderer::GetKnownGraphics(KnownGraphics &known) const
+{
+	if(rtxPending_ || upscalersPending_)
+		return false;
+	known.vsr = vsrSdkAvailable_;
+	known.hdr = rtxHdrAvailable_;
+	known.dlss = dlssAvailable_;
+	known.fsr = fsrAvailable_;
+	known.xess = xessAvailable_;
+	std::lock_guard lock(stateMutex_);
+	known.fsrName = fsrName_;
+	known.xessName = xessName_;
+	return true;
+}
+
+// Return true when this stream needs optional technologies that have not been loaded yet.
 bool Renderer::RequestStreamGraphics()
 {
-	if(!rtxPending_ && !upscalersPending_)
+	if((!rtxThere_ || rtxLoaded_) && !upscalersPending_)
 		return false;
 	bool module, nvidia;
 	{
@@ -677,13 +699,16 @@ bool Renderer::RequestStreamGraphics()
 		const auto method = RequestedUpscaler(config_);
 		module = method == "fsr" || method == "xess" || method == "d3d12copy";
 		// (FSR and XeSS follow an enlargement that may be RTX Video Super Resolution's)
-		nvidia = module || method == "auto" || method == "vsr_sdk" || method == "dlss"
-				|| (config_.rtxHdr && config_.hdrOutput != "off" && (config_.displayHdr || config_.forceHdr));
+		const bool vsr = method == "auto" || method == "vsr_sdk" || ((module || method == "dlss") && config_.enlargeBefore == "auto");
+		const bool hdr = config_.rtxHdr && config_.hdrOutput != "off" && (config_.displayHdr || config_.forceHdr);
+		// (what it is known not to do here is not loaded for)
+		nvidia = rtxPending_ ? vsr || hdr || method == "dlss" : (vsr && vsrSdkAvailable_) || (hdr && rtxHdrAvailable_) || (method == "dlss" && dlssAvailable_);
 	}
 	// The module of FSR and XeSS brings a second graphics device and two large
-	// libraries: only for a stream that uses one of them.
+	// libraries: only for a stream that uses one of them. (Once it is known what it can
+	// do, the picture that needs it starts it: see StartModule.)
 	bool waiting = false, asked = false;
-	if(nvidia && rtxPending_)
+	if(nvidia && rtxThere_ && !rtxLoaded_)
 	{
 		waiting = true;
 		asked = !rtxRequested_.exchange(true);
@@ -698,16 +723,108 @@ bool Renderer::RequestStreamGraphics()
 	return waiting;
 }
 
+/// Loads what was asked for. Loading NGX also loads the feature libraries: the home screen
+/// only needs the adapter and the display. Once for the settings that show what the card can
+/// do, and for each stream that uses them.
+void Renderer::LoadGraphics()
+{
+	const bool nvidia = rtxThere_ && !rtxLoaded_ && rtxRequested_;
+	const bool module = upscalersPending_ && upscalersRequested_;
+	if(deviceLost_ || (!nvidia && !module))
+		return;
+	// (it holds this thread for up to two seconds the first time: not in the middle of a change
+	// of what is behind the interface, nor before a still picture has been shown without it;
+	// once pictures come through, that change is not on screen any more, wherever it had got to)
+	if(!haveScaled_ && (BackdropMoving() || (stillShown_ && streaming_)))
+		return;
+	{
+		std::lock_guard d3d(device_->Lock());
+		if(nvidia)
+		{
+			if(rtx_.Init(device_->Device(), device_->Context(), rtxDataDir_))
+			{
+				rtxLoaded_ = true;
+				vsrSdkAvailable_ = rtx_.VsrAvailable();
+				dlssAvailable_ = rtx_.DlssAvailable();
+				rtxHdrAvailable_ = rtx_.HdrAvailable() && wideWritable_;
+			}
+			else
+			{
+				rtxThere_ = false; // (not asked again during this run)
+				vsrSdkAvailable_ = dlssAvailable_ = rtxHdrAvailable_ = false;
+			}
+			rtxPending_ = false;
+			rtxRequested_ = false;
+		}
+		if(module)
+		{
+			if(upscalers_.Init(device_->Device(), device_->Context()))
+			{
+				{
+					std::lock_guard lock(stateMutex_);
+					fsrName_ = upscalers_.Name(Upscalers::Fsr);
+					xessName_ = upscalers_.Name(Upscalers::Xess);
+				}
+				fsrAvailable_ = upscalers_.Available(Upscalers::Fsr);
+				xessAvailable_ = upscalers_.Available(Upscalers::Xess);
+				copyAvailable_ = upscalers_.Available(Upscalers::Copy);
+				// This was to know what the card can do. The module itself (a second
+				// graphics device and what the technologies hold: about 200 MB of memory
+				// and 150 MB of video memory, measured) is only kept while a stream uses
+				// FSR or XeSS: see RunModuleUpscaler. Starting it takes a tenth of a second.
+				upscalers_.Shutdown();
+			}
+			upscalersPending_ = false;
+		}
+	}
+	if(!streaming_)
+		streamEndedUs_ = NowUs(); // (loaded to be asked, or for a stream that may never come)
+	if(capabilitiesChanged_)
+		MainThread::Post(capabilitiesChanged_);
+}
+
+/// Without a stream, what only a stream needs goes back to the computer: what NVIDIA's libraries
+/// hold, then what the driver keeps at hand for the next pictures. After a stream enlarged by
+/// RTX Video Super Resolution, measured on an RTX 5080: 876 MB reserved, 192 of them in use, and
+/// 560 MB of video memory become 383, 106 and 156. A few seconds after the last picture, for a
+/// stream that starts again at once.
+void Renderer::GiveGraphicsBack()
+{
+	if(deviceLost_ || streaming_)
+		return;
+	const int64_t now = NowUs();
+	if(streamEndedUs_ != 0 && !graphicsHeld_ && now - streamEndedUs_ > 3000000 && !rtxRequested_)
+	{
+		streamEndedUs_ = 0;
+		if(rtxLoaded_)
+		{
+			std::lock_guard d3d(device_->Lock());
+			rtxLoaded_ = false;
+			rtx_.GiveBack();
+		}
+		idleDrawnUs_ = now - 2000000;
+	}
+	if(idleDrawnUs_ != 0 && now - idleDrawnUs_ > 1500000 && !BackdropMoving() && streamEndedUs_ == 0)
+	{
+		idleDrawnUs_ = 0;
+		std::lock_guard d3d(device_->Lock());
+		device_->Context()->ClearState();
+		device_->Context()->Flush();
+		if(const auto dxgi = wil::com_ptr<ID3D11Device>(device_->Device()).try_query<IDXGIDevice3>())
+			dxgi->Trim();
+	}
+}
+
 void Renderer::PrepareStreamVsr()
 {
 	// Once per stream, as soon as it is known whether NVIDIA's SDK is there: the
 	// stream may be what starts it, a turn after its own start (Xbox sessions say
 	// they stream before they connect), and the network then still loads before
 	// the first picture instead of holding it up.
-	if(!prepareVsr_ || rtxPending_ || deviceLost_)
+	if(!prepareVsr_ || (rtxRequested_ && !rtxLoaded_) || deviceLost_)
 		return;
 	prepareVsr_ = false;
-	if(!streaming_ || !vsrSdkAvailable_)
+	if(!streaming_ || !VsrReady())
 		return;
 	bool wanted;
 	{
@@ -740,7 +857,7 @@ void Renderer::ThreadMain()
 	// refuses a new one until then), and a new device can go too while it starts.
 	// So the start is tried again every second, and a device lost meanwhile goes
 	// back to the owner, which rebuilds everything once more.
-	const bool rtxWanted = rtxPending_;
+	const bool rtxWanted = rtxThere_;
 	const bool upscalersWanted = upscalersPending_;
 	bool ready = false;
 	for(int attempt = 0;; attempt++)
@@ -749,7 +866,7 @@ void Renderer::ThreadMain()
 			std::lock_guard d3d(device_->Lock());
 			if(!deviceLost_)
 				ready = (swapChain_ || CreateSwapChain()) && CreatePipeline();
-			rtxPending_ = ready && rtxWanted;
+			rtxThere_ = rtxPending_ = ready && rtxWanted;
 			upscalersPending_ = ready && upscalersWanted;
 			if(rtxPending_ || upscalersPending_)
 			{
@@ -763,9 +880,29 @@ void Renderer::ThreadMain()
 						&& (support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW) != 0;
 				if(!writable)
 				{
-					rtxPending_ = false;
+					rtxThere_ = rtxPending_ = false;
 					upscalersPending_ = false;
 					LogInfo("render", "This graphics card cannot be used with the upscalers of NVIDIA, AMD and Intel (no writable BGRA textures)");
+				}
+				else if(known_)
+				{
+					// (found out by an earlier run on this card with this driver: nothing is
+					// loaded for the settings to say it again)
+					if(rtxPending_.exchange(false))
+					{
+						vsrSdkAvailable_ = known_->vsr;
+						dlssAvailable_ = known_->dlss;
+						rtxHdrAvailable_ = known_->hdr && wideWritable_;
+					}
+					if(upscalersPending_.exchange(false))
+					{
+						fsrAvailable_ = known_->fsr;
+						xessAvailable_ = known_->xess;
+						copyAvailable_ = true;
+						std::lock_guard lock(stateMutex_);
+						fsrName_ = known_->fsrName;
+						xessName_ = known_->xessName;
+					}
 				}
 			}
 		}
@@ -807,11 +944,20 @@ void Renderer::ThreadMain()
 		}
 
 		const bool streamingNow = streaming_;
+		if(streamingNow && preparedForStream_ && stillShown_ != still_)
+		{
+			// (a stream took over from a still picture, or the other way round, without this
+			// thread seeing the moment between the two)
+			stillShown_ = still_;
+			ForgetKept();
+		}
 		if(streamingNow && !preparedForStream_)
 		{
 			// A stream is starting. Frame pacing relies on waits being accurate to
 			// the millisecond, whatever the rest of the application asked for.
 			preparedForStream_ = true;
+			stillShown_ = still_;
+			ForgetKept();
 			timerPeriodSet_ = timeBeginPeriod(1) == TIMERR_NOERROR;
 			KeepTimerResolution(true);
 			// Its figures start from nothing (not from the end of the stream before).
@@ -897,6 +1043,8 @@ void Renderer::ThreadMain()
 			std::lock_guard lock(queueMutex_);
 			waitMs = FrameWaitMsLocked();
 		}
+		if(BackdropMoving() && !(streamingNow && haveScaled_))
+			waitMs = 0; // (the picture behind the interface is on its way to another)
 		if(waitMs != 0)
 		{
 			WaitForWork(waitMs);
@@ -911,45 +1059,7 @@ void Renderer::ThreadMain()
 		}
 
 		ApplyPendingResize();
-		// Loading NGX also loads the feature libraries. The home screen only needs
-		// the adapter and display. Do this once for a graphics page or an AI stream.
-		// The same for the module of FSR and XeSS, on its own: see RequestStreamGraphics.
-		const bool probeNvidia = rtxPending_ && rtxRequested_;
-		const bool probeUpscalers = upscalersPending_ && upscalersRequested_;
-		if(!deviceLost_ && (probeNvidia || probeUpscalers))
-		{
-			{
-				std::lock_guard d3d(device_->Lock());
-				if(probeNvidia && rtx_.Init(device_->Device(), device_->Context(), rtxDataDir_))
-				{
-					vsrSdkAvailable_ = rtx_.VsrAvailable();
-					dlssAvailable_ = rtx_.DlssAvailable();
-					rtxHdrAvailable_ = rtx_.HdrAvailable() && wideWritable_;
-				}
-				if(probeUpscalers && upscalers_.Init(device_->Device(), device_->Context()))
-				{
-					{
-						std::lock_guard lock(stateMutex_);
-						fsrName_ = upscalers_.Name(Upscalers::Fsr);
-						xessName_ = upscalers_.Name(Upscalers::Xess);
-					}
-					fsrAvailable_ = upscalers_.Available(Upscalers::Fsr);
-					xessAvailable_ = upscalers_.Available(Upscalers::Xess);
-					copyAvailable_ = upscalers_.Available(Upscalers::Copy);
-					// This was to know what the card can do. The module itself (a second
-					// graphics device and what the technologies hold: about 200 MB of memory
-					// and 150 MB of video memory, measured) is only kept while a stream uses
-					// FSR or XeSS: see RunModuleUpscaler. Starting it takes a tenth of a second.
-					upscalers_.Shutdown();
-				}
-			}
-			if(probeNvidia)
-				rtxPending_ = false;
-			if(probeUpscalers)
-				upscalersPending_ = false;
-			if(capabilitiesChanged_)
-				MainThread::Post(capabilitiesChanged_);
-		}
+		LoadGraphics();
 		PrepareStreamVsr();
 
 		AVFrame *frame = streaming_ ? TakeDueFrame() : nullptr;
@@ -1032,6 +1142,12 @@ void Renderer::ThreadMain()
 			FailScreenshots();
 			if(preparedForStream_ || haveScaled_ || !vpInputViews_.empty() || dlssInUse_)
 			{
+				if(haveScaled_)
+				{
+					std::lock_guard d3d(device_->Lock());
+					LeavePicture(stillShown_);
+				}
+				ForgetKept();
 				preparedForStream_ = false;
 				prepareVsr_ = false;
 				if(timerPeriodSet_)
@@ -1062,6 +1178,7 @@ void Renderer::ThreadMain()
 				rtx_.ReleaseVsr();
 				lastMotionUs_ = 0;
 				rtx_.ReleaseHdr();
+				streamEndedUs_ = NowUs(); // (and NVIDIA's libraries in a moment: see GiveGraphicsBack)
 				rtxHdrFailed_ = false;
 				// The next stream may ask the display path again.
 				wideRefused_ = false;
@@ -1084,11 +1201,21 @@ void Renderer::ThreadMain()
 				std::lock_guard d3d(device_->Lock());
 				ReleaseNetworks();
 			}
-			if(redraw)
+			if(redraw || BackdropMoving())
+			{
 				DrawIdle();
+				idleDrawnUs_ = NowUs();
+			}
+			else
+				GiveGraphicsBack();
 		}
 		else
+		{
+			// (until the stream has a picture, what is behind the interface stays)
+			if(!haveScaled_ && (redraw || BackdropMoving()))
+				DrawIdle();
 			ExpireFigures(); // (no picture this turn: a stream that stalls shows as such)
+		}
 	}
 
 	StopReflex();
@@ -1107,7 +1234,10 @@ void Renderer::ThreadMain()
 		motion_.Release();
 		motion_.SetLight(false);
 		ReleaseSizeDependent();
+		ReleaseBackdrop();
+		ForgetKept();
 		rtx_.Shutdown();
+		rtxLoaded_ = false;
 		vsrSdkAvailable_ = false;
 		dlssAvailable_ = false;
 		rtxHdrAvailable_ = false;
@@ -1299,6 +1429,9 @@ bool Renderer::CreatePipeline()
 		{ video::PSShrink, std::addressof(psShrink_) },
 		{ video::PSHold, std::addressof(psHold_) },
 		{ video::PSStir, std::addressof(psStir_) },
+		{ backdrop::PSStill, std::addressof(psStill_) },
+		{ backdrop::PSSoft, std::addressof(psSoft_) },
+		{ backdrop::PSShade, std::addressof(psShade_) },
 	};
 	for(const auto &entry : shaders)
 	{
@@ -1407,6 +1540,9 @@ void Renderer::ReleasePipeline()
 	psShrink_.reset();
 	psHold_.reset();
 	psStir_.reset();
+	psStill_.reset();
+	psSoft_.reset();
+	psShade_.reset();
 	tableView_.reset();
 	tableHeld_.reset();
 	samplerLinear_.reset();
@@ -1477,6 +1613,8 @@ bool Renderer::DrawToWindow(const Target &picture)
 	}
 	windowPass_.params.extra[3] = static_cast<float>(shownPictures_ % 61);
 	DrawFinal(picture, windowPass_.compare ? rgb_.resource.get() : nullptr, target, backWidth_, backHeight_, windowPass_.params, &windowPass_.viewport);
+	if(stillShown_ && !outputHdr_)
+		DrawShade(target);
 	return true;
 }
 
@@ -1582,6 +1720,9 @@ void Renderer::DrawIdle()
 {
 	if(deviceLost_)
 		return;
+	// (one picture for each refresh while it changes: none waits for the display)
+	if(BackdropMoving())
+		TakeRoom(50);
 	float color[4];
 	int sdrWhiteNits;
 	{
@@ -1602,7 +1743,15 @@ void Renderer::DrawIdle()
 		auto *target = WindowTarget();
 		if(!target)
 			return;
-		device_->Context()->ClearRenderTargetView(target, color);
+		TakeBackdrop();
+		if((backdrop_.resource || BackdropMoving()) && !outputHdr_)
+			DrawStill(target);
+		else
+		{
+			device_->Context()->ClearRenderTargetView(target, color);
+			backdropFadeUs_ = 0;
+			backdropBefore_ = {};
+		}
 	}
 	Present();
 }
@@ -1612,7 +1761,8 @@ bool Renderer::Present(bool own, bool again)
 	bool vsync;
 	{
 		std::lock_guard lock(stateMutex_);
-		vsync = config_.vsync || fgLive_; // (see RefreshStep)
+		// (see RefreshStep; and what is behind the interface changes at the display's own pace)
+		vsync = config_.vsync || fgLive_ || !haveScaled_;
 	}
 	const bool tearing = !vsync && (swapChainFlags_ & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING) != 0;
 	// NVIDIA Reflex follows the stream's own pictures: the driver is told of the
@@ -3041,7 +3191,7 @@ std::string Renderer::EffectiveUpscaler(const RenderConfig &config, int sourceWi
 	const bool enlarging = outWidth > sourceWidth || outHeight > sourceHeight;
 	const bool withinVsrLimits = outWidth <= 3840 && outHeight <= 2160;
 	// (vsrUsable_, dlssUsable_: whether they can take this frame's kind of picture)
-	const bool sdk = vsrSdkAvailable_ && vsrUsable_ && !vsrSdkFailed_ && enlarging && withinVsrLimits;
+	const bool sdk = VsrReady() && vsrUsable_ && !vsrSdkFailed_ && enlarging && withinVsrLimits;
 	const bool driver = vsrDriverAvailable_ && !vsrFailed_ && enlarging && withinVsrLimits;
 	const char *classic = enlarging ? "lanczos" : "bilinear";
 
@@ -3056,7 +3206,7 @@ std::string Renderer::EffectiveUpscaler(const RenderConfig &config, int sourceWi
 	{
 		// Same size (anti-aliasing only) or larger; never chosen by "auto": it is
 		// made for games that describe their own motion, not for video.
-		const bool dlss = dlssAvailable_ && dlssUsable_ && !dlssFailed_ && !temporalOff_ && outWidth >= sourceWidth && outHeight >= sourceHeight
+		const bool dlss = DlssReady() && dlssUsable_ && !dlssFailed_ && !temporalOff_ && outWidth >= sourceWidth && outHeight >= sourceHeight
 				&& sourceWidth >= 320 && sourceHeight >= 180;
 		if(dlss)
 			return "dlss";
@@ -3518,6 +3668,12 @@ void Renderer::HandleScreenshot(std::vector<ScreenshotRequest> &list)
 
 void Renderer::DrawFrame(AVFrame *frame)
 {
+	if(stillShown_ != still_)
+	{
+		// (its first picture can come in the very turn that began before the stream did)
+		stillShown_ = still_;
+		ForgetKept();
+	}
 	RenderConfig config;
 	uint32_t changes;
 	{
@@ -3715,7 +3871,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 	// whatever the display: converted at the first stage, then as an SDR stream.
 	const bool hdrDisplay = (config.displayHdr || config.forceHdr) && config.hdrOutput != "off" && !hdrRefused_;
 	bool hdrPass = sourceHdr_ && !config.keepSdr && hdrDisplay;
-	bool hdrMade = (!sourceHdr_ || config.keepSdr) && hdrDisplay && config.rtxHdr && rtxHdrAvailable_ && !rtxHdrFailed_;
+	bool hdrMade = (!sourceHdr_ || config.keepSdr) && hdrDisplay && config.rtxHdr && RtxHdrReady() && !rtxHdrFailed_;
 	const bool wantWide = !wideRefused_
 			&& (config.outputDepth == "10" || (config.outputDepth == "auto" && (config.displayBits >= 10 || config.displayHdr)));
 	bool wide = hdrPass || wantWide; // precision of the stages before the final pass
@@ -3763,7 +3919,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 		method = "lanczos";
 	// At native size these filters sample the same texels that conversion just wrote.
 	const bool useNativeRgb = outWidth == width && outHeight == height && !hdrMade && (method == "bilinear" || method == "nearest");
-	if(!useNativeRgb && !EnsureTarget(scaled_, outWidth, outHeight, (vsrSdkAvailable_ || dlssAvailable_) && aiWritable, workFormat_))
+	if(!useNativeRgb && !EnsureTarget(scaled_, outWidth, outHeight, (VsrReady() || DlssReady()) && aiWritable, workFormat_))
 		return;
 
 	// The screenshots asked for are taken from the list once, here: what this picture
@@ -3794,6 +3950,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 	bool wantSourceRgb = method != "vsr_driver" || config.compare || generate;
 	for(const auto &request : shots)
 		wantSourceRgb = wantSourceRgb || request.source;
+	rgbNow_ = false;
 
 	effectiveUpscaler_ = method;
 	PollGpuTimer();
@@ -3898,6 +4055,8 @@ void Renderer::DrawFrame(AVFrame *frame)
 		}
 		else if(config.cleanup == "off" && clean_.texture)
 			clean_ = {};
+		rgbNow_ = true;
+		rgbHdr_ = hdrPass;
 	}
 
 	// ---- upscaling
@@ -3986,7 +4145,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 	else if(follows)
 	{
 		const bool enlarging = outWidth > width || outHeight > height;
-		const bool vsr = config.enlargeBefore == "auto" && vsrSdkAvailable_ && vsrUsable_ && !vsrSdkFailed_ && enlarging && outWidth <= 3840
+		const bool vsr = config.enlargeBefore == "auto" && VsrReady() && vsrUsable_ && !vsrSdkFailed_ && enlarging && outWidth <= 3840
 				&& outHeight <= 2160;
 		spatial = vsr ? "vsr_sdk" : enlarging ? "lanczos" : "bilinear";
 	}
@@ -4375,6 +4534,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 			StartRefreshes(config, streamUs);
 			timeline_.Arrived(index, static_cast<double>(lastTakenUs_));
 		}
+		lastShown_ = nullptr; // (see fgShown_)
 		PictureBegun(shown, hdrOut, index, lastTakenUs_, generating);
 		drawEnd = NowUs();
 		d3d.unlock();
@@ -4445,6 +4605,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 		// ---- without it: this picture, as soon as its turn comes
 		if(!DrawToWindow(shown))
 			return;
+		lastShown_ = &shown;
 		if(!shots.empty())
 			takeShots(shown);
 		if(series)
@@ -4454,6 +4615,14 @@ void Renderer::DrawFrame(AVFrame *frame)
 			reflex_.Marker(PSR_NV_REFLEX_RENDERSUBMIT_END, reflexFrame_);
 		if(!ShowPicture(config, frame->pts, entered, dueUs, intervalUs, d3d))
 			return;
+	}
+
+	if(!stillShown_)
+	{
+		std::lock_guard keep(device_->Lock());
+		if(backdrop_.texture || backdropBefore_.texture)
+			ReleaseBackdrop(); // (the stream has its own pictures now)
+		KeepOnTheWay();
 	}
 
 	// ---- statistics

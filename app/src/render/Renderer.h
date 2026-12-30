@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/ArrivalPace.h"
+#include "render/Backdrop.h"
 #include "render/Cadence.h"
 #include "render/ColorTable.h"
 #include "render/DisplayPacer.h"
@@ -28,6 +29,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -232,8 +234,10 @@ public:
 	void Resize(int width, int height);
 	void SetIdleColor(float red, float green, float blue);
 	void SetConfig(const RenderConfig &config);
-	/// false: forget the last picture and show the idle colour again.
-	void SetStreaming(bool streaming);
+	/// false: the stream is over; its last picture stays, behind the interface (see
+	/// SetLastPicture). still: what comes is one still picture, shown through the path of a
+	/// stream for the settings of the picture, under the shades of the interface.
+	void SetStreaming(bool streaming, bool still = false);
 	/// Takes ownership of the frame.
 	void SubmitFrame(AVFrame *frame);
 
@@ -241,15 +245,32 @@ public:
 	bool VsrDriverAvailable() const { return vsrDriverAvailable_; }
 	/// RTX Video Super Resolution through the RTX Video SDK (direct control).
 	bool VsrSdkAvailable() const { return vsrSdkAvailable_; }
-	/// NVIDIA's technologies / those of the Direct3D 12 module (FSR, XeSS) have not
-	/// been looked for yet: each set is loaded the first time something needs it.
+	/// It is not known yet what NVIDIA's technologies / those of the Direct3D 12 module
+	/// (FSR, XeSS) can do on this graphics card: each set is loaded to be asked, once.
 	bool RtxPending() const { return rtxPending_; }
 	bool UpscalersPending() const { return upscalersPending_; }
-	/// Looks for all of them (the settings show what this graphics card can do).
+	/// Has them asked (the settings show what this graphics card can do); nothing of it
+	/// stays loaded.
 	void RequestRtxCapabilities();
-	/// Looks for those the stream's settings call for. true: there was something to
-	/// look for, and the capabilities-changed callback follows.
+	/// Loads those the stream's settings call for. true: something is to be loaded, and
+	/// the capabilities-changed callback follows.
 	bool RequestStreamGraphics();
+	/// What was asked for is still being loaded: pictures go through something else meanwhile.
+	bool GraphicsWaiting() const { return (rtxThere_ && rtxRequested_ && !rtxLoaded_) || (upscalersRequested_ && upscalersPending_); }
+	/// A stream is on its way or under way: what it needs stays loaded. Otherwise it is
+	/// all given back a few seconds after the last picture (hundreds of megabytes).
+	void HoldGraphics(bool hold) { graphicsHeld_ = hold; }
+	/// What the graphics card can do, as found out by asking.
+	struct KnownGraphics
+	{
+		bool vsr = false, hdr = false, dlss = false, fsr = false, xess = false;
+		std::string fsrName, xessName;
+		bool operator==(const KnownGraphics &) const = default;
+	};
+	/// Before Start: what an earlier run found on this very card, driver and modules.
+	void SetKnownGraphics(const KnownGraphics &known) { known_ = known; }
+	/// false: something has still to be asked.
+	bool GetKnownGraphics(KnownGraphics &known) const;
 	/// Set once when "auto" gave up on the driver's VSR because it was not applied.
 	bool TakeVsrInactiveNotice() { return vsrInactiveNotice_.exchange(false); }
 	/// DLSS Super Resolution through the DLSS SDK, fed with estimated motion.
@@ -292,6 +313,22 @@ public:
 	void SetPictureProbe(PictureProbe probe);
 	static constexpr int kProbeWidth = 64;
 	static constexpr int kProbeHeight = 36;
+
+	// ---- the still picture behind the interface (RendererBackdrop.cpp)
+	/// What is behind the interface when nothing is streamed: this picture, or the plain colour
+	/// of SetIdleColor (nullptr), coming in `fadeMs`.
+	void SetBackdrop(std::shared_ptr<const StillPicture> picture, int fadeMs);
+	void SetBackdropLook(const BackdropLook &look, int fadeMs);
+	/// Called on the render thread when a stream that had pictures ends: its last one, which is
+	/// behind the interface from then on, to be kept. nullptr: none was worth keeping (a black
+	/// screen), and nothing is behind the interface any more. of: the name given to the stream.
+	using LastPicture = std::function<void(const std::string &of, std::shared_ptr<StillPicture> picture)>;
+	void SetLastPicture(LastPicture sink);
+	/// Whose pictures the next stream shows.
+	void SetStreamName(std::string name);
+	/// The player calls the console's own menu: should the stream end soon, the picture of now
+	/// is the one to keep.
+	void HoldPicture();
 
 private:
 	struct QueuedFrame
@@ -539,6 +576,21 @@ private:
 	void HandleScreenshot(std::vector<ScreenshotRequest> &requests);
 	/// Answers "failed" to the screenshots that no picture will come to fulfil.
 	void FailScreenshots();
+
+	// The still picture behind the interface, and what a stream leaves (RendererBackdrop.cpp)
+	bool TakeBackdrop();
+	bool GiveBackdrop(const StillPicture &picture);
+	bool SoftenBackdrop();
+	void ShadeParams(ShaderParams &params) const;
+	bool BackdropMoving() const;
+	void DrawStill(ID3D11RenderTargetView *target);
+	void DrawShade(ID3D11RenderTargetView *target);
+	void KeepOnTheWay();
+	bool KeepPicture(Target &kept);
+	std::shared_ptr<StillPicture> ReadPicture(const Target &picture);
+	void LeavePicture(bool still);
+	void ReleaseBackdrop();
+	void ForgetKept();
 	/// The graphics device is gone (driver restarted, card removed): told once.
 	void ReportDeviceLost(HRESULT hr);
 
@@ -548,13 +600,14 @@ private:
 	std::atomic<bool> running_{ false };
 	std::atomic<bool> stopping_{ false };
 	std::atomic<bool> streaming_{ false };
+	std::atomic<bool> still_{ false }; // (see SetStreaming)
 	HANDLE frameEvent_ = nullptr;
 	HANDLE wakeEvent_ = nullptr;
 
 	// ---- shared with other threads
 	mutable std::mutex stateMutex_;
 	RenderConfig config_;
-	float idleColor_[4] = { 0.925f, 0.933f, 0.949f, 1.0f };
+	float idleColor_[4] = { 0.043f, 0.086f, 0.133f, 1.0f };
 	int pendingWidth_ = 0;
 	int pendingHeight_ = 0;
 	bool resizePending_ = false;
@@ -567,6 +620,12 @@ private:
 		std::function<void(bool, std::filesystem::path)> done;
 	};
 	std::vector<ScreenshotRequest> screenshots_;
+	std::shared_ptr<const StillPicture> backdropAsked_; // the picture behind the interface, until the render thread takes it
+	bool backdropNew_ = false;
+	BackdropLook lookAsked_;
+	int backdropFadeMs_ = 0;
+	LastPicture lastPictureSink_;
+	std::string streamNameAsked_;
 
 	std::mutex queueMutex_;
 	enum class Pacing { Latency, Auto, Smooth };
@@ -623,6 +682,9 @@ private:
 	wil::com_ptr<ID3D11PixelShader> psShrink_;
 	wil::com_ptr<ID3D11PixelShader> psHold_;
 	wil::com_ptr<ID3D11PixelShader> psStir_;
+	wil::com_ptr<ID3D11PixelShader> psStill_;
+	wil::com_ptr<ID3D11PixelShader> psSoft_;
+	wil::com_ptr<ID3D11PixelShader> psShade_;
 	wil::com_ptr<ID3D11SamplerState> samplerLinear_;
 	wil::com_ptr<ID3D11SamplerState> samplerPoint_;
 	wil::com_ptr<ID3D11RasterizerState> rasterizer_;
@@ -702,6 +764,27 @@ private:
 	bool haveScaled_ = false;
 	RECT lastDestRect_{};
 
+	// The still picture behind the interface
+	Target backdrop_;       // nothing: the plain colour
+	Target backdropSoft_;   // the same blurred, made when a page wants it
+	PictureLight backdropLight_; // of backdrop_, where the interface writes
+	Target backdropBefore_; // what the window showed when the change under way began
+	int64_t backdropSinceUs_ = 0;
+	int64_t backdropFadeUs_ = 0; // how long that change lasts (0: none)
+	BackdropLook look_;
+	// What a stream leaves
+	Target keptMenu_;       // its picture when the console's menu was called
+	Target keptSpare_[2];   // two of its pictures some twenty seconds apart
+	int keptSpareNext_ = 0;
+	int64_t keptMenuUs_ = 0;
+	int64_t keptSpareUs_ = 0;
+	std::atomic<bool> holdAsked_{ false };
+	const Target *lastShown_ = nullptr; // the picture in the window (nullptr with frame generation: see fgShown_)
+	bool rgbNow_ = false;   // rgb_ is the picture of now...
+	bool rgbHdr_ = false;   // ...with HDR10 values
+	bool stillShown_ = false; // the stream under way is a still picture (as this thread knows it)
+	std::string streamName_;
+
 	float yuvOffset_[4] = {};
 	float yuvRows_[3][4] = {};
 	int matrixKey_ = -1;
@@ -751,9 +834,21 @@ private:
 	// RTX Video SDK (NGX)
 	RtxVideo rtx_;
 	std::wstring rtxDataDir_;
-	std::atomic<bool> rtxPending_{ false };
+	std::atomic<bool> rtxThere_{ false };     // the module is installed, for a card and a driver it can work with
+	std::atomic<bool> rtxPending_{ false };   // ...and it is not known yet what it can do
 	std::atomic<bool> rtxRequested_{ false };
+	std::atomic<bool> rtxLoaded_{ false };
+	std::atomic<bool> graphicsHeld_{ false };
+	std::optional<KnownGraphics> known_;      // (from an earlier run; read once, at the start)
+	int64_t streamEndedUs_ = 0;               // when the last stream ended, until what it used has been given back (0)
+	int64_t idleDrawnUs_ = 0;                 // when the window was last drawn without a stream, until the driver has given back what that took (0)
 	std::atomic<bool> vsrSdkAvailable_{ false };
+	/// What can be used now: there, and loaded.
+	bool VsrReady() const { return vsrSdkAvailable_ && rtxLoaded_; }
+	bool DlssReady() const { return dlssAvailable_ && rtxLoaded_; }
+	bool RtxHdrReady() const { return rtxHdrAvailable_ && rtxLoaded_; }
+	void LoadGraphics();
+	void GiveGraphicsBack();
 	bool vsrSdkFailed_ = false;
 
 	// NVIDIA Reflex

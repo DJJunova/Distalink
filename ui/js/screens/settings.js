@@ -1,255 +1,234 @@
-// Settings, generated from data/settings.schema.json: section navigation, groups, one
-// control per item type, and a search box that looks through every setting.
-//
-// Each setting has a single place in the interface. Most live here; a section the schema
-// gives a `page` lives on that screen instead (the stream profiles, the captures, the HUD with
-// the look of the stream, the updates in About): the search still finds those settings and
-// leads to them.
-//
-// Two views (lib/settings-view.js): the simple one by default, and the advanced one, which
-// adds what the schema marks "advanced". A link that leads to an advanced setting shows that
-// setting whatever the view, and the search looks through all of them.
-import { html, cx, useState, useMemo, useEffect } from '../lib/preact.js';
-import { useApp, getState } from '../store.js';
+// The settings: their sections at the left, one at a time in the panel at the right. The first
+// ones of a section are all in view; the finer ones are one step further in. Which setting is
+// where is lib/settings-map.js, what it is comes from the schema. Those of the picture are seen on
+// the picture itself: the last one of the console, received at the left of a line, shown at its
+// right.
+import { html, useEffect, useRef, useState } from '../lib/preact.js';
+import { useApp, useSession, getState } from '../store.js';
 import { t, pick } from '../lib/i18n.js';
-import { getSections, settingsSections, findSection, isProfileItem, missingCapability, searchText, fold, getItemContext, homeOf } from '../lib/schema.js';
-import { useAdvanced, viewGroups } from '../lib/settings-view.js';
-import { changeSetting, smoothnessExtras } from '../lib/smoothness.js';
-import { resetSetting, run } from '../lib/actions.js';
 import { href, navigate } from '../lib/router.js';
-import { confirmDialog } from '../lib/dialogs.js';
-import { defaultProfile } from '../lib/domain.js';
-import { PageHeader, Button, ButtonLink, EmptyState } from '../components/ui.js';
+import { getItem } from '../lib/schema.js';
+import { fmtNumber, fmtResName } from '../lib/format.js';
+import { mainConsole, defaultProfile, resolveUpscalerId, upscalerShort } from '../lib/domain.js';
+import { setSetting, run } from '../lib/actions.js';
+import { smoothnessExtras } from '../lib/smoothness.js';
+import { isOn } from '../lib/framegen.js';
+import { getPref } from '../lib/prefs.js';
+import { useStoreValue } from '../lib/mini-store.js';
+import { lazy } from '../lib/lazy.js';
+import { showScene, usePreview, moveSplit, previewStore } from '../lib/scene.js';
+import { LOOK_FILTERS } from '../lib/look.js';
+import { SECTIONS, sectionOf } from '../lib/settings-map.js';
+import { usePad, steered, focusFirst, inputMode, useFirstFocus } from '../lib/nav.js';
 import { Icon } from '../components/icon.js';
-import { SettingItem, SettingsGroup, AdvancedSwitch, HiddenSettings } from '../components/setting-item.js';
-import { ImageSettings } from './image.js';
+import { Hints } from '../components/top.js';
+import { Sheet, Ways } from '../components/sheet.js';
+import { SettingBlock, SettingRows } from '../components/row.js';
 
-const SECTION_ICONS = {
-  broadcast: 'broadcast', sparkles: 'sparkles', volume: 'volume', gamepad: 'gamepad', activity: 'activity',
-  power: 'power', camera: 'camera', keyboard: 'keyboard', settings: 'settings',
-};
+const Controls = lazy(() => import('./set-controls.js'), 'Controls');
+const Connection = lazy(() => import('./set-connection.js'), 'Connection');
+const Consoles = lazy(() => import('./set-consoles.js'), 'Consoles');
+const Look = lazy(() => import('./set-look.js'), 'Look');
+const Application = lazy(() => import('./set-app.js'), 'Application');
 
-const ESSENTIALS = [
-  { title: 'settings.essentials.picture', keys: ['image.upscaler', 'display.startFullscreen'] },
-  { title: 'settings.essentials.audio', keys: ['audio.device', 'audio.volume'] },
-  { title: 'settings.essentials.app', keys: ['system.language'] },
-];
-
-// The screens that hold settings of their own, by the `page` the schema gives their section.
-const PAGE_NAMES = { profiles: 'nav.profiles', captures: 'nav.captures', appearance: 'nav.appearance', about: 'nav.about' };
-
-/** Link to a setting where it lives, highlighted. */
-export function settingHref(key) {
-  const home = homeOf(key);
-  if (!home) return href('settings');
-  if (home.page === 'settings') return href('settings', home.section.id, { focus: key });
-  // A value of the stream profiles: the one of the default profile.
-  if (home.page === 'profiles' && isProfileItem(home.item)) {
-    const usual = defaultProfile(getState().profiles);
-    return usual ? href('profiles', usual.id, { focus: key }) : href('profiles');
-  }
-  return href(home.page, { focus: key });
+// ------------------------------------------------------------------ the picture, received and shown
+const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
+/** Where the line can be: between the list and the panel, as shares of the window. */
+function reach() {
+  const width = window.innerWidth || 1;
+  const from = (32 * rem()) / width;
+  const sheet = Math.min(72 * rem(), width - 36 * rem()); // (--sheet, css/panels.css)
+  return { from, to: Math.max(from + 0.02, (width - sheet - 5.2 * rem()) / width) };
 }
 
-/** A search result whose setting lives on another screen: its name and the way there. */
-function ElsewhereRow({ item, section }) {
-  return html`<div class="set-row">
-    <div class="set-text">
-      <span class="set-label">${pick(item.label)}</span>
-      <span class="set-help pretty">${t('settings.search.elsewhere', { page: t(PAGE_NAMES[section.page] || 'nav.settings') })}</span>
+/** The line between the two, held with the mouse (the arrows of the keyboard move it too). */
+function Split() {
+  const display = useApp((s) => s.system.display);
+  const [at, setAt] = useState(0.46);
+  const [, resized] = useState(0);
+  useEffect(() => {
+    const onResize = () => {
+      resized((n) => n + 1);
+      place(at);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [at]);
+  const { from, to } = reach();
+  const place = (share) => {
+    const r = reach();
+    moveSplit(r.from + share * (r.to - r.from));
+  };
+  const move = (share) => {
+    setAt(share);
+    place(share);
+  };
+  usePreview(from + at * (to - from));
+  // With a controller: all received, half of each, all shown.
+  usePad('extra', () => move(at > 0.7 ? 0.46 : at > 0.2 ? 0 : 1));
+  const received = getState().profiles.length ? defaultProfile(getState().profiles).values['video.resolution'] : 1080;
+  return html`<input class="split-drag" type="range" min="0" max="1" step="0.002" value=${at} aria-label=${t('image.split')} onInput=${(e) => move(Number(e.target.value))} data-skip />
+    <div class="split" style=${`left:${((from + at * (to - from)) * 100).toFixed(3)}%`} aria-hidden="true">
+      <span class="split-grip"><${Icon} name="compare" size=${26} /></span>
+      <span class="split-tag split-tag--in">${t('image.received', { p: `${received}p` })}</span>
+      <span class="split-tag split-tag--out">${t('image.shown', { p: fmtResName(display.height) })}</span>
+    </div>`;
+}
+
+/** The styles, on the picture they will be on. */
+function Looks({ focus }) {
+  const [settings, consoles] = useApp((s) => [s.settings, s.consoles]);
+  const selected = useSession((s) => s.selectedConsoleId);
+  const item = getItem('image.look');
+  const cons = mainConsole(consoles, selected);
+  const picture = (cons && cons.scene && cons.scene.small) || 'assets/scenes/valley-small.jpg';
+  const touched = TOUCHES.some((key) => settings[key] !== getItem(key).default);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (focus === 'image.look' && ref.current) focusFirst(ref.current);
+  }, [focus]);
+  return html`<section class="g" ref=${ref} data-key="image.look">
+    <div class="g-head"><span>${pick(item.label)}</span></div>
+    <div class="looks">
+      ${item.options.map(
+        (o) => html`<button type="button" key=${o.value} class="look" aria-pressed=${settings['image.look'] === o.value ? 'true' : 'false'} onClick=${() => setSetting('image.look', o.value)}>
+          <span class="look-pic"><img src=${picture} alt="" decoding="async" style=${LOOK_FILTERS[o.value] ? `filter:${LOOK_FILTERS[o.value]}` : null} /></span>${pick(o.label)}
+        </button>`,
+      )}
+      <a class="look" href=${href('settings', 'image', 'touch')} aria-pressed=${touched ? 'true' : 'false'}><span class="look-pic"><${Icon} name="sliders" size=${27} /></span>${t('image.yours')}</a>
     </div>
-    <div class="set-ctl"><${ButtonLink} href=${settingHref(item.key)} iconEnd="arrow-right">${t('settings.search.open')}<//></div>
-  </div>`;
+  </section>`;
 }
 
-function SectionNav({ sections, current, onSearchClear }) {
-  const updateReady = useApp((s) => !!s.app && !!s.app.update && ['available', 'ready'].includes(s.app.update.state));
-  return html`<nav class="set-nav" aria-label=${t('settings.sections')}>
-    ${sections.map(
-      (s) => html`<a
-        key=${s.id}
-        class="navlink"
-        href=${href('settings', s.id)}
-        aria-current=${current === s.id ? 'page' : null}
-        onClick=${onSearchClear}
-      >
-        <${Icon} name=${SECTION_ICONS[s.icon] || 'settings'} size=${18} />
-        <span>${pick(s.label)}</span>
-      </a>`,
-    )}
-    <div class="set-nav-sep" role="presentation" />
-    <a class="navlink" href=${href('appearance')}><${Icon} name="palette" size=${18} /><span>${t('nav.appearance')}</span></a>
-    <a class="navlink" href=${href('about')}>
-      <${Icon} name="info" size=${18} /><span>${t('nav.about')}</span>
-      ${updateReady ? html`<span class="update-dot" title=${t('nav.updateReady')} />` : null}
-    </a>
-  </nav>`;
+const TOUCHES = sectionOf('image').pages.find((p) => p.id === 'touch').parts.flatMap((part) => part.keys);
+// What this copy of the program lacks: where the published installer, which has it, is.
+const RELEASES_URL = 'https://github.com/DJJunova/Distalink/releases/latest';
+
+function lacking(gpu) {
+  const parts = [];
+  if (gpu.vendor === 'nvidia' && gpu.nvidiaModule && gpu.nvidiaModule !== 'installed') parts.push(['nvidia', gpu.nvidiaModule]);
+  if (gpu.upscalersModule && gpu.upscalersModule !== 'installed') parts.push(['upscalers', gpu.upscalersModule]);
+  return ['missing', 'incompatible']
+    .map((state) => ({ state, list: parts.filter(([, s]) => s === state).map(([part]) => t(`image.parts.${part}`)).join(t('image.parts.separator')) }))
+    .filter((x) => x.list);
 }
+
+function ImageMain({ focus }) {
+  const [settings, system] = useApp((s) => [s.settings, s.system]);
+  const measured = useStoreValue(previewStore);
+  const chosen = settings['image.upscaler'];
+  const resolved = resolveUpscalerId(settings, system);
+  const text = chosen === 'auto' ? t(resolved === 'lanczos' ? 'image.auto.fast' : 'image.auto.best', { method: upscalerShort(resolved) }) : t(`image.method.${chosen}.what`);
+  // (what enlarges by itself, or before the technology that steadies)
+  const vsr = resolved === 'vsr_sdk' || (['dlss', 'fsr', 'xess'].includes(resolved) && settings['image.enlargeBefore'] === 'auto');
+  const pending = system.gpu.rtxPending || system.gpu.upscalersPending;
+  useEffect(() => {
+    if (pending) run('system.probeGraphics');
+  }, [pending]);
+  return html`<${SettingBlock} name="image.upscaler" focus=${focus} text=${text} end=${measured.ms === null ? t('image.measuring') : t('image.cost', { ms: fmtNumber(measured.ms, 1) })} />
+    ${lacking(system.gpu).map(
+      (part) => html`<p class="g-text" key=${part.state}>${t(`image.parts.${part.state}.text`, { list: part.list })}
+        ${' '}<button type="button" class="link" onClick=${() => run('app.openExternal', { url: RELEASES_URL })}>${t('image.parts.download')}</button></p>`,
+    )}
+    <${SettingRows} keys=${[vsr || focus === 'image.vsrQuality' ? 'image.vsrQuality' : null, 'image.dlssPreset', 'image.fsrVersion', 'image.enlargeBefore', 'image.sharpen'].filter(Boolean)} focus=${focus} roomy=${['image.vsrQuality']} />
+    <${Looks} focus=${focus} />
+    <${PageWays} section="image" pages=${['hdr', 'frame']} />`;
+}
+
+// ------------------------------------------------------------------ the motion
+function MotionMain({ focus }) {
+  const [settings, system, app, profiles] = useApp((s) => [s.settings, s.system, s.app, s.profiles]);
+  const usual = defaultProfile(profiles);
+  const info = smoothnessExtras({ settings, system, app, fps: Number(usual && usual.values['video.fps']) || 60 });
+  const priority = info['image.frameGenPriority'];
+  const even = isOn(settings['image.frameGen']) ? 'gen' : settings['display.smoothness'];
+  return html`<${SettingRows}
+      keys=${sectionOf('motion').main}
+      focus=${focus}
+      extras=${{ ...info, 'image.frameGenPriority': priority && { ...priority, instead: true }, 'display.smoothness': { text: t(`motion.smoothness.${even}`), instead: true } }}
+    />
+    <${PageWays} section="motion" pages=${['fine']} />`;
+}
+
+// ------------------------------------------------------------------ the parts of a page
+/** The ways to the pages of a section where something can be set on this PC. */
+export function PageWays({ section, pages, before = [] }) {
+  return html`<${Ways} list=${[...before, ...pages.map((id) => ({ href: href('settings', section, id), label: t(`set.${section}.${id}`) }))]} />`;
+}
+
+/** A page that is nothing but its settings. */
+export function PageRows({ page, focus, section }) {
+  return page.parts.map((part) => html`<${SettingRows} key=${part.id || page.id} keys=${part.keys} focus=${focus} title=${part.id ? t(`set.${section}.${page.id}.${part.id}`) : null} />`);
+}
+
+function TouchReset() {
+  const settings = useApp((s) => s.settings);
+  const changed = TOUCHES.filter((key) => settings[key] !== getItem(key).default);
+  return html`<button type="button" class="btn btn--sm" disabled=${!changed.length} onClick=${() => changed.forEach((key) => run('settings.reset', { key }))}>${t('image.touchReset')}</button>`;
+}
+
+const PICTURED = ['image', 'motion'];
+const OWN = { controls: Controls, connection: Connection, consoles: Consoles, look: Look, app: Application };
+const MAIN = { image: ImageMain, motion: MotionMain };
 
 export function Settings({ route }) {
-  const [settings, system, profiles, app] = useApp((s) => [s.settings, s.system, s.profiles, s.app]);
-  const [query, setQuery] = useState('');
-  const advanced = useAdvanced();
-  const sections = settingsSections();
-  const focusKey = route.query.focus || null;
-  // A section that lives on another screen (an old link): that screen.
-  const named = findSection(route.parts[1]);
-  const moved = named && named.page ? named : null;
+  const [consoles, updateReady] = useApp((s) => [s.consoles, !!s.app.update && ['available', 'ready'].includes(s.app.update.state)]);
+  const selected = useSession((s) => s.selectedConsoleId);
+  const focus = route.query.focus || null;
+  const shown = getPref('host.scene', null);
+  const cons = mainConsole(consoles, selected || (shown && shown.console));
+  const section = sectionOf(route.parts[1]) || SECTIONS[0];
+  const deep = route.parts.slice(2);
+  const page = section.pages.find((p) => p.id === deep[0]) || null;
+  const pictured = PICTURED.includes(section.id);
+  const nav = useRef(null);
+  const root = useRef(null);
+
   useEffect(() => {
-    if (moved) navigate(focusKey && homeOf(focusKey) ? settingHref(focusKey) : href(moved.page), { replace: true });
-  }, [moved, focusKey]);
-  // The simple view only lists the sections where it shows something (and the one a link opened).
-  const focusHome = focusKey ? homeOf(focusKey) : null;
-  const asked = (named && !named.page ? named : null) || (focusHome && focusHome.page === 'settings' ? focusHome.section : null);
-  const overview = !advanced && !asked;
-  const listed = overview ? [] : sections.filter((s) => s === asked || viewGroups(s.groups, { advanced, system }).groups.length > 0);
-  const section = asked || listed[0] || sections[0];
-  const getValue = (key) => settings[key];
-  const onChange = (key, value) => changeSetting(key, value);
-  const onReset = (key) => resetSetting(key);
-  const usual = defaultProfile(profiles);
+    showScene(cons ? cons.id : '', pictured ? 'picture' : 'page');
+  }, [cons && cons.id, pictured]);
+  useFirstFocus(deep.length || focus ? null : 'settings', nav);
 
-  const tokens = fold(query).split(/\s+/).filter(Boolean);
-  const searching = tokens.length > 0;
-  const inspectGraphics = (system.gpu.rtxPending || system.gpu.upscalersPending) && (searching || section.id === 'image' ||
-    (overview && ['vsr_sdk', 'dlss'].includes(settings['image.upscaler'])));
-  useEffect(() => {
-    if (inspectGraphics) run('system.probeGraphics');
-  }, [inspectGraphics]);
-  // The search looks through every setting, wherever it lives.
-  const index = useMemo(() => {
-    const list = [];
-    if (!searching) return list;
-    for (const s of getSections()) for (const g of s.groups) for (const item of g.items) {
-      if (item.status !== 'soon' && !missingCapability(system, item.needs)) list.push({ section: s, item, text: fold(searchText(item, system)) });
-    }
-    return list;
-  }, [searching, system]);
+  // Back: from a page to its section, from the panel to the list, from the list to the home.
+  usePad('back', () => {
+    if (deep.length) navigate(href('settings', section.id, ...deep.slice(0, -1).filter((part) => part !== 'profile')));
+    else if (inputMode() !== 'mouse' && nav.current && !nav.current.contains(document.activeElement)) focusFirst(nav.current);
+    else navigate(href('home'));
+  });
 
-  const matches = searching ? index.filter((e) => tokens.every((tok) => e.text.includes(tok))) : [];
-
-  const resetAll = async () => {
-    const ok = await confirmDialog({
-      title: t('settings.resetAll.title'),
-      text: t('settings.resetAll.text'),
-      confirmLabel: t('settings.resetAll.confirm'),
-      danger: true,
-    });
-    if (ok) resetSetting();
-  };
-
-  // Lines computed for some settings, under their help.
-  const extras = {
-    'image.upscaler': inspectGraphics ? { text: t('settings.graphicsDetecting') } : null,
-    ...smoothnessExtras({ settings, system, app, fps: Number(usual && usual.values['video.fps']) || 60 }),
-  };
-
-  const renderItem = (entry) =>
-    entry.section.page
-      ? html`<${ElsewhereRow} key=${entry.item.key} item=${entry.item} section=${entry.section} />`
-      : html`<${SettingItem}
-          key=${entry.item.key}
-          item=${entry.item}
-          value=${settings[entry.item.key] !== undefined ? settings[entry.item.key] : entry.item.default}
-          onChange=${(v) => onChange(entry.item.key, v)}
-          onReset=${() => onReset(entry.item.key)}
-          system=${system}
-          getValue=${getValue}
-          showAdvanced=${advanced || searching}
-          info=${extras[entry.item.key] || null}
-        />`;
-
+  const Own = OWN[section.id];
+  const Main = MAIN[section.id];
   let body;
-  if (searching) {
-    if (!matches.length) {
-      body = html`<div class="tile"><${EmptyState} icon="search" title=${t('settings.search.emptyTitle')} text=${t('settings.search.emptyText', { query })}>
-        <${Button} onClick=${() => setQuery('')}>${t('settings.search.clear')}<//>
-      <//></div>`;
-    } else {
-      const bySection = [];
-      for (const entry of matches) {
-        let bucket = bySection.find((b) => b.section === entry.section);
-        if (!bucket) bySection.push((bucket = { section: entry.section, entries: [] }));
-        bucket.entries.push(entry);
-      }
-      body = html`<p class="muted" role="status">${t(matches.length === 1 ? 'settings.search.count.one' : 'settings.search.count.other', { n: matches.length })}</p>
-        ${bySection.map(
-          (b) => html`<section class="tile set-group" key=${b.section.id} aria-label=${pick(b.section.label)}>
-            <h3 class="label set-group-title">${pick(b.section.label)}</h3>
-            <div class="set-list">${b.entries.map(renderItem)}</div>
-          </section>`,
-        )}`;
-    }
-  } else if (overview) {
-    body = ESSENTIALS.map(({ title, keys }) => html`<section class="tile set-group" key=${title} aria-label=${t(title)}>
-      <h2 class="label set-group-title">${t(title)}</h2>
-      <div class="set-list">${keys.map((key) => {
-        const entry = getItemContext(key);
-        return entry ? renderItem(entry) : null;
-      })}</div>
-    </section>`);
-  } else if (section.id === 'image') {
-    // The picture has a richer view: what the PC does with it, and the methods as cards.
-    body = html`<${ImageSettings} focusKey=${focusKey} />`;
+  if (Own) body = html`<${Own} route=${route} deep=${deep} page=${page} focus=${focus} />`;
+  else if (page) {
+    body = html`<${Sheet} id=${`${section.id}/${page.id}`} title=${t(`set.${section.id}.${page.id}`)} back=${href('settings', section.id)} end=${page.id === 'touch' ? html`<${TouchReset} />` : null}>
+      <${PageRows} section=${section.id} page=${page} focus=${focus} />
+    <//>`;
   } else {
-    // What this view shows of the section (a setting a link points at is shown whatever the view).
-    const view = viewGroups(section.groups, { advanced, system, reveal: focusKey, getValue });
-    body = html`<div class="set-section-head">
-        <h2 class="display set-section-title">${pick(section.label)}</h2>
-        ${section.description ? html`<p class="muted pretty">${pick(section.description)}</p>` : null}
-      </div>
-      ${view.groups.map(
-        (g) => html`<${SettingsGroup}
-          key=${g.id}
-          group=${g}
-          values=${settings}
-          onChange=${onChange}
-          onReset=${onReset}
-          system=${system}
-          getValue=${getValue}
-          focusKey=${focusKey}
-          showAdvanced=${advanced}
-          extras=${extras}
-        />`,
-      )}
-      ${section.id === 'system' && advanced
-        ? html`<section class="tile set-group">
-            <h3 class="label set-group-title">${t('settings.resetAll.heading')}</h3>
-            <div class="set-row">
-              <div class="set-text"><span class="set-label">${t('settings.resetAll.title')}</span><span class="set-help pretty">${t('settings.resetAll.help')}</span></div>
-              <div class="set-ctl"><${Button} variant="danger" icon="reset" onClick=${resetAll}>${t('settings.resetAll.button')}<//></div>
-            </div>
-          </section>`
-        : null}
-      ${!view.groups.length && view.hidden ? html`<${HiddenSettings} count=${view.hidden} />` : null}`;
+    body = html`<${Sheet} id=${section.id} title=${t(`set.${section.id}`)}>
+      ${Main ? html`<${Main} focus=${focus} />` : html`<${SettingRows} keys=${section.main} focus=${focus} />`}
+    <//>`;
   }
-
-  return html`<div class="page page--narrow">
-    <${PageHeader} title=${t('nav.settings')} subtitle=${overview ? t('settings.subtitle.simple') : null} back=${!advanced && asked ? href('settings') : null}>
-      <${AdvancedSwitch} />
-      <div class="input-wrap set-search">
-        <${Icon} name="search" size=${18} />
-        <input
-          type="search"
-          class="input"
-          placeholder=${t('settings.search.placeholder')}
-          aria-label=${t('settings.search.placeholder')}
-          value=${query}
-          spellcheck=${false}
-          autocomplete="off"
-          onInput=${(e) => setQuery(e.target.value)}
-          onKeyDown=${(e) => {
-            if (e.key === 'Escape' && query) {
-              e.preventDefault();
-              setQuery('');
-            }
+  return html`<main class="set" ref=${root}>
+    ${section.id === 'image' ? html`<${Split} />` : null}
+    <nav class="set-nav" aria-label=${t('settings.sections')} data-region="sections" ref=${nav}>
+      ${SECTIONS.map(
+        (s) => html`<a
+          key=${s.id}
+          href=${href('settings', s.id)}
+          aria-current=${s === section ? 'true' : null}
+          data-first=${s === section ? 'true' : null}
+          onFocus=${() => steered() && s !== section && navigate(href('settings', s.id), { replace: true })}
+          onClick=${(e) => {
+            if (s !== section || deep.length || inputMode() === 'mouse') return;
+            // (with a controller, choosing the section that is there already goes into it)
+            e.preventDefault();
+            focusFirst(root.current.querySelector('.sheet-body') || undefined);
           }}
-        />
-      </div>
-    <//>
-    <div class=${cx('set-layout', overview && 'set-layout--overview')}>
-      ${overview ? null : html`<${SectionNav} sections=${listed} current=${searching ? null : section.id} onSearchClear=${() => setQuery('')} />`}
-      <div class=${cx('set-content', overview && !searching && 'set-essentials')} key=${searching ? 'search' : overview ? 'overview' : section.id}>${body}</div>
-    </div>
-  </div>`;
+        >${t(`set.${s.id}`)}${s.id === 'app' && updateReady ? html`<i class="top-dot" title=${t('nav.updateReady')} />` : null}</a>`,
+      )}
+    </nav>
+    ${body}
+    <${Hints} list=${[section.id === 'image' ? ['pad-left', t('set.hint.compare')] : null, ['dpad', t('set.hint.change')], ['pad-right', t('common.back')]]} />
+  </main>`;
 }

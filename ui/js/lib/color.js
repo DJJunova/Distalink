@@ -44,13 +44,6 @@ export function contrast(a, b) {
   return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
 }
 
-/** Mixes two colours: 0 -> a, 1 -> b. */
-export function mix(a, b, amount) {
-  const ca = Array.isArray(a) ? a : parseColor(a);
-  const cb = Array.isArray(b) ? b : parseColor(b);
-  return toHex(ca.map((v, i) => v + (cb[i] - v) * amount));
-}
-
 export const ON_LIGHT = '#101418';
 export const ON_DARK = '#F3F5F8';
 
@@ -59,34 +52,3 @@ export function readableOn(bg) {
   return contrast(ON_DARK, bg) >= contrast(ON_LIGHT, bg) ? ON_DARK : ON_LIGHT;
 }
 
-/**
- * Moves `fg` towards black or white (whichever helps) until it reaches `min` contrast
- * against `bg`. Returns the original colour when it is already readable.
- */
-export function ensureContrast(fg, bg, min = 4.5) {
-  const start = normalizeHex(Array.isArray(fg) ? toHex(fg) : fg);
-  if (contrast(start, bg) >= min) return start;
-  const target = luminance(bg) > 0.4 ? '#000000' : '#FFFFFF';
-  for (let i = 1; i <= 20; i++) {
-    const candidate = mix(start, target, i / 20);
-    if (contrast(candidate, bg) >= min) return candidate;
-  }
-  return target;
-}
-
-/** Everything a tile filled with `bg` needs: foregrounds, inner control colour, rules. */
-export function deriveTile(bg) {
-  const base = normalizeHex(bg);
-  const fg = readableOn(base);
-  const dark = fg === ON_DARK;
-  return {
-    bg: base,
-    fg,
-    fg2: ensureContrast(mix(fg, base, 0.3), base, 4.6),
-    ctl: mix(base, fg, dark ? 0.1 : 0.08),
-    ctl2: mix(base, fg, dark ? 0.17 : 0.14),
-    line: mix(base, fg, 0.28),
-    lineStrong: ensureContrast(mix(base, fg, 0.45), base, 3),
-    scheme: dark ? 'dark' : 'light',
-  };
-}

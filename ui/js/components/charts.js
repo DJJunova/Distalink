@@ -4,27 +4,6 @@ import { html, cx, useState, useRef, useLayoutEffect } from '../lib/preact.js';
 import { fmtMs, fmtNumber } from '../lib/format.js';
 import { t } from '../lib/i18n.js';
 
-function median(values) {
-  if (!values.length) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-
-/** Buckets `samples` into `count` values, keeping the maximum of each bucket (spikes stay visible). */
-export function bucketMax(samples, count) {
-  if (samples.length <= count) return samples.slice();
-  const out = [];
-  for (let i = 0; i < count; i++) {
-    const from = Math.floor((i * samples.length) / count);
-    const to = Math.max(from + 1, Math.floor(((i + 1) * samples.length) / count));
-    let max = -Infinity;
-    for (let j = from; j < to; j++) if (samples[j] > max) max = samples[j];
-    out.push(max);
-  }
-  return out;
-}
-
 export function summarize(samples) {
   if (!samples || !samples.length) return null;
   const sum = samples.reduce((a, b) => a + b, 0);
@@ -43,36 +22,6 @@ function useWidth(ref) {
     return () => ro.disconnect();
   }, []);
   return width;
-}
-
-/** Strip of thin bars (latency samples). Hovering or focusing a bar shows its value. */
-export function BarStrip({ samples, bars = 24, label, muted = false }) {
-  const [tip, setTip] = useState(null);
-  const data = bucketMax(samples || [], bars);
-  const med = median(data);
-  const top = Math.max(...data, med * 2.5, 1);
-  const stats = summarize(samples || []);
-  const summary = stats
-    ? t('chart.latencySummary', { count: stats.count, avg: fmtMs(stats.avg, 1), max: fmtMs(stats.max, 1) })
-    : t('chart.noData');
-  return html`<div class="chart" role="img" aria-label=${label ? `${label}. ${summary}` : summary}>
-    <div class=${cx('bars', muted && 'bars--muted')} onPointerLeave=${() => setTip(null)}>
-      ${data.map((v, i) => {
-        const spike = v > med * 2 && v - med > 3;
-        return html`<i
-          key=${i}
-          data-spike=${spike ? 'true' : null}
-          style=${`--h:${Math.max(4, (v / top) * 100)}%`}
-          onPointerEnter=${(e) => {
-            const host = e.currentTarget.parentElement.getBoundingClientRect();
-            const r = e.currentTarget.getBoundingClientRect();
-            setTip({ x: r.left - host.left + r.width / 2, y: r.top - host.top, text: fmtMs(v, 1) });
-          }}
-        />`;
-      })}
-    </div>
-    ${tip ? html`<div class="chart-tip" style=${`left:${tip.x}px;top:${tip.y}px`}><strong>${tip.text}</strong></div>` : null}
-  </div>`;
 }
 
 function niceMax(value) {

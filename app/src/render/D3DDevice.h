@@ -17,6 +17,7 @@ struct GpuInfo
 	std::string name;
 	uint32_t vendorId = 0;
 	uint64_t dedicatedBytes = 0;
+	uint64_t driver = 0; // the version of its driver, four numbers of 16 bits
 	LUID luid{};
 
 	bool Nvidia() const { return vendorId == 0x10DE; }

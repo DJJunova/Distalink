@@ -25,8 +25,6 @@ function notify() {
 
 window.addEventListener('hashchange', notify);
 
-export const getRoute = () => current;
-
 /** Builds a hash: href('settings', 'image', { focus: 'image.sharpen' }) */
 export function href(...segments) {
   let query = null;

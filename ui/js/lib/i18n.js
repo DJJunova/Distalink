@@ -1,21 +1,38 @@
-// Translations: flat dictionaries, {name} interpolation, plural helper.
-import fr from '../../i18n/fr.js';
-import en from '../../i18n/en.js';
+// Translations: flat dictionaries, {name} interpolation, plural helper. Only the dictionary of
+// the language in use is loaded (both hold the same keys: tools/check_ui.py says so).
 import { useEffect, useForceUpdate } from './preact.js';
 
-const dicts = { fr, en };
-let lang = 'fr';
+const LOADERS = { fr: () => import('../../i18n/fr.js'), en: () => import('../../i18n/en.js') };
+const LAST = 'distalink.lang'; // (the language of the last run: its dictionary is on its way before the host answers)
+let dict = {};
+let lang = '';
+let wanted = '';
 const subs = new Set();
 const pluralRules = {};
 
 export const LANGS = ['fr', 'en'];
-export const getLang = () => lang;
+export const getLang = () => lang || 'fr';
 
-export function setLang(next) {
-  const value = LANGS.includes(next) ? next : 'fr';
-  if (value === lang) return;
+const known = (value) => (LANGS.includes(value) ? value : 'fr');
+
+/** Starts loading the dictionary most likely needed. */
+export function preloadLang() {
+  let last = 'fr';
+  try { last = localStorage.getItem(LAST) || 'fr'; } catch { /* (no storage: French) */ }
+  return LOADERS[known(last)]();
+}
+
+/** Resolves once this language is the one in use. */
+export async function setLang(next) {
+  const value = known(next);
+  if (value === wanted) return;
+  wanted = value;
+  const loaded = (await LOADERS[value]()).default;
+  if (wanted !== value) return; // (another one was asked for meanwhile)
+  dict = loaded;
   lang = value;
   document.documentElement.lang = lang;
+  try { localStorage.setItem(LAST, lang); } catch { /* (it is only a hint) */ }
   for (const fn of [...subs]) fn(lang);
 }
 
@@ -36,29 +53,26 @@ function interpolate(str, vars) {
   return str.replace(/\{(\w+)\}/g, (m, k) => (vars[k] === undefined || vars[k] === null ? m : String(vars[k])));
 }
 
-export function has(key) {
-  return key in dicts[lang] || key in dicts.fr;
-}
+export const has = (key) => key in dict;
 
 export function t(key, vars) {
-  const dict = dicts[lang];
-  const str = dict[key] !== undefined ? dict[key] : dicts.fr[key] !== undefined ? dicts.fr[key] : key;
-  return interpolate(str, vars);
+  const str = dict[key];
+  return str === undefined ? key : interpolate(str, vars);
 }
 
 /** Plural: looks up `key.one` / `key.other` and exposes {n}. */
 export function tn(key, n, vars) {
-  if (!pluralRules[lang]) pluralRules[lang] = new Intl.PluralRules(lang);
+  if (!pluralRules[lang]) pluralRules[lang] = new Intl.PluralRules(getLang());
   const cat = pluralRules[lang].select(n) === 'one' ? 'one' : 'other';
   return t(`${key}.${cat}`, { n, ...vars });
 }
 
-const NBSP = ' ';
+const NBSP = '\u00a0';
 
 /** Light typographic polish for strings that come from the schema or the host. */
 export function typo(str, forLang = lang) {
   if (typeof str !== 'string' || !str) return str || '';
-  let out = str.replace(/(\p{L})'(?=\p{L})/gu, '$1’');
+  let out = str.replace(/(\p{L})'(?=\p{L})/gu, '$1\u2019');
   out = out.replace(/(\d) (ms|s|kb\/s|Mb\/s|Gb\/s|i\/s|fps|Hz|GHz|bits|%)(?![\p{L}\d])/gu, `$1${NBSP}$2`);
   if (forLang === 'fr') {
     out = out.replace(/ ([:;!?»])/g, `${NBSP}$1`).replace(/« /g, `«${NBSP}`);

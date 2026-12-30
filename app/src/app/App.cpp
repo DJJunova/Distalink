@@ -3,6 +3,7 @@
 #include "app/MainThread.h"
 #include "dev/BridgeTest.h"
 #include "dev/DevPlayback.h"
+#include "util/Files.h"
 #include "util/Paths.h"
 #include "util/Strings.h"
 #include "util/StartTrace.h"
@@ -184,14 +185,16 @@ bool App::Init(int showCommand)
 
 	// The graphics device first: loading and starting the driver takes longer than
 	// everything else here together (over a hundred milliseconds), and nothing before
-	// the first picture needs it.
+	// the first picture needs it. The picture behind the interface is read meanwhile.
 	StartDevice();
+	InitScene();
 
 	MainWindow::Events events;
 	events.onResize = [this](int width, int height, bool minimized) { OnResize(width, height, minimized); };
 	events.onCloseRequest = [this] { OnCloseRequest(); };
 	events.onActivate = [this](bool active) { OnActivate(active); };
 	events.onRawInput = [this](HRAWINPUT input) { OnRawInput(input); };
+	events.onPointer = [this] { OnPointer(); };
 	events.onPower = [this](bool suspending) { OnPower(suspending); };
 	events.onDisplayChange = [this] { OnDisplayChange(); };
 	events.onFullscreenChange = [this](bool fullscreen) { OnFullscreenChange(fullscreen); };
@@ -361,8 +364,16 @@ bool App::Init(int showCommand)
 	shield_.Create(instance_, window_.Handle(), [this](float x, float y) { input_.MousePosition(x, y); });
 	input_.SetMenuChord([this] {
 		MainThread::Post([this] {
-			if(stream_ && stream_->Streaming())
-				Emit("hotkey", { { "action", "quickMenu" } });
+			if((stream_ && stream_->Streaming()) || DevStreamShown())
+				RunHotkey("quickMenu");
+		});
+	});
+	input_.SetNavSink([this](const char *action, bool again, float amount) {
+		MainThread::Post([this, action, again, amount] {
+			if(amount != 0.0f)
+				Emit("pad", { { "action", action }, { "amount", std::round(amount * 100.0f) / 100.0f } });
+			else
+				Emit("pad", { { "action", action }, { "again", again } });
 		});
 	});
 	input_.SetDpadTouchChanged([this](bool swipes) {
@@ -387,13 +398,19 @@ bool App::Init(int showCommand)
 
 	renderer_.SetDrawn([this] { window_.Uncover(); });
 	renderer_.SetCapabilitiesChanged([this] {
+		KeepKnownGraphics();
+		if(preview_.Running())
+			MeasurePreview(); // (what the preview waited for is there)
 		PushState({ "system" });
+		if(preview_.Running())
+			ApplyRenderConfig(); // (what the user chose may just have become possible)
 		// Development playback starts once the renderer can take pictures.
 		if(!options_.playFile.empty() && !devPlayback_ && !shuttingDown_)
 		{
 			if(renderer_.RequestStreamGraphics())
 				return;
 			devPlayback_ = std::make_unique<DevPlayback>(&device_, &renderer_);
+			renderer_.SetStreamName("aabbccddeeff"); // (the pretend console: see StreamJson)
 			if(options_.shotFrame >= 0 && !options_.shotFile.empty())
 			{
 				devPlayback_->SetPictureHook(static_cast<uint64_t>(options_.shotFrame), [this] {
@@ -429,6 +446,7 @@ bool App::Init(int showCommand)
 		return false;
 	}
 	LogInfo("app", "Graphics card: {} (HEVC {}, HEVC 10-bit {})", device_.Info().name, device_.CanDecodeHevc(), device_.CanDecodeHevc10());
+	ReadKnownGraphics();
 	if(!renderer_.Start(window_.Handle(), &device_, (Paths::LocalDir() / L"rtx").wstring()))
 	{
 		Fatal(Widen(Tr("L'affichage n'a pas pu démarrer.", "The display could not start.")));
@@ -531,6 +549,9 @@ bool App::CreateWeb()
 		window_.RaiseResizeHandle();
 		mappedCaptures_.clear();
 		MapCaptures();
+		MapScenes();
+		pageHidden_ = false; // (a view just made is a visible one)
+		UpdatePage();
 		if(options_.devTools)
 			web_.OpenDevTools();
 		if(started_)
@@ -659,6 +680,8 @@ void App::Shutdown()
 	CancelRegistration();
 	ioWorker_.Stop();
 	diagWorker_.Stop();
+	sceneWorker_.Stop(); // (a picture on its way to the disk gets there)
+	preview_.Stop();
 
 	window_.ClearNotification();
 	input_.SetTestSink(nullptr);
@@ -666,6 +689,8 @@ void App::Shutdown()
 	input_.SetAudioOutputsChanged(nullptr);
 	input_.SetMenuChord(nullptr);
 	input_.SetDpadTouchChanged(nullptr);
+	input_.SetHomePressed(nullptr);
+	input_.SetNavSink(nullptr);
 	input_.SetRumbleSink(nullptr);
 	audio_.Close();
 	input_.Stop();
@@ -690,7 +715,7 @@ void App::UpdateTickRate()
 {
 	if(!tickIntervalMs_ || shuttingDown_)
 		return;
-	const bool timedWork = (stream_ && stream_->Active()) || devPlayback_ || !keysDown_.empty()
+	const bool timedWork = (stream_ && stream_->Active()) || devPlayback_ || !keysDown_.empty() || previewTellAtMs_ != 0
 			|| (!options_.uiRoute.empty() && uiRouteAtMs_ >= 0) || (options_.bridgeTest && !bridgeTestStarted_);
 	const UINT interval = timedWork ? kTickMs : kIdleTickMs;
 	if(interval != tickIntervalMs_ && SetTimer(window_.Handle(), kTickTimer, interval, TimerProc))
@@ -711,6 +736,8 @@ void App::OnTick()
 	if(xboxSession_)
 		xboxSession_->Tick();
 	OnWatchTick(now);
+	if(previewTellAtMs_ != 0 && now >= previewTellAtMs_)
+		TellPreview();
 	ReconcileHeldKeys();
 	DrainLogs();
 	if(uiRouteAtMs_ > 0 && now >= uiRouteAtMs_)
@@ -1080,7 +1107,7 @@ void App::OnResize(int width, int height, bool minimized)
 {
 	if(minimized)
 	{
-		web_.SetVisible(false);
+		UpdatePage();
 		return;
 	}
 	renderer_.Resize(width, height);
@@ -1089,8 +1116,10 @@ void App::OnResize(int width, int height, bool minimized)
 		windowMaximized_ = window_.Maximized();
 		PushState({ "app" });
 	}
-	web_.SetVisible(true);
+	UpdatePage();
 	web_.SetBounds(RECT{ 0, 0, width, height });
+	if(preview_.Running())
+		ApplyRenderConfig(); // (the picture has another size to be made at)
 	shield_.Layout();
 	if(mouseCaptured_)
 		SetMouseCaptured(false);
@@ -1196,6 +1225,8 @@ void App::OnGraphicsLost()
 	}
 	if(devPlayback_)
 		devPlayback_->Stop();
+	const bool previewed = previewWanted_;
+	StopPreview();
 	renderer_.Stop();
 	// (stopping dispatches messages: the window may have been closed meanwhile)
 	if(shuttingDown_)
@@ -1212,6 +1243,11 @@ void App::OnGraphicsLost()
 	renderer_.Resize(client.cx, client.cy);
 	ApplyRenderConfig();
 	ApplyFrame(JsonValue<json>(settings_.UiJson(), "host.frame", json::object()));
+	// (what was behind the interface went with the device)
+	sceneKey_.clear();
+	LoadScene(0);
+	if(previewed)
+		CmdPreviewStart(0, json::object());
 	Toast("warning", Tr("Le pilote graphique a redémarré : l'affichage a été reconstruit.", "The graphics driver restarted: the display was rebuilt."));
 	if(wasActive)
 	{
@@ -1335,7 +1371,12 @@ json App::SliceJson(std::string_view slice)
 	if(slice == "profiles")
 		return settings_.ProfilesJson(Language());
 	if(slice == "consoles")
-		return consoles_.ToJson();
+	{
+		json list = consoles_.ToJson();
+		for(auto &console : list)
+			console["scene"] = SceneJson(JsonString(console, "id"));
+		return list;
+	}
 	if(slice == "psn")
 		return psn_.ToJson();
 	if(slice == "xbox")
@@ -1356,6 +1397,8 @@ json App::AppJson() const
 		{ "mock", false },
 		{ "language", Language() },
 		{ "maximized", window_.Maximized() },
+		// (the picture behind the interface is drawn here, not by the page; the user's own, if any)
+		{ "scene", { { "native", true }, { "ownAt", scenes_.OwnAt() } } },
 		{ "update", updater_.ToJson() },
 		{ "vfg", vfgKit_.ToJson() } };
 }
@@ -1550,6 +1593,61 @@ void App::MapCaptures()
 		return;
 	web_.MapFolder(kCapturesHost, folder.wstring());
 	mappedCaptures_ = folder;
+}
+
+std::string App::GraphicsKey() const
+{
+	// (the modules' libraries by their date and size: another version may do more, or less)
+	std::string key = device_.Info().name + "|" + std::to_string(device_.Info().driver) + "|" + PSR_VERSION;
+	for(const wchar_t *folder : { L"nvidia", L"upscalers" })
+	{
+		std::vector<std::string> files;
+		std::error_code ec;
+		for(std::filesystem::directory_iterator it(Paths::ExeDir() / folder, ec), end; !ec && it != end; it.increment(ec))
+		{
+			std::error_code ignored;
+			if(it->path().extension() == L".dll")
+				files.push_back(Narrow(it->path().filename().wstring()) + ":" + std::to_string(it->file_size(ignored)) + ":"
+						+ std::to_string(it->last_write_time(ignored).time_since_epoch().count()));
+		}
+		std::sort(files.begin(), files.end());
+		for(const std::string &file : files)
+			key += "|" + file;
+	}
+	return key;
+}
+
+void App::ReadKnownGraphics()
+{
+	std::string text;
+	if(!ReadFileText(Paths::LocalDir() / L"graphics.json", text))
+		return;
+	const json kept = json::parse(text, nullptr, false);
+	if(!kept.is_object() || JsonString(kept, "key") != GraphicsKey())
+		return;
+	Renderer::KnownGraphics known;
+	known.vsr = JsonValue<bool>(kept, "vsr", false);
+	known.hdr = JsonValue<bool>(kept, "hdr", false);
+	known.dlss = JsonValue<bool>(kept, "dlss", false);
+	known.fsr = JsonValue<bool>(kept, "fsr", false);
+	known.xess = JsonValue<bool>(kept, "xess", false);
+	known.fsrName = JsonString(kept, "fsrName");
+	known.xessName = JsonString(kept, "xessName");
+	renderer_.SetKnownGraphics(known);
+	graphicsKept_ = text;
+}
+
+void App::KeepKnownGraphics()
+{
+	Renderer::KnownGraphics known;
+	if(shuttingDown_ || !renderer_.GetKnownGraphics(known))
+		return;
+	const std::string text = JsonDump({ { "key", GraphicsKey() }, { "vsr", known.vsr }, { "hdr", known.hdr }, { "dlss", known.dlss }, { "fsr", known.fsr },
+			{ "xess", known.xess }, { "fsrName", known.fsrName }, { "xessName", known.xessName } });
+	if(text == graphicsKept_)
+		return;
+	graphicsKept_ = text;
+	sceneWorker_.Post([text] { WriteFileAtomic(Paths::LocalDir() / L"graphics.json", text); });
 }
 
 void App::ApplyAllSettings()
@@ -1809,7 +1907,12 @@ void App::ApplyRenderConfig()
 	config.reflex = settings_.GetBool("display.reflex");
 	config.compare = compare_;
 	config.compareSplit = compareSplit_;
+	const bool preview = preview_.Running();
+	if(preview)
+		PreviewConfig(config);
 	renderer_.SetConfig(config);
+	if(preview)
+		RefreshPreview(config);
 }
 
 void App::ApplyInputTuning()
@@ -1859,8 +1962,8 @@ void App::ApplyAudio()
 void App::ApplyFrame(const json &frame)
 {
 	// { background: "#RRGGBB", dark: bool }, sent by the interface for its theme.
-	const std::string background = JsonString(frame, "background", "#ECEEF2");
-	unsigned red = 0xEC, green = 0xEE, blue = 0xF2;
+	const std::string background = JsonString(frame, "background", "#0B1622");
+	unsigned red = 0x0B, green = 0x16, blue = 0x22;
 	if(background.size() == 7 && background[0] == '#')
 	{
 		try
@@ -1876,13 +1979,15 @@ void App::ApplyFrame(const json &frame)
 	}
 	renderer_.SetIdleColor(static_cast<float>(red) / 255.0f, static_cast<float>(green) / 255.0f, static_cast<float>(blue) / 255.0f);
 	if(window_.Handle())
-		window_.SetFrameAppearance(RGB(red, green, blue), JsonValue<bool>(frame, "dark", false));
+		window_.SetFrameAppearance(RGB(red, green, blue), JsonValue<bool>(frame, "dark", true));
 }
 
 void App::OnSettingChanged(const std::string &key)
 {
 	if(StartsWith(key, "image.") || key == "display.smoothness" || key == "display.vsync" || key == "display.reflex")
 		ApplyRenderConfig();
+	else if(StartsWith(key, "scene.") || key == "system.streamerMode")
+		OnSceneSetting(key);
 	else if(StartsWith(key, "audio."))
 		ApplyAudio();
 	else if(StartsWith(key, "input.") || StartsWith(key, "keyboard.") || StartsWith(key, "mouse.") || StartsWith(key, "haptics."))

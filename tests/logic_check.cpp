@@ -8,11 +8,15 @@
 //  - what each refresh of the display shows with frame generation (render/MotionTimeline);
 //  - what the graphics card is given to do when NVIDIA's networks make the pictures (render/NetworkPlan);
 //  - the colour tables read from .cube files (render/ColorTable);
-//  - the watch kept on NVIDIA Reflex's wait, which must never hold the stream back (render/ReflexWatch).
+//  - the watch kept on NVIDIA Reflex's wait, which must never hold the stream back (render/ReflexWatch);
+//  - the picture behind the interface: which are worth keeping, how dark the shades must be for
+//    words to be read on them (render/Backdrop), and their files (app/Scenes, util/Picture).
 // Built on demand: cmake --build <build folder> --target psr_logic_check
 #include "pacing_rig.h"
 
+#include "app/Scenes.h"
 #include "app/StreamWatch.h"
+#include "render/Backdrop.h"
 #include "render/Cadence.h"
 #include "render/ColorTable.h"
 #include "render/DisplayPacer.h"
@@ -20,14 +24,18 @@
 #include "render/NetworkPlan.h"
 #include "render/RefreshClock.h"
 #include "render/ReflexWatch.h"
+#include "util/Picture.h"
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <stdexcept>
 #include <string>
@@ -3254,6 +3262,110 @@ void CheckReflexWatch()
 	}
 }
 
+// ------------------------------------------------------------------ the picture behind the interface
+
+using psr::LightOf;
+using psr::LoadPicture;
+using psr::LookAt;
+using psr::PictureLight;
+using psr::Reduced;
+using psr::SavePicture;
+using psr::Scenes;
+using psr::ShadeFor;
+using psr::StillPicture;
+
+StillPicture Plain(int width, int height, int level)
+{
+	StillPicture picture;
+	picture.width = width;
+	picture.height = height;
+	picture.pixels.assign(static_cast<size_t>(width) * height * 4, static_cast<uint8_t>(level));
+	return picture;
+}
+
+/// A picture is worth keeping when it shows something; white words are readable on any.
+void CheckBackdrop()
+{
+	Check(!LookAt(Plain(640, 360, 0)).Worth(), "a black picture kept");
+	Check(!LookAt(Plain(640, 360, 200)).Worth(), "a plain grey picture kept");
+	StillPicture half = Plain(640, 360, 0);
+	std::fill(half.pixels.begin() + static_cast<std::ptrdiff_t>(half.pixels.size() / 2), half.pixels.end(), static_cast<uint8_t>(180));
+	Check(LookAt(half).Worth(), "a picture that shows something refused");
+	Check(!LookAt(StillPicture{}).Worth(), "a picture without pixels kept");
+
+	const PictureLight light = LightOf(half);
+	Check(light.top < 2.0f && light.bottom > 178.0f, "the light of the top or of the bottom misread");
+	Check(LightOf(Plain(640, 360, 255)).left > 254.0f, "white misread");
+	Check(LightOf(StillPicture{}).left == 0.0f, "the light of nothing");
+	Check(LightOf(Plain(3, 3, 90)).top >= 0.0f, "a tiny picture");
+
+	// What is left of the picture's light under the shades, against white words: 4.5 to 1 at least.
+	const auto linear = [](double level) { const double v = level / 255.0; return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+	for(int level = 0; level <= 255; level += 5)
+	{
+		for(const float veil : { 0.0f, 0.34f, 0.8f })
+		{
+			const float shade = ShadeFor(static_cast<float>(level), veil);
+			Check(shade >= 0.0f && shade <= 0.85f, "a shade out of its limits");
+			const double left = 20.0 + (level - 20.0) * (1.0 - veil) * (1.0 - shade);
+			Check(level < 20 || 1.05 / (linear(left) + 0.05) >= 4.5, "white words on " + std::to_string(level) + " under a veil of " + std::to_string(veil) + " cannot be read");
+		}
+	}
+	Check(ShadeFor(60.0f, 0.0f) == 0.0f, "a dark picture darkened for nothing");
+}
+
+/// The files of the pictures: a console's identifier never leads out of their folder.
+void CheckSceneNames()
+{
+	std::vector<std::string> names;
+	for(const char *id : { "aabbccddeeff", "manual-192.0.2.10", "manual-192.0.2.1", "..\\..\\settings", "../../x", "a/b", "a\\b", "C:evil", "", "xbox-F400", "nul", "a_b", "a.b" })
+	{
+		const std::string name = Scenes::Name(id, false);
+		Check(name.find_first_of("/\\:*?\"<>|") == std::string::npos && name.find("..") == std::string::npos, "an unsafe name of file: " + name);
+		Check(name.starts_with("console-") && name.ends_with(".jpg") && !name.ends_with("-small.jpg"), "an unexpected name of file: " + name);
+		Check(Scenes::Name(id, true) != name, "the small picture has the name of the large one");
+		Check(std::find(names.begin(), names.end(), name) == names.end(), "two consoles with one file: " + name);
+		names.push_back(name);
+	}
+	Check(Scenes::Name(std::string(4000, 'x'), false).size() < 100, "a name of file without end");
+	const std::string capture = Scenes::CaptureName("Distalink 1.png", 1000, 5);
+	Check(capture == Scenes::CaptureName("Distalink 1.png", 1000, 5) && capture.size() == 20, "a capture without a steady name");
+	Check(capture != Scenes::CaptureName("Distalink 1.png", 1001, 5) && capture != Scenes::CaptureName("Distalink 1.png", 1000, 6)
+			&& capture != Scenes::CaptureName("Distalink 2.png", 1000, 5), "two captures with one small picture");
+}
+
+/// Written and read again; what is not a picture is refused, and leaves what was there.
+void CheckPictureFiles()
+{
+	const std::filesystem::path folder = std::filesystem::temp_directory_path() / ("distalink-check-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	std::filesystem::create_directories(folder);
+	StillPicture picture = Plain(640, 360, 40);
+	for(int y = 0; y < 360; y++)
+		for(int x = 320; x < 640; x++)
+			picture.pixels[(static_cast<size_t>(y) * 640 + x) * 4 + 2] = 220; // (the right half red)
+	Check(SavePicture(folder / "a.jpg", picture, 90), "a picture could not be written");
+	const auto read = LoadPicture(folder / "a.jpg", 4000, 4000);
+	Check(read && read->width == 640 && read->height == 360 && read->Usable(), "a picture could not be read again");
+	const size_t at = (static_cast<size_t>(180) * 640 + 500) * 4;
+	Check(std::abs(read->pixels[at + 2] - 220) < 12 && std::abs(read->pixels[at] - 40) < 12, "its colours changed");
+	const auto smaller = LoadPicture(folder / "a.jpg", 200, 200);
+	Check(smaller && smaller->width <= 200 && smaller->height <= 200 && smaller->width > 190, "a picture was not brought down");
+	const StillPicture reduced = Reduced(picture, 64, 36);
+	Check(reduced.Usable() && reduced.width == 64 && std::abs(reduced.pixels[(18 * 64 + 10) * 4] - 40) < 3, "a reduced picture is another one");
+	std::ofstream(folder / "b.jpg", std::ios::binary) << "not a picture at all";
+	Check(!LoadPicture(folder / "b.jpg", 100, 100), "a text read as a picture");
+	Check(!LoadPicture(folder / "none.jpg", 100, 100), "a file that does not exist read");
+	Check(!LoadPicture(std::vector<uint8_t>{}, 100, 100) && !LoadPicture(std::vector<uint8_t>(5000, 7), 100, 100), "noise read as a picture");
+	Check(!SavePicture(folder / "a.jpg", StillPicture{}, 90) && LoadPicture(folder / "a.jpg", 1000, 1000), "nothing written over a picture");
+	Check(!SavePicture(folder / "b.jpg" / "c.jpg", picture, 90), "a picture written inside a file");
+	Scenes::WriteCapture(folder / "a.jpg", folder / "captures" / "one.jpg");
+	Scenes::WriteCapture(folder / "a.jpg", folder / "captures" / "two.jpg");
+	Check(!Scenes::WriteCapture(folder / "b.jpg", folder / "captures" / "three.jpg"), "a small picture of nothing");
+	Scenes::SweepCaptures(folder / "captures", { "two.jpg" });
+	Check(!std::filesystem::exists(folder / "captures" / "one.jpg") && std::filesystem::exists(folder / "captures" / "two.jpg"), "the small pictures were not swept");
+	std::filesystem::remove_all(folder);
+}
+
 } // namespace
 
 int main()
@@ -3287,6 +3399,10 @@ int main()
 		std::printf("Colour table checks passed\n");
 		CheckReflexWatch();
 		std::printf("Reflex watch checks passed\n");
+		CheckBackdrop();
+		CheckSceneNames();
+		CheckPictureFiles();
+		std::printf("Pictures behind the interface checks passed\n");
 		return 0;
 	}
 	catch(const std::exception &e)

@@ -68,6 +68,9 @@ public:
 	/// started; ask VsrAvailable / HdrAvailable / DlssAvailable for each feature.
 	bool Init(ID3D11Device *device, ID3D11DeviceContext *context, const std::wstring &dataDir);
 	void Shutdown();
+	/// Shutdown between two streams: Init is to be called again for the next one.
+	void GiveBack();
+	bool Ready() const { return context_ != nullptr; }
 
 	bool VsrAvailable() const { return vsrAvailable_; }
 	/// Loads the network now (it takes a moment) so the first picture is not delayed.

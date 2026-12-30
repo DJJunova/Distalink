@@ -3,9 +3,14 @@
 #include "psr_nvidia.h"
 #include "util/Log.h"
 
+#include <psapi.h>
+
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <mutex>
+#include <string_view>
+#include <vector>
 
 namespace psr {
 
@@ -81,6 +86,30 @@ const PsrNvidiaApi *LoadModule()
 	return moduleApi;
 }
 
+/// NGX unloads its networks' libraries when it is shut down, and each of them leaves what it had
+/// allocated behind: some sixty megabytes every time (measured: a program that had shown four
+/// streams held 290 MB instead of 110). Loaded once and for all, they find it again.
+void KeepNetworksLoaded()
+{
+	std::vector<HMODULE> modules(1024);
+	DWORD size = 0;
+	if(!K32EnumProcessModules(GetCurrentProcess(), modules.data(), static_cast<DWORD>(modules.size() * sizeof(HMODULE)), &size))
+		return;
+	modules.resize(std::min<size_t>(modules.size(), size / sizeof(HMODULE)));
+	for(const HMODULE module : modules)
+	{
+		wchar_t path[1024] = {};
+		if(GetModuleFileNameW(module, path, static_cast<DWORD>(std::size(path))) == 0)
+			continue;
+		const std::wstring_view file(path);
+		// (the networks the driver brings, those NVIDIA's updates put in ProgramData, and CUDA)
+		if(file.find(L"\\NGX\\models\\") == std::wstring_view::npos && file.find(L"nvngx") == std::wstring_view::npos && file.find(L"nvcuda") == std::wstring_view::npos)
+			continue;
+		HMODULE kept = nullptr;
+		GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(module), &kept);
+	}
+}
+
 } // namespace
 
 const PsrNvidiaApi *NvidiaModule()
@@ -132,6 +161,14 @@ void RtxVideo::Shutdown()
 	vsrAvailable_ = false;
 	hdrAvailable_ = false;
 	dlssAvailable_ = false;
+}
+
+void RtxVideo::GiveBack()
+{
+	if(!context_)
+		return;
+	KeepNetworksLoaded();
+	Shutdown();
 }
 
 bool RtxVideo::PrepareVsr()

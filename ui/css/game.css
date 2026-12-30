@@ -1,0 +1,105 @@
+/* What lies over the game. The picture is the program's, under the page: flat colours, mostly
+   opaque, and nothing where nothing is said (the page is then taken out of the way altogether,
+   see lib/overlay.js). */
+
+.game { position: absolute; inset: 0; pointer-events: none; }
+.game > * { pointer-events: auto; }
+[data-cursor="hidden"], [data-cursor="hidden"] * { cursor: none !important; }
+
+/* ------------------------------------------------------------ HUD */
+.hud { position: absolute; z-index: 1; display: flex; flex-direction: column; gap: 1.2rem; max-width: min(48rem, calc(100vw - 4rem)); font-size: 1.6rem; font-weight: 600; pointer-events: none !important; transition: translate var(--fast) var(--ease); }
+.hud > * { zoom: var(--hud-scale, 1); }
+.hud[data-pos^="top"] { top: 2.4rem; }
+.hud[data-pos^="bottom"] { bottom: 2.4rem; }
+[data-winbar] .hud[data-pos="top-right"] { translate: 0 3.2rem; }
+.hud[data-pos$="left"] { left: 2.8rem; align-items: flex-start; }
+.hud[data-pos$="right"] { right: 2.8rem; align-items: flex-end; }
+.hud-line, .hud-more { background: rgb(var(--panel-rgb) / var(--hud-alpha, 0.82)); }
+.hud-line { display: flex; align-items: center; gap: 2rem; min-height: 4.4rem; padding: 0 2rem; border-radius: calc(2.2rem * var(--round)); white-space: nowrap; }
+.hud-v { font-weight: 700; min-width: 5.4rem; text-align: center; }
+.hud-health { display: inline-flex; align-items: center; gap: 0.9rem; }
+.hud-dot { width: 1rem; height: 1rem; border-radius: 50%; background: var(--ok); }
+[data-health="unstable"] .hud-dot, .hud-health[data-health="unstable"] .hud-dot { background: var(--warn); }
+[data-health="poor"] .hud-dot, .hud-health[data-health="poor"] .hud-dot { background: var(--bad); }
+.hud-more { width: 100%; padding: 1.6rem 2rem; border-radius: calc(2.4rem * var(--round)); }
+.hud-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.7rem 2.4rem; font-size: 1.45rem; }
+.hud-grid > div { display: flex; justify-content: space-between; gap: 1.2rem; }
+.hud-grid dt { color: var(--text-2); font-weight: 500; }
+.hud-wide { grid-column: 1 / -1; }
+.hud-wide dd { text-align: right; }
+.hud-charts { display: flex; flex-direction: column; gap: 1rem; margin-top: 1.2rem; }
+.hud-charts figcaption { display: flex; justify-content: space-between; font-size: 1.4rem; margin-bottom: 0.4rem; }
+.hud-charts canvas { display: block; width: 100%; height: 4.4rem; color: #fff; }
+[data-hud="text"] .hud-line, [data-hud="text"] .hud-more { background: none; text-shadow: 0 0 0.4rem rgb(0 0 0 / 0.9), 0 0.1rem 0.2rem #000; padding-inline: 0; }
+[data-hud="panel"] .hud-line, [data-hud="panel"] .hud-more { border-radius: 0.8rem; }
+
+/* ------------------------------------------------------------ short signs over the picture */
+.signs { position: absolute; left: 50%; top: 2.4rem; translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: 0.8rem; pointer-events: none !important; }
+.signs[data-low] { top: 11rem; }
+.sign { display: inline-flex; align-items: center; gap: 1rem; min-height: 4rem; padding: 0 1.8rem; border-radius: calc(2rem * var(--round)); background: rgb(var(--panel-rgb) / 0.86); font-size: 1.55rem; font-weight: 650; white-space: nowrap; animation: fade var(--move); }
+.sign--warn > .icon { color: var(--warn); }
+.sign--ok > .icon { color: var(--ok); }
+.sign .key { min-height: 2.6rem; }
+.ask { position: absolute; left: 50%; top: 2.4rem; translate: -50% 0; display: flex; align-items: center; gap: 1.6rem; max-width: calc(100vw - 6rem); padding: 1.2rem 1.2rem 1.2rem 2.4rem; border-radius: calc(3rem * var(--round)); background: rgb(var(--panel-rgb) / 0.95); animation: fade var(--move); }
+.ask > .icon { color: var(--warn); }
+.ask strong { display: block; font-size: 1.7rem; }
+.ask p { font-size: 1.5rem; color: var(--text-2); }
+.rumble { position: absolute; inset: 0; pointer-events: none !important; }
+.rumble i { position: absolute; top: 0; bottom: 0; width: 7vw; opacity: 0; transition: opacity 60ms linear; }
+.rumble i[data-side="left"] { left: 0; opacity: var(--rumble-l, 0); background: linear-gradient(90deg, rgb(255 255 255 / 0.55), transparent); }
+.rumble i[data-side="right"] { right: 0; opacity: var(--rumble-r, 0); background: linear-gradient(270deg, rgb(255 255 255 / 0.55), transparent); }
+
+/* The window's buttons, when the pointer comes near the top. The strip moves the window: its
+   place never changes, only what is in it appears. */
+.winbar { position: absolute; inset: 0 0 auto 0; height: 5.2rem; z-index: 2; display: flex; justify-content: flex-end; align-items: center; padding: 0 1.2rem; }
+.winbar[data-movable] { app-region: drag; }
+.winbar button { app-region: no-drag; }
+.winbar-in { display: flex; gap: 0.2rem; padding: 0.3rem; border-radius: 1.8rem; background: rgb(var(--panel-rgb) / 0.82); opacity: 0; transition: opacity var(--fast); }
+.winbar[data-shown] .winbar-in { opacity: 1; }
+.winbar .top-btn { width: 3.8rem; height: 3.8rem; border-radius: 1.4rem; }
+
+/* ------------------------------------------------------------ the menu over the game */
+.menu { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: none; color: var(--text); overflow: hidden; app-region: no-drag; }
+.menu::backdrop { background: none; }
+.menu-shade { position: absolute; inset: auto 0 0 0; height: 34rem; background: linear-gradient(0deg, rgb(var(--panel-rgb) / 0.92) 0, rgb(var(--panel-rgb) / 0.74) 42%, rgb(var(--panel-rgb) / 0) 100%); animation: fade 0.12s; pointer-events: none; }
+.menu-who { position: absolute; left: 6.4rem; bottom: 8.6rem; width: 26rem; animation: fade 0.12s; }
+.menu-who strong { display: block; font-size: 2.6rem; line-height: 1.1; font-weight: 750; font-stretch: 112%; letter-spacing: -0.01em; }
+.menu-who > span { white-space: nowrap; display: flex; align-items: center; gap: 0.8rem; margin-top: 0.7rem; font-size: 1.6rem; color: rgb(255 255 255 / 0.9); }
+.dock { position: absolute; left: 34rem; bottom: 6.2rem; display: flex; align-items: flex-end; gap: 0.6rem; animation: rise 0.16s var(--ease); }
+.dock-it { position: relative; width: 11.2rem; height: 9.2rem; border-radius: calc(2.4rem * var(--round)); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.9rem; font-size: 1.5rem; font-weight: 600; color: rgb(255 255 255 / 0.94); transition: background-color var(--fast); }
+.dock-it:hover { background: rgb(255 255 255 / 0.15); }
+.dock-it[aria-expanded="true"], .dock-it[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
+.dock-it--leave { color: var(--bad); }
+.dock-sep { width: 0.15rem; height: 5.2rem; margin: 0 1rem 2rem; background: rgb(255 255 255 / 0.3); }
+.panel { position: absolute; bottom: 17.4rem; width: 54rem; padding: 1rem; border-radius: calc(3rem * var(--round)); background: rgb(var(--panel-rgb) / 0.93); animation: rise 0.14s var(--ease); }
+.ln { display: flex; align-items: center; gap: 1.2rem; min-height: 6.2rem; padding: 0.8rem 1rem 0.8rem 2rem; border-radius: calc(2.1rem * var(--round)); }
+.ln:focus-within { background: rgb(255 255 255 / 0.12); }
+.ln-text { flex: 1; min-width: 0; font-size: 1.7rem; font-weight: 600; line-height: 1.25; }
+.ln-text small { display: block; margin-top: 0.2rem; font-size: 1.4rem; font-weight: 500; color: var(--text-2); }
+.ln .pick { background: none; min-height: 4.4rem; flex: none; }
+.ln .pick-step { width: 4.4rem; height: 4.4rem; }
+.ln .pick-value { width: 16.4rem; min-height: 4.4rem; padding: 0 0.6rem; font-size: 1.65rem; line-height: 1.15; }
+.ln .slider { width: 24rem; flex: none; margin-right: 1rem; }
+.ln .btn { min-width: 11rem; }
+[data-input="pad"] .ln .pick-value:focus, [data-input="keys"] .ln .pick-value:focus-visible { outline-offset: -0.1rem; }
+.menu .hints { left: 6.4rem; bottom: 1.6rem; }
+
+@media (max-width: 1080px) {
+  .menu-who { left: 2.4rem; bottom: 17rem; width: auto; }
+  .menu-who strong { font-size: 2rem; }
+  .dock { left: 2rem; right: 2rem; justify-content: space-between; gap: 0.2rem; }
+  .dock-it { width: auto; flex: 1; min-width: 0; font-size: 1.3rem; }
+  .dock-sep { margin-inline: 0.2rem; }
+  .panel { left: 2rem !important; bottom: 23rem; width: min(54rem, calc(100% - 4rem)); }
+  .menu .hints { left: 2.4rem; }
+}
+@media (max-width: 760px) {
+  .dock-it span { display: none; }
+  .dock-it { height: 5.6rem; }
+  .ln .slider { width: 14rem; }
+  .ln .pick-value { width: 12rem; }
+}
+
+/* waiting for the console to come back, over the last picture */
+.back { position: absolute; left: 50%; top: 50%; translate: -50% -50%; display: flex; flex-direction: column; align-items: center; gap: 1.6rem; width: min(52rem, calc(100vw - 4rem)); padding: 3.4rem; border-radius: var(--r-panel); background: rgb(var(--panel-rgb) / 0.94); text-align: center; }
+.back h2 { font-size: 2.8rem; }

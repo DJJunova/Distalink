@@ -185,6 +185,10 @@ bool D3DDevice::Create(const std::string &preferredAdapter)
 			tearing_ = allowTearing != FALSE;
 	}
 
+	LARGE_INTEGER driver{};
+	if(adapter_ && SUCCEEDED(adapter_->CheckInterfaceSupport(__uuidof(IDXGIDevice), &driver)))
+		info_.driver = static_cast<uint64_t>(driver.QuadPart);
+
 	ProbeDecoders();
 	LogInfo("gpu", "{} ({} MB) feature level {:#x}, tearing {}, hardware decode: H.264 {}, HEVC {}, HEVC 10-bit {}", info_.name,
 			info_.dedicatedBytes / (1024 * 1024), static_cast<unsigned>(level), tearing_, decodeH264_, decodeHevc_, decodeHevc10_);

@@ -1,6 +1,6 @@
 // Read-only helpers that turn host state into what the screens show.
 import { t } from './i18n.js';
-import { fmtDay, fmtDuration, fmtMs, fmtResName } from './format.js';
+import { fmtResName } from './format.js';
 import { getItem, optionLabel, capability } from './schema.js';
 
 // ------------------------------------------------------------------ streamer mode
@@ -15,6 +15,13 @@ export const STATUS_TONE = { ready: 'ok', standby: 'warn', offline: 'neutral', u
 
 export function statusLabel(status) {
   return t(`status.${status in STATUS_TONE ? status : 'unknown'}`);
+}
+
+/** How a console is, in words. long: a sentence of the home rather than a line of a list. */
+export function consoleState(console, long = false) {
+  if (!console.registered) return t('consoles.notPaired');
+  if (console.status === 'unknown') return t(long ? 'play.looking' : 'conn.scanning.short');
+  return statusLabel(console.status);
 }
 
 /** The console the home hero shows: explicit selection, else pinned, else last used. */
@@ -59,29 +66,10 @@ export const isXbox = (console) => !!console && console.platform === 'xbox';
 
 export function primaryAction(console) {
   if (!console.registered) return { kind: 'pair', label: t('action.pair'), icon: 'link' };
-  if (console.status === 'ready') return { kind: 'connect', label: t('action.connect'), icon: 'play' };
+  // (not known yet, in the first moments: the host finds out by itself, and wakes it if it must)
+  if (console.status === 'ready' || console.status === 'unknown') return { kind: 'connect', label: t('action.connect'), icon: 'play' };
   if (console.status === 'standby') return { kind: 'wake', label: t('action.wakeAndPlay'), icon: 'power' };
   return { kind: 'retry', label: t('action.notFoundRetry'), icon: 'refresh' };
-}
-
-export function lastSessionLine(console) {
-  const s = console.lastSession;
-  if (!console.registered) return t('home.hero.needsPairing');
-  if (!s) return t('home.hero.neverPlayed');
-  return t('home.hero.lastSession', {
-    day: fmtDay(s.startedAt, true),
-    duration: fmtDuration(s.durationSec),
-    latency: fmtMs(s.avgLatencyMs, s.avgLatencyMs < 10 && s.avgLatencyMs % 1 !== 0 ? 1 : 0),
-  });
-}
-
-/** Letter shown in a console avatar when no icon was chosen. */
-export function consoleInitial(name) {
-  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
-  const skip = /^(ps[45]?|playstation|du|de|la|le|des|the|of|console)$/i;
-  // The distinctive word ("salon" in "PS5 du salon"); addresses and model names do not count.
-  const word = [...words].reverse().find((w) => !skip.test(w) && /^\p{L}/u.test(w)) || words.find((w) => /^\p{L}/u.test(w)) || words[0] || '?';
-  return [...word][0].toUpperCase();
 }
 
 // ------------------------------------------------------------------ picture
@@ -208,17 +196,3 @@ export function batteryTone(pct) {
   return pct <= 15 ? 'bad' : pct <= 30 ? 'warn' : null;
 }
 
-// ------------------------------------------------------------------ PSN
-export function psnStatus(psn) {
-  if (psn && psn.signedIn) return { tone: 'ok', label: t('psn.linked') };
-  if (psn && psn.hasAccountId) return { tone: 'neutral', label: t('psn.idOnly') };
-  return { tone: 'neutral', label: t('psn.notLinked'), hollow: true };
-}
-
-// ------------------------------------------------------------------ stream
-export const PHASE_LABEL_KEYS = {
-  idle: 'phase.idle', waking: 'phase.waking', connecting: 'phase.connecting', pin: 'phase.pin',
-  streaming: 'phase.streaming', reconnecting: 'phase.reconnecting', ending: 'phase.ending', error: 'phase.error',
-};
-
-export const HEALTH_TONE = { excellent: 'ok', good: 'ok', unstable: 'warn', poor: 'bad' };

@@ -324,9 +324,9 @@ bool App::StartStream(const std::string &consoleId, const std::string &profileId
 	if(!request.hardwareDecode && request.bitrateKbps > 50000 && !request.disableVideo)
 	{
 		Toast("warning", Tr("Décodeur logiciel et débit élevé : au-delà d'environ 50 Mb/s, le processeur peut ne plus suivre et l'image saccader. "
-								 "Le décodeur matériel (Réglages > Image et 4K > Décodage) n'a pas cette limite.",
+								 "Le décodeur matériel (Réglages > Image > HDR, 10 bits, décodage) n'a pas cette limite.",
 								 "Software decoder and high bitrate: above about 50 Mb/s the processor may fall behind and the picture stutter. "
-								 "The hardware decoder (Settings > Picture and 4K > Decoding) has no such limit."));
+								 "The hardware decoder (Settings > Picture > HDR, 10-bit, decoding) has no such limit."));
 	}
 
 	if(!internet && console->host.empty())
@@ -462,6 +462,8 @@ std::string App::PsnTokenForStream()
 void App::LaunchStream(StreamRequest request)
 {
 	compare_ = false;
+	StopPreview();
+	renderer_.SetStreamName(request.console.id);
 	// A stream started over the one under way (a lower profile on an unstable
 	// network, another console): the old one is ended from here, which is no news
 	// for the lookout; on the same console it keeps watching the new stream.
@@ -481,6 +483,7 @@ void App::OnStreamChanged()
 	UpdateTickRate();
 	const bool active = stream_->Active();
 	const bool streaming = stream_->Streaming();
+	renderer_.HoldGraphics(active);
 
 	if(active && !wasStreamActive_)
 	{
@@ -547,6 +550,9 @@ void App::OnStreamChanged()
 		UpdateWindowCorners();
 	wasStreamActive_ = active;
 	wasStreaming_ = streaming;
+	if(!streaming)
+		pageWanted_ = true; // (what comes next is the page's to say)
+	UpdatePage();
 
 	UpdateInputRouting();
 	PushState({ "stream" });
@@ -605,7 +611,11 @@ void App::UpdateInputRouting()
 	const bool streaming = (stream_ && stream_->Streaming()) || DevStreamShown();
 	const bool playing = streaming && windowActive_ && !overlayInteractive_;
 
-	input_.SetGameInputEnabled(streaming && (windowActive_ || settings_.GetBool("input.background")), playing);
+	// A menu open over the game has the controllers, as it has the keyboard; so has the rest of
+	// the interface when no game is on screen. (Behind another window, they stay with the game
+	// when the settings say so.)
+	input_.SetGameInputEnabled(streaming && (windowActive_ ? !overlayInteractive_ : settings_.GetBool("input.background")), playing);
+	input_.SetNavEnabled(uiReady_ && windowActive_ && (!streaming || overlayInteractive_) && !shuttingDown_);
 	audio_.SetMuted(userMuted_ || (!windowActive_ && settings_.GetBool("audio.muteInBackground")));
 	if(!playing && mouseCaptured_)
 		SetMouseCaptured(false);
@@ -626,6 +636,34 @@ void App::UpdateInputRouting()
 		web_.Focus();
 		pageHasFocus_ = true;
 	}
+}
+
+void App::UpdatePage()
+{
+	const bool playing = (stream_ && stream_->Streaming()) || DevStreamShown();
+	const bool hide = window_.Minimized() || (playing && !pageWanted_ && !overlayInteractive_);
+	if(hide == pageHidden_ || !web_.Ready())
+		return;
+	pageHidden_ = hide;
+	if(!hide)
+		web_.SetMemoryLow(false);
+	web_.SetVisible(!hide);
+	if(hide)
+		web_.SetMemoryLow(true);
+	else
+		window_.RaiseResizeHandle();
+}
+
+/// The pointer moves over the picture while the page is out of the way: the window's buttons
+/// are the page's, it comes back for them.
+void App::OnPointer()
+{
+	window_.HidePointer(false);
+	if(!pageHidden_ || window_.Minimized())
+		return;
+	pageWanted_ = true;
+	UpdatePage();
+	Emit("pointer", nullptr);
 }
 
 void App::SetMouseCaptured(bool captured)
@@ -762,10 +800,13 @@ void App::RunHotkey(const std::string &action)
 {
 	if(action == "fullscreen")
 		ToggleFullscreen();
-	else if(action == "quickMenu")
-		Emit("hotkey", { { "action", "quickMenu" } });
-	else if(action == "hud")
-		Emit("hotkey", { { "action", "hud" } });
+	else if(action == "quickMenu" || action == "hud")
+	{
+		// (the page may be out of the way: it is brought back while it hears of it)
+		pageWanted_ = true;
+		UpdatePage();
+		Emit("hotkey", { { "action", action } });
+	}
 	else if(action == "screenshot")
 		TakeScreenshot(0);
 	else if(action == "mute")
@@ -1004,6 +1045,8 @@ void App::CmdStreamStop(int64_t id, const json &args)
 		UpdateWindowCorners();
 		LeaveStreamWindow();
 		SetMouseCaptured(false);
+		pageWanted_ = true;
+		UpdatePage();
 		UpdateInputRouting();
 		Reply(id);
 		PushState({ "stream" });
@@ -1054,6 +1097,7 @@ void App::CmdStreamButton(int64_t id, const json &args)
 
 void App::CmdStreamGoHome(int64_t id, const json &)
 {
+	renderer_.HoldPicture(); // (the game leaves the screen now)
 	if(!stream_->GoHome())
 		input_.TapButton(PSR_BUTTON_PS);
 	Reply(id);

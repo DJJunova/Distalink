@@ -155,6 +155,12 @@ export function registerMiscCommands(core) {
     return core.captures;
   };
 
+  c['captures.small'] = ({ file }) => {
+    const item = core.captures.find((x) => x.file === file);
+    if (!item) core.fail('not_found', 'This file no longer exists');
+    return { url: item.thumbnail };
+  };
+
   c['captures.reveal'] = ({ file }) => {
     if (!core.captures.some((x) => x.file === file)) core.fail('not_found', 'This file no longer exists');
     core.log('info', 'shell', `reveal: ${file}`);

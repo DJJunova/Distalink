@@ -59,10 +59,3 @@ export function isUsableCombo(combo) {
   return /^F\d{1,2}$/.test(key) || ['Home', 'End', 'Insert', 'Pause', 'PageUp', 'PageDown', 'ScrollLock', 'PrintScreen'].includes(key);
 }
 
-export function isEditableTarget(target) {
-  if (!target || !target.tagName) return false;
-  const tag = target.tagName;
-  if (tag === 'TEXTAREA' || target.isContentEditable) return true;
-  if (tag !== 'INPUT') return false;
-  return !['checkbox', 'radio', 'range', 'button', 'color', 'file'].includes(target.type);
-}

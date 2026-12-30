@@ -366,6 +366,10 @@ struct InputHub::Pad
 	/// Buttons held, one bit per SDL button number (what they send is decided
 	/// when the state is built, so a remapping applies at once).
 	uint32_t physical = 0;
+	/// Those of them the game does not get: they were pressed for the interface, and are
+	/// still held (see SetNavEnabled).
+	uint32_t withheld = 0;
+	bool withheldL2 = false, withheldR2 = false;
 	int16_t axis[4] = {};
 	uint8_t l2 = 0;
 	uint8_t r2 = 0;
@@ -615,6 +619,30 @@ void InputHub::SetDpadTouchChanged(std::function<void(bool)> callback)
 {
 	std::lock_guard lock(mutex_);
 	dpadTouchChanged_ = std::move(callback);
+}
+
+void InputHub::SetNavSink(NavSink sink)
+{
+	std::lock_guard lock(mutex_);
+	navSink_ = std::move(sink);
+}
+
+void InputHub::SetNavEnabled(bool enabled)
+{
+	{
+		std::lock_guard lock(mutex_);
+		if(navEnabled_ == enabled)
+			return;
+		navEnabled_ = enabled;
+	}
+	Wake();
+	idleWake_.notify_all();
+}
+
+void InputHub::SetHomePressed(std::function<void()> callback)
+{
+	std::lock_guard lock(mutex_);
+	homePressed_ = std::move(callback);
 }
 
 void InputHub::SetRumbleSink(RumbleSink sink)
@@ -1359,7 +1387,7 @@ uint32_t InputHub::MappedButtons(const Pad &pad) const
 	// not on what is sent: a button the user gave another role sends exactly that.
 	const bool byLabel = pad.nintendoLabels && !live_.buttonsByPosition;
 	uint32_t bits = 0;
-	for(uint32_t held = pad.physical, button = 0; held != 0; held >>= 1, button++)
+	for(uint32_t held = pad.physical & ~pad.withheld, button = 0; held != 0; held >>= 1, button++)
 	{
 		if(held & 1u)
 			bits |= live_.remap[byLabel && button < 4 ? (button ^ 1u) : button];
@@ -1388,7 +1416,7 @@ void InputHub::TickMenuChord()
 	bool enabled;
 	{
 		std::lock_guard lock(mutex_);
-		enabled = controllersEnabled_;
+		enabled = controllersEnabled_ || navEnabled_; // (it closes the menu it opened)
 	}
 	const uint32_t chord = live_.menuChord;
 	bool held = false;
@@ -1410,6 +1438,145 @@ void InputHub::TickMenuChord()
 			callback();
 	}
 	menuChordHeld_ = held;
+}
+
+namespace {
+
+/// What a controller asks of the interface, and the name it is told by.
+enum NavBit : uint32_t
+{
+	kNavUp = 1u << 0,
+	kNavDown = 1u << 1,
+	kNavLeft = 1u << 2,
+	kNavRight = 1u << 3,
+	kNavAccept = 1u << 4,
+	kNavBack = 1u << 5,
+	kNavExtra = 1u << 6,
+	kNavMore = 1u << 7,
+	kNavPrevious = 1u << 8,
+	kNavNext = 1u << 9,
+	kNavPageUp = 1u << 10,
+	kNavPageDown = 1u << 11,
+	kNavMenu = 1u << 12,
+};
+constexpr const char *kNavNames[] = { "up", "down", "left", "right", "accept", "back", "extra", "more", "previous", "next", "pageUp", "pageDown", "menu" };
+constexpr uint32_t kNavDirections = kNavUp | kNavDown | kNavLeft | kNavRight;
+/// Held, these are pressed again and again: slowly at first, then faster.
+constexpr uint32_t kNavRepeating = kNavDirections | kNavPageUp | kNavPageDown;
+constexpr int64_t kNavFirstAgainMs = 360;
+constexpr int64_t kNavAgainMs = 105;
+constexpr int64_t kNavFastMs = 60;
+constexpr int kNavFastAfter = 7;
+constexpr int64_t kNavBackHeldMs = 800;
+/// A stick counts as a direction from the first share of its travel on, until it is back under the second.
+constexpr float kNavStickOn = 0.58f;
+constexpr float kNavStickOff = 0.40f;
+
+} // namespace
+
+/// The controllers in the interface: each thing they ask of it, once when the button is
+/// pressed, then again while it is held for those that repeat.
+void InputHub::TickNav(int64_t now)
+{
+	NavSink sink;
+	{
+		std::lock_guard lock(mutex_);
+		if(navEnabled_)
+			sink = navSink_;
+	}
+	uint32_t held = 0;
+	float scroll = 0.0f;
+	for(const Pad *pad : pads_)
+	{
+		const auto down = [pad](SDL_GamepadButton button) { return (pad->physical >> button) & 1u; };
+		// (by its labels on a Nintendo controller, where A is on the right, as in the game)
+		const bool byLabel = pad->nintendoLabels && !live_.buttonsByPosition;
+		held |= down(SDL_GAMEPAD_BUTTON_DPAD_UP) ? kNavUp : 0u;
+		held |= down(SDL_GAMEPAD_BUTTON_DPAD_DOWN) ? kNavDown : 0u;
+		held |= down(SDL_GAMEPAD_BUTTON_DPAD_LEFT) ? kNavLeft : 0u;
+		held |= down(SDL_GAMEPAD_BUTTON_DPAD_RIGHT) ? kNavRight : 0u;
+		held |= down(byLabel ? SDL_GAMEPAD_BUTTON_EAST : SDL_GAMEPAD_BUTTON_SOUTH) ? kNavAccept : 0u;
+		held |= down(byLabel ? SDL_GAMEPAD_BUTTON_SOUTH : SDL_GAMEPAD_BUTTON_EAST) ? kNavBack : 0u;
+		held |= down(byLabel ? SDL_GAMEPAD_BUTTON_NORTH : SDL_GAMEPAD_BUTTON_WEST) ? kNavExtra : 0u;
+		held |= down(byLabel ? SDL_GAMEPAD_BUTTON_WEST : SDL_GAMEPAD_BUTTON_NORTH) ? kNavMore : 0u;
+		held |= down(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ? kNavPrevious : 0u;
+		held |= down(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? kNavNext : 0u;
+		held |= pad->l2 > 128 ? kNavPageUp : 0u;
+		held |= pad->r2 > 128 ? kNavPageDown : 0u;
+		held |= down(SDL_GAMEPAD_BUTTON_START) ? kNavMenu : 0u;
+		// The left stick: the direction it is pushed in most.
+		const float x = static_cast<float>(pad->axis[0]) / 32767.0f, y = static_cast<float>(pad->axis[1]) / 32767.0f;
+		const auto pushed = [this](float amount, uint32_t bit) { return amount > ((navHeld_ & bit) != 0 ? kNavStickOff : kNavStickOn); };
+		if(std::fabs(x) > std::fabs(y))
+			held |= pushed(-x, kNavLeft) ? kNavLeft : pushed(x, kNavRight) ? kNavRight : 0u;
+		else
+			held |= pushed(-y, kNavUp) ? kNavUp : pushed(y, kNavDown) ? kNavDown : 0u;
+		const float turn = static_cast<float>(pad->axis[3]) / 32767.0f;
+		if(std::fabs(turn) > std::fabs(scroll))
+			scroll = turn;
+	}
+	if(held != 0 || std::fabs(scroll) > 0.2f)
+		navUsedMs_ = now;
+	if(!sink)
+	{
+		if(navOn_)
+		{
+			// (the game takes the controllers back: what is still held was pressed for the interface)
+			navOn_ = false;
+			for(Pad *pad : pads_)
+			{
+				pad->withheld = pad->physical;
+				pad->withheldL2 = pad->l2 > 20;
+				pad->withheldR2 = pad->r2 > 20;
+			}
+			dirty_ = true;
+		}
+		navHeld_ = held;
+		return;
+	}
+	if(!navOn_)
+	{
+		// (what is held when it begins was pressed for the game, or for another program)
+		navOn_ = true;
+		navHeld_ = held;
+		navRepeats_ = 0;
+		navUsedMs_ = now;
+	}
+	const uint32_t pressed = held & ~navHeld_;
+	navHeld_ = held;
+	for(size_t i = 0; i < std::size(kNavNames); i++)
+	{
+		if((pressed >> i) & 1u)
+			sink(kNavNames[i], false, 0.0f);
+	}
+	if(const uint32_t first = pressed & (kNavRepeating | kNavBack); first != 0)
+	{
+		navRepeats_ = first & (~first + 1u); // (one at a time)
+		navTimes_ = 0;
+		navNextMs_ = now + (navRepeats_ == kNavBack ? kNavBackHeldMs : kNavFirstAgainMs);
+	}
+	else if(navRepeats_ != 0 && (held & navRepeats_) == 0)
+		navRepeats_ = 0;
+	else if(navRepeats_ != 0 && now >= navNextMs_)
+	{
+		navTimes_++;
+		for(size_t i = 0; i < std::size(kNavNames); i++)
+		{
+			if((navRepeats_ >> i) & 1u)
+				sink(kNavNames[i], true, 0.0f);
+		}
+		if(navRepeats_ == kNavBack)
+			navRepeats_ = 0;
+		else
+			navNextMs_ = std::max(now, navNextMs_) + (navTimes_ >= kNavFastAfter ? kNavFastMs : kNavAgainMs);
+	}
+	// The right stick scrolls, the further it is pushed the faster.
+	if(std::fabs(scroll) > 0.2f && now - navScrollMs_ >= 8)
+	{
+		navScrollMs_ = now;
+		const float amount = (std::fabs(scroll) - 0.2f) / 0.8f;
+		sink("scroll", false, std::copysign(std::min(1.0f, amount * amount * 0.7f + amount * 0.3f), scroll));
+	}
 }
 
 /// The combination that switches the D-pad between its normal role and swipes
@@ -1561,8 +1728,8 @@ void InputHub::Publish()
 				else if(raw > 127)
 					mapped |= target;
 			};
-			drive(ShapeTrigger(pad->l2, tuning.triggerDeadzone), tuning.remapL2);
-			drive(ShapeTrigger(pad->r2, tuning.triggerDeadzone), tuning.remapR2);
+			drive(pad->withheldL2 ? 0 : ShapeTrigger(pad->l2, tuning.triggerDeadzone), tuning.remapL2);
+			drive(pad->withheldR2 ? 0 : ShapeTrigger(pad->r2, tuning.triggerDeadzone), tuning.remapR2);
 			if(mapped & kPadL2)
 				l2 = 255;
 			if(mapped & kPadR2)
@@ -1770,6 +1937,16 @@ void InputHub::Publish()
 
 	if(haveLastState_ && std::memcmp(&out, &lastState_, sizeof(out)) == 0)
 		return;
+	if((out.buttons & PSR_BUTTON_PS) != 0 && !(haveLastState_ && (lastState_.buttons & PSR_BUTTON_PS) != 0))
+	{
+		std::function<void()> pressed;
+		{
+			std::lock_guard lock(mutex_);
+			pressed = homePressed_;
+		}
+		if(pressed)
+			pressed();
+	}
 	lastState_ = out;
 	haveLastState_ = true;
 	sink(out);
@@ -1866,11 +2043,16 @@ void InputHub::ThreadMain()
 			if(!haveSink_ && !testSink_ && !testingRumble && !controllersChanged)
 			{
 				// Without an SDL window, SDL_WaitEventTimeout internally pumps every
-				// millisecond. At rest, only device changes and battery status need polling.
-				idleWake_.wait_for(lock, std::chrono::milliseconds(100), [this] { return !running_ || !tasks_.empty() || testSink_; });
+				// millisecond. At rest, only device changes and battery status need polling;
+				// a controller in the interface is looked at often enough to feel immediate, and
+				// less so once it has been left alone for a while.
+				const bool moving = navEnabled_ && navSink_ && !pads_.empty();
+				const int64_t quietMs = moving ? NowMs() - navUsedMs_ : 0;
+				const auto rest = std::chrono::milliseconds(!moving ? 100 : quietMs < 4000 ? 4 : quietMs < 60000 ? 12 : 25);
+				idleWake_.wait_for(lock, rest, [this, moving] { return !running_ || !tasks_.empty() || testSink_ || (navEnabled_ && navSink_ && !pads_.empty()) != moving; });
 			}
 			testing = static_cast<bool>(testSink_);
-			pollPad = controllersEnabled_ && !pads_.empty();
+			pollPad = (controllersEnabled_ || navEnabled_) && !pads_.empty();
 		}
 		if(!running_)
 			break;
@@ -1943,7 +2125,10 @@ void InputHub::ThreadMain()
 									lastPadInputMs_.store(NowMs(), std::memory_order_relaxed);
 							}
 							else
+							{
 								pad->physical &= ~bit;
+								pad->withheld &= ~bit;
+							}
 							dirty_ = true;
 							TickMenuChord();
 							// The matching release can already be next in the SDL queue.
@@ -1971,9 +2156,11 @@ void InputHub::ThreadMain()
 								break;
 							case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
 								pad->l2 = static_cast<uint8_t>(std::clamp(event.gaxis.value >> 7, 0, 255));
+								pad->withheldL2 = pad->withheldL2 && pad->l2 > 20;
 								break;
 							case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
 								pad->r2 = static_cast<uint8_t>(std::clamp(event.gaxis.value >> 7, 0, 255));
+								pad->withheldR2 = pad->withheldR2 && pad->r2 > 20;
 								break;
 							default:
 								break;
@@ -2065,6 +2252,7 @@ void InputHub::ThreadMain()
 		TickHaptics();
 		const int64_t now = NowMs();
 		TickMenuChord();
+		TickNav(now);
 		TickDpadChord(now);
 		for(Pad *pad : pads_)
 		{

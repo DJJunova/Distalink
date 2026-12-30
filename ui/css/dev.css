@@ -1,0 +1,12 @@
+/* The development panel (a plain browser only, Ctrl+Shift+D). */
+.dev { position: fixed; inset: 1.6rem 1.6rem 1.6rem auto; margin: 0; width: 42rem; max-height: none; padding: 0; border: 0; border-radius: 2.4rem; background: rgb(var(--panel-rgb) / 0.98); color: var(--text); flex-direction: column; box-shadow: 0 0 0 0.1rem var(--line); }
+.dev:popover-open { display: flex; }
+.dev-head { display: flex; align-items: center; gap: 1rem; padding: 1.2rem 1.2rem 1.2rem 2rem; }
+.dev-head h2 { flex: 1; font-size: 1.8rem; }
+.dev-body { display: flex; flex-direction: column; gap: 1.8rem; padding: 0 2rem 2rem; overflow-y: auto; }
+.dev-group { display: flex; flex-direction: column; gap: 0.8rem; }
+.dev-group > h3 { font-size: 1.4rem; color: var(--text-2); }
+.dev-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+.dev-grid .btn { white-space: normal; font-size: 1.4rem; }
+.dev-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 4rem; }
+.dev-state { font: 500 1.2rem ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }

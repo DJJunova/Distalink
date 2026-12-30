@@ -26,7 +26,7 @@
   <a href="README.fr.md">Français</a>
 </p>
 
-![The Distalink home screen](docs/images/home.png)
+![The Distalink home screen: the last picture of the game, and one button to be back in it](docs/images/home.jpg)
 
 Distalink streams your PlayStation 5, PlayStation 4 or Xbox (One, Series X|S) to a Windows PC: a PlayStation over your local network with the Remote Play protocol of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng), an Xbox at home or away through Microsoft's servers, over WebRTC. It is built for large, high-refresh-rate displays: the picture is decoded on the graphics card, enlarged to 4K with the best method your PC offers, and shown with as little delay as possible.
 
@@ -46,15 +46,15 @@ Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps yo
 - **Even motion**: every picture is shown at a display refresh chosen for it, so that pictures stay on screen the same time each instead of landing on one refresh or the next by luck, on an irregular network too (see [Even motion on the display](#even-motion-on-the-display)).
 - **Low latency**: priority threads, pictures kept back only as long as the motion needs, **NVIDIA Reflex** as an option on NVIDIA cards (0.5 to 1.4 ms less to the display, see [NVIDIA Reflex](#nvidia-reflex)), an on-screen HUD with latency, the measured time from a picture's arrival to the screen, bitrate and losses, and a network diagnostic.
 - **The picture to your taste**: ready-made styles (Vivid, Cinema, Soft, Visibility, Night, Black and white), shadows, highlights, vibrance, clarity, film grain, `.cube` colour files, a clean-up of what compression leaves; and four **express settings** that change the picture and its motion in one click.
-- **A modern interface** in English and French: simple settings with an "Advanced settings" switch, each setting in a single place, stream profiles, screenshots, shortcuts, themes.
-- **Automatic updates** from the releases published here: checked at start-up and every 12 hours (or with **About > Check for updates**), downloaded outside streams, verified against GitHub's SHA-256, installed when you close Distalink (Windows asks for consent).
-- **Patch notes in the application**: what each release published here changed, shown once after an update and at any time in **About > Patch notes**, in the language of the interface.
+- **An interface that opens on your game**, in English and French: the last picture of each console fills the home, and one button takes you back there. The settings of the picture are seen on that same picture, received on one side of a line and shown on the other, with what they cost your graphics card. All of it can be used **with the controller**, in a game too (see [The interface](#the-interface)).
+- **Automatic updates** from the releases published here: checked at start-up and every 12 hours (or with **Settings > Application > Check for updates**), downloaded outside streams, verified against GitHub's SHA-256, installed when you close Distalink (Windows asks for consent).
+- **Patch notes in the application**: what each release published here changed, shown once after an update and at any time in **Settings > Application > What's new**, in the language of the interface.
 
 ## Screenshots
 
-| Welcome | Picture and 4K | Settings |
+| In the game | Picture settings | Controls |
 | --- | --- | --- |
-| ![Welcome screen](docs/images/welcome.png) | ![Picture and 4K](docs/images/image.png) | ![Stream settings](docs/images/settings.png) |
+| ![The menu over the game](docs/images/game.jpg) | ![The settings of the picture, seen on the last picture of the game](docs/images/picture.jpg) | ![The controls](docs/images/controls.jpg) |
 
 ## Install
 
@@ -64,17 +64,38 @@ Download **`Distalink-…-Setup.exe`** from the [latest release](https://github.
 
 1. On the console, enable **Settings > System > Remote Play > Enable Remote Play**. To wake it from the PC, also enable, in **Settings > System > Power Saving > Features Available in Rest Mode**, "Stay Connected to the Internet" and "Enable Turning On PS5 from Network".
 2. In Distalink, sign in to PlayStation Network. The sign-in happens on Sony's own page: Distalink never sees your password.
-3. Pair the console with the 8-digit code shown in **Settings > System > Remote Play > Pair Device**, then click **Connect**.
+3. Pair the console with the 8-digit code shown in **Settings > System > Remote Play > Pair Device**, then click **Play**.
 
 **Xbox (One, Series X|S)**
 
 1. On the console, open **Settings > Devices & connections > Remote features** and check "Enable remote features". To wake it from the PC, choose the "Sleep" power mode.
-2. In Distalink, **Sign in with Microsoft (Xbox)** (on the Consoles page, or with the Xbox button at the top) shows a code to enter on microsoft.com/link. The sign-in happens on Microsoft's own page: Distalink never sees your password.
-3. Your consoles appear in the list, with their state: click **Connect**, or **Wake and play** for one in Sleep mode. Away from home, if the connection fails, forward ports 9002 and 3074 to the console on your router.
+2. In Distalink, **Add a console > Link my Microsoft account** shows a code to enter on microsoft.com/link. The sign-in happens on Microsoft's own page: Distalink never sees your password.
+3. Your consoles appear in the list, with their state: click **Play**, or **Wake and play** for one in Sleep mode. Away from home, if the connection fails, forward ports 9002 and 3074 to the console on your router.
 
-Later versions install themselves (see **About > Updates**), with the components you chose.
+Later versions install themselves (see **Settings > Application**), with the components you chose.
 
 Requirements: 64-bit Windows 10 (1809 or later) or Windows 11, the Microsoft Edge WebView2 component (part of Windows 11), and a PS5 or PS4 with Remote Play enabled, or an Xbox One or Series X|S with remote features enabled and its Microsoft account. A graphics card that decodes HEVC is recommended; RTX Video Super Resolution and DLSS need an NVIDIA RTX card, FSR and XeSS a graphics card with Direct3D 12 (any make).
+
+## The interface
+
+Three places: **Play**, **Settings**, **Captures**. The home shows one console at a time, over the last picture of its game: Distalink keeps one when a session ends, on your PC and nowhere else (**Settings > Appearance** can stop that, or put another picture there). That picture is not the page's: the video engine draws it, under an interface that is transparent, darkens it only where there are words, more so when it is light, and draws nothing at all while nothing changes.
+
+With a controller, the D-pad or the left stick moves, the bottom button accepts, the right one goes back, L1 and R1 go from one place to the next, the right stick scrolls. In a game, L1 + R1 + L3 + R3 (or Ctrl+Shift+M) opens the menu: five things to set along the bottom, a few lines for each, and the game stays in sight.
+
+The settings have nine sections. What matters first is in view, the finer settings are one page further in, and the search (Ctrl+K) finds all of them. **Picture** sends the last picture of your game through everything a stream goes through, enlargement included: what you change shows at once, and the cost given is the one your graphics card has just taken.
+
+What it takes, measured against 0.8.4 on the same PC (Ryzen 9 9950X, RTX 5080, 2883 x 1620 window; both processes, program and page):
+
+| | 0.8.4 | 1.0 |
+| --- | --- | --- |
+| Memory reserved, on the home | 433 MB | 328 MB |
+| Video memory, on the home | 272 MB | 195 MB |
+| Memory reserved, in the picture settings | 686 MB | 488 MB |
+| Memory reserved by the page, in a game | 282 MB | 212 MB |
+| Work for a change of page (settings, home, controls) | 27, 21, 27 ms | 20, 5, 5 ms |
+| First picture of the interface after the launch | 0.31 s | 0.29 s |
+
+After a game, NVIDIA's libraries are given back three seconds later: the program goes from about 970 MB reserved to 420. While you play and the interface has nothing to show, its page is put out of the way altogether; it is back 4 ms after being called.
 
 ## About 4K
 
@@ -98,7 +119,7 @@ RTX Video Super Resolution alone stays the most faithful; it is what the "Qualit
 
 A display only shows a new picture when it refreshes: every 4.2 ms at 240 Hz, every 16.7 ms at 60 Hz. Some time before each refresh, Windows settles what it will show: what the programs have handed over and the graphics card has finished by then. A picture presented "as soon as it is ready" therefore goes to one refresh or to the next for a few tenths of a millisecond. A console's stream (59.94 pictures per second) and the display never run at exactly the same pace, so pictures keep passing near that limit: instead of four refreshes each, they stay three, then five, then four. No picture is lost and every average is perfect, yet the eye sees stutter, all the more so as the work done on each picture is long.
 
-With V-Sync on, each picture is therefore handed over for a refresh chosen for it from the stream's rhythm: the graphics card says when it has finished the picture, the rhythm is the straight line that best fits when the last pictures were ready (with the room nineteen pictures in twenty need, nearly all of them on a 60 Hz display where a late one has no other refresh; next to none on a regular stream), and the picture is handed to Windows as soon as the refresh before its own has gone by. The display's refreshes are a grid drawn through the times Windows gives for them, and through many of them: on a busy desktop one such time in twenty is late. Windows' display statistics then tell at which refresh each picture was really shown. **Picture and 4K > Smoothness > Evenness of motion** sets how much room is taken: Automatic, Lowest latency or Maximum smoothness.
+With V-Sync on, each picture is therefore handed over for a refresh chosen for it from the stream's rhythm: the graphics card says when it has finished the picture, the rhythm is the straight line that best fits when the last pictures were ready (with the room nineteen pictures in twenty need, nearly all of them on a 60 Hz display where a late one has no other refresh; next to none on a regular stream), and the picture is handed to Windows as soon as the refresh before its own has gone by. The display's refreshes are a grid drawn through the times Windows gives for them, and through many of them: on a busy desktop one such time in twenty is late. Windows' display statistics then tell at which refresh each picture was really shown. **Settings > Smoothness > Evenness of motion** sets how much room is taken: Automatic, Lowest latency or Maximum smoothness.
 
 On a display hardly faster than the stream (60 Hz), the pictures that come at once after a network hiccup queue up in front of the display, and all the next ones behind them: that delay never goes away by itself. When six pictures in a row find the one before still waiting, one is given up and the next ones come a refresh sooner. When the display is slower than the stream (50 or 30 Hz), or the graphics card has no time to make them all, the newest picture is taken each time.
 
@@ -119,7 +140,7 @@ During a stream the window has square corners: Windows 11 then sends the picture
 
 ## Frame generation
 
-**Picture and 4K > Smoothness > Frame generation** (off by default, also in the quick menu and with Ctrl+Shift+F). It is not DLSS Frame Generation, which needs what only a game engine has: Distalink estimates the motion between two pictures of the stream on the graphics card and draws every point where its own motion puts it at the instant wanted. What is in front wins, and what is fixed on screen (a HUD) is recognised from the pictures themselves and left alone. Since 0.8.4, with either engine, a picture is first made at 1920 x 1080 without the game's texts and bars, then finished: wherever the two real pictures show the same thing, it is read from them, at their full size and as sharp as they are. A change of scene is told from a sudden fall in what is found again from one picture to the other, and nothing is shown in between.
+**Settings > Smoothness > Frame generation** (off by default, also in the quick menu and with Ctrl+Shift+F). It is not DLSS Frame Generation, which needs what only a game engine has: Distalink estimates the motion between two pictures of the stream on the graphics card and draws every point where its own motion puts it at the instant wanted. What is in front wins, and what is fixed on screen (a HUD) is recognised from the pictures themselves and left alone. Since 0.8.4, with either engine, a picture is first made at 1920 x 1080 without the game's texts and bars, then finished: wherever the two real pictures show the same thing, it is read from them, at their full size and as sharp as they are. A change of scene is told from a sudden fall in what is found again from one picture to the other, and nothing is shown in between.
 
 Up to 0.7, pictures were computed at set places between two pictures of the stream and shown when they were ready. Since 0.8 the display's refreshes are what is fixed: the motion follows the game's own by a constant delay, each refresh has its instant, and the console's own pictures are shown as they are when they fall on one. To show what lies between two pictures, the second must be there; part of that wait is spared by carrying the motion of the last picture received on for a few milliseconds. **What generation favours** says how far. Measured from a picture's arrival to the screen (as above, DLSS 4.5 by itself, irregular stream):
 
@@ -140,7 +161,7 @@ On a game-like test scene whose every instant is known exactly (game at 60, HEVC
 
 In a game, NVIDIA Reflex does two things. Its low latency mode holds the game back so that no picture waits behind the one the graphics card is drawing; its "Boost" keeps the card at its highest clock. A stream has no such queue to empty: pictures come from the console at their own pace, and Distalink hands each to the display when the card has finished it. The second part does help. The card only has a few milliseconds of work every 16.7 ms: its driver takes it for idle and slows it down (with the Lanczos filter an RTX 5080 runs at about 350 to 600 MHz, against 2,200 to 2,700 with Reflex), and every picture waits for it to pick up again.
 
-The setting **Picture and 4K > Smoothness > NVIDIA Reflex** (off by default, NVIDIA cards only) asks the driver for both while the stream is shown. Measured with 0.7.3 (same display, window and regular test stream), without and with Reflex in turn, 3 100 stream pictures per cell with V-Sync and 2 300 without; the power is that of the whole graphics card, read separately:
+The setting **Settings > Smoothness > NVIDIA Reflex** (off by default, NVIDIA cards only) asks the driver for both while the stream is shown. Measured with 0.7.3 (same display, window and regular test stream), without and with Reflex in turn, 3 100 stream pictures per cell with V-Sync and 2 300 without; the power is that of the whole graphics card, read separately:
 
 | Upscaling | Arrival to display, without Reflex | With | Graphics card, without | With |
 | --- | --- | --- | --- | --- |
@@ -163,11 +184,11 @@ DLSS, RTX Video Super Resolution driven directly, RTX Video HDR (NVIDIA), FSR (A
 
 The code Distalink adds to these modules is under the MIT licence ([`nvidia/LICENSE.txt`](nvidia/LICENSE.txt), [`upscalers/LICENSE.txt`](upscalers/LICENSE.txt)). **Distalink itself** is free software under the GNU AGPL v3, and that is what this repository holds.
 
-The installer published with each release contains the program and these modules as separate components: each in its own folder with its maker's licence, shown before installing, and each can be left unticked. Built from this repository alone, Distalink has none of them; the build scripts fetch the kits that are public (DLSS, FSR, XeSS), and the application says in **Picture and 4K** what a copy lacks.
+The installer published with each release contains the program and these modules as separate components: each in its own folder with its maker's licence, shown before installing, and each can be left unticked. Built from this repository alone, Distalink has none of them; the build scripts fetch the kits that are public (DLSS, FSR, XeSS), and the application says in **Settings > Picture** what a copy lacks.
 
 ## Status
 
-Version 0.8. Distalink is used every day on a PS5: sign-in, pairing, waking from rest mode, 1080p HEVC stream, controller and keyboard. Playing away from home through PSN can be refused by PlayStation Network (see above). Xbox remote play and what came with 0.6 (the lookout, rumble on screen, gyro mouse aiming) are checked against a pretend console and on test streams. Frame generation is measured on the display itself and on a test scene whose every instant is known. The [French README](README.fr.md#état-du-projet) lists what was verified, and how.
+Version 1.0. Distalink is used every day on a PS5: sign-in, pairing, waking from rest mode, 1080p HEVC stream, controller and keyboard. Playing away from home through PSN can be refused by PlayStation Network (see above). Xbox remote play and what came with 0.6 (the lookout, rumble on screen, gyro mouse aiming) are checked against a pretend console and on test streams. Frame generation is measured on the display itself and on a test scene whose every instant is known. The [French README](README.fr.md#état-du-projet) lists what was verified, and how.
 
 ## Building from source
 
@@ -184,7 +205,7 @@ The first build downloads and compiles the libraries (FFmpeg, SDL, OpenSSL…): 
 ```
 core\        distalink_core.dll: the protocol (chiaki-ng) behind a stable C interface
 app\         Distalink.exe: window, Direct3D 11 rendering, decoding, sound, controllers, session
-ui\          the interface (HTML, CSS, JavaScript modules, no build step)
+ui\          the interface (HTML, CSS, JavaScript modules, no build step); tools\check_ui.py checks it
 nvidia\      distalink_nvidia.dll: the module for NVIDIA's technologies (MIT licence for its own code)
 upscalers\   distalink_upscalers.dll: the module for AMD FSR and Intel XeSS (MIT licence for its own code)
 installer\   the Inno Setup script and the installer's texts
@@ -199,6 +220,6 @@ If Distalink is useful to you, a ⭐ on GitHub helps other players find it.
 
 ## License and credits
 
-Distalink is distributed under the GNU Affero General Public License version 3 ([LICENSE](LICENSE)), like chiaki-ng, whose protocol library it uses. Thanks to Florian Märkl (Chiaki) and to the chiaki-ng team. Xbox remote play follows what the public projects Greenlight, xbox-xcloud-player and xal-node (UnknownSKL), XStreaming (Geocld) and Better xCloud (redphx) described of it. Libraries: FFmpeg, SDL 3, OpenSSL, libcurl, Opus, zlib, [libdatachannel](https://github.com/paullouisageneau/libdatachannel) and [libjuice](https://github.com/paullouisageneau/libjuice) (MPL 2.0), nlohmann/json, WIL, Microsoft Edge WebView2, Preact and htm. Fonts: Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
+Distalink is distributed under the GNU Affero General Public License version 3 ([LICENSE](LICENSE)), like chiaki-ng, whose protocol library it uses. Thanks to Florian Märkl (Chiaki) and to the chiaki-ng team. Xbox remote play follows what the public projects Greenlight, xbox-xcloud-player and xal-node (UnknownSKL), XStreaming (Geocld) and Better xCloud (redphx) described of it. Libraries: FFmpeg, SDL 3, OpenSSL, libcurl, Opus, zlib, [libdatachannel](https://github.com/paullouisageneau/libdatachannel) and [libjuice](https://github.com/paullouisageneau/libjuice) (MPL 2.0), nlohmann/json, WIL, Microsoft Edge WebView2, Preact and htm. Font: [Mona Sans](https://github.com/github/mona-sans) (SIL Open Font License).
 
 Distalink is affiliated with neither Sony Interactive Entertainment nor Microsoft, nor endorsed by them. "PlayStation", "PS5", "PS4" and "DualSense" are trademarks of Sony Interactive Entertainment; "Xbox" is a trademark of Microsoft. Distalink is neither sponsored nor endorsed by NVIDIA, AMD or Intel; NVIDIA, RTX, DLSS and Reflex are trademarks of NVIDIA Corporation, AMD, Radeon and FidelityFX of Advanced Micro Devices, Inc., Intel, Arc and XeSS of Intel Corporation.

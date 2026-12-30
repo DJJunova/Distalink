@@ -204,7 +204,7 @@ export function registerAppCommands(core) {
     core.state.app = { ...core.state.app, update: { current: core.state.app.version, ...update } };
     core.emitState('app');
   };
-  const PREVIEW_UPDATE = { latest: '0.9.0', sizeBytes: 104_000_000, url: 'https://github.com/DJJunova/Distalink/releases/latest' };
+  const PREVIEW_UPDATE = { latest: '1.1.0', sizeBytes: 104_000_000, url: 'https://github.com/DJJunova/Distalink/releases/latest' };
   c['app.update.check'] = () => {
     const update = core.state.app.update || {};
     if (['checking', 'downloading', 'installing'].includes(update.state)) return;
@@ -251,7 +251,7 @@ export function registerAppCommands(core) {
     fetchedAt: Date.now(),
     failed: false,
     releases: [
-      release('0.8.0', '2027-01-10', '## A coming version\r\n\r\nThis is what the **next** version would bring.', '## Une version à venir\r\n\r\nVoici ce que la **prochaine** version apporterait.'),
+      release('1.1.0', '2027-01-10', '## A coming version\r\n\r\nThis is what the **next** version would bring.', '## Une version à venir\r\n\r\nVoici ce que la **prochaine** version apporterait.'),
       release(core.state.app.version, '2026-12-22', '## Patch notes\r\n\r\n- The first item of the list, with `code`\r\n- The second, with a [link](https://github.com/DJJunova/Distalink)\r\n\r\n| Method | Delay |\r\n| --- | --- |\r\n| Lanczos | 4.1 ms |', '## Patch notes\r\n\r\n- Le premier point de la liste, avec du `code`\r\n- Le second, avec un [lien](https://github.com/DJJunova/Distalink)\r\n\r\n| Méthode | Délai |\r\n| --- | --- |\r\n| Lanczos | 4,1 ms |'),
       release('0.7.0', '2026-12-06', '## An older version\r\n\r\nThe text of an older version.', '## Une version plus ancienne\r\n\r\nLe texte d’une version plus ancienne.'),
     ],
@@ -305,6 +305,43 @@ export function registerAppCommands(core) {
     core.state.ui = next;
     core.persist();
     // (no `state` event: the host stores these values and sends nothing back)
+  };
+
+  // ---------------------------------------------------------------- what is behind the interface
+  c['scene.show'] = () => {};
+  c['scene.choose'] = ({ remove, data } = {}) => {
+    core.state.app = { ...core.state.app, scene: { native: false, ownAt: remove ? 0 : Date.now() } };
+    if (!remove && !data) core.state.settings = { ...core.state.settings, 'scene.background': 'own' };
+    core.emitState('app', 'settings');
+    return { chosen: !remove };
+  };
+  let measured = '';
+  let previewing = 0;
+  const measure = () => {
+    const up = resolveUpscaler(core.state.settings, core.state.system.gpu, core.state.app.language);
+    const cost = { lanczos: 0.1, bilinear: 0.1, bicubic: 0.1, nearest: 0.1, sharp: 0.2, vsr_sdk: 3.7, vsr_driver: 3.4, dlss: 8.9, fsr: 5.7, xess: 5.9 }[up.id];
+    if (up.id === measured) return;
+    measured = up.id;
+    core.emit('preview', { measuring: true });
+    const token = ++previewing;
+    setTimeout(() => {
+      if (token === previewing) core.emit('preview', { measuring: false, upscaler: up.id, upscaleMs: cost, sourceWidth: 1920, sourceHeight: 1080, outWidth: 3840, outHeight: 2160 });
+    }, 900);
+  };
+  c['preview.start'] = () => {
+    measured = '';
+    measure();
+  };
+  c['preview.split'] = () => {};
+  c['preview.stop'] = () => {
+    previewing++;
+    measured = 'off';
+  };
+  const setSetting = c['settings.set'];
+  c['settings.set'] = async (args) => {
+    const result = await setSetting(args);
+    if (measured && measured !== 'off' && String(args.key).startsWith('image.')) measure();
+    return result;
   };
 
   c['ui.overlay'] = ({ interactive }) => {

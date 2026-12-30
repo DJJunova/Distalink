@@ -47,6 +47,8 @@ public:
 	void PostJson(const std::string &json);
 	void SetBounds(const RECT &bounds);
 	void SetVisible(bool visible);
+	/// low: the page is out of sight for a while, and its browser gives back what it can.
+	void SetMemoryLow(bool low);
 	void Focus();
 	void Reload();
 	void OpenDevTools();

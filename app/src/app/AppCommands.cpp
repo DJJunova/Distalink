@@ -241,6 +241,7 @@ void App::RegisterCommands()
 		{ "controllers.testMode", &App::CmdControllersTestMode },
 		{ "net.diagnose", &App::CmdNetDiagnose },
 		{ "captures.list", &App::CmdCapturesList },
+		{ "captures.small", &App::CmdCapturesSmall },
 		{ "captures.reveal", &App::CmdCapturesReveal },
 		{ "captures.delete", &App::CmdCapturesDelete },
 		{ "logs.tail", &App::CmdLogsTail },
@@ -250,6 +251,11 @@ void App::RegisterCommands()
 		{ "vfg.install", &App::CmdVfgInstall },
 		{ "vfg.cancel", &App::CmdVfgCancel },
 		{ "vfg.remove", &App::CmdVfgRemove },
+		{ "scene.show", &App::CmdSceneShow },
+		{ "scene.choose", &App::CmdSceneChoose },
+		{ "preview.start", &App::CmdPreviewStart },
+		{ "preview.split", &App::CmdPreviewSplit },
+		{ "preview.stop", &App::CmdPreviewStop },
 		{ "xbox.login", &App::CmdXboxLogin },
 		{ "xbox.loginCancel", &App::CmdXboxLoginCancel },
 		{ "xbox.logout", &App::CmdXboxLogout },
@@ -270,6 +276,8 @@ void App::CmdAppReady(int64_t id, const json &)
 {
 	uiReady_ = true;
 	overlayInteractive_ = false;
+	pageWanted_ = true;
+	UpdatePage();
 	// A page loaded again (its process restarted) left nothing switched on: the
 	// controllers' test mode belonged to the page before.
 	input_.SetTestSink(nullptr);
@@ -520,6 +528,10 @@ void App::CmdUiSet(int64_t id, const json &args)
 void App::CmdUiOverlay(int64_t id, const json &args)
 {
 	overlayInteractive_ = JsonValue<bool>(args, "interactive", false);
+	// (what the page shows without asking for the keyboard: statistics, a message...)
+	pageWanted_ = overlayInteractive_ || JsonValue<bool>(args, "visible", true);
+	window_.HidePointer(!pageWanted_ && !JsonValue<bool>(args, "pointer", true));
+	UpdatePage();
 	const bool capture = !overlayInteractive_ && mouseCaptureWanted_;
 	mouseCaptureWanted_ = false;
 	if(overlayInteractive_)
@@ -646,9 +658,11 @@ void App::CmdCapturesList(int64_t id, const json &)
 		items.resize(500);
 
 	json list = json::array();
+	std::vector<std::string> names;
 	for(const auto &item : items)
 	{
 		const std::string name = Narrow(item.file.filename().wstring());
+		names.push_back(Scenes::CaptureName(name, item.size, item.timeMs));
 		json entry = { { "file", Narrow(item.file.wstring()) },
 			{ "name", name },
 			{ "kind", item.video ? "video" : "screenshot" },
@@ -661,6 +675,41 @@ void App::CmdCapturesList(int64_t id, const json &)
 		list.push_back(std::move(entry));
 	}
 	Reply(id, list);
+	// (their small pictures: those of captures that went away go too)
+	sceneWorker_.Post([folder = scenes_.Captures(), names = std::move(names)] { Scenes::SweepCaptures(folder, names); });
+}
+
+/// The small picture of a capture, made the first time it is asked for: a capture is a file of
+/// several megabytes, and a page of them used to have the browser read every one, each time.
+void App::CmdCapturesSmall(int64_t id, const json &args)
+{
+	const std::filesystem::path file(Widen(JsonString(args, "file")));
+	std::error_code ec;
+	bool video = false;
+	if(!IsInside(file, CapturesDir()) || !IsCaptureExtension(file, video) || video || !std::filesystem::is_regular_file(file, ec))
+	{
+		ReplyError(id, "invalid", "not a capture");
+		return;
+	}
+	const std::string name = Scenes::CaptureName(Narrow(file.filename().wstring()), std::filesystem::file_size(file, ec), FileTimeMs(file));
+	const std::filesystem::path kept = scenes_.Captures() / name;
+	const json answer = { { "url", SceneUrl("captures/" + name) } };
+	if(std::filesystem::exists(kept, ec))
+	{
+		Reply(id, answer);
+		return;
+	}
+	sceneWorker_.Post([this, id, file, kept, answer] {
+		const bool made = Scenes::WriteCapture(file, kept);
+		MainThread::Post([this, id, made, answer] {
+			if(shuttingDown_)
+				return;
+			if(made)
+				Reply(id, answer);
+			else
+				ReplyError(id, "decode", "this capture cannot be read");
+		});
+	});
 }
 
 void App::CmdCapturesReveal(int64_t id, const json &args)

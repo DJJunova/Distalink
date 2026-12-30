@@ -3,49 +3,56 @@ import { html, render } from './lib/preact.js';
 import { initBridge, call, on } from './bridge.js';
 import { initState, applyStatePatch, appStore, getState, sessionStore, setSession } from './store.js';
 import { loadSchema } from './lib/schema.js';
-import { setLang, typo } from './lib/i18n.js';
+import { preloadLang, setLang, typo } from './lib/i18n.js';
 import { pushToast } from './lib/toasts.js';
 import { pushStats } from './lib/stats.js';
 import { run } from './lib/actions.js';
 import { getPref, setPref, onPrefsChange } from './lib/prefs.js';
-import { applyAppearance, sanitizeAppearance, resolveTheme, onSystemThemeChange, APPEARANCE_KEY, BG_IMAGE_KEY } from './lib/appearance.js';
+import { applyLook, getLook, lookFromBefore, LOOK_KEY } from './lib/look.js';
+import { startNav } from './lib/nav.js';
 import './lib/stream-track.js';
 import { App } from './app.js';
 
 const root = document.getElementById('root');
-const boot = document.getElementById('boot');
 
-function syncLanguage(state) {
-  const fromSettings = state.settings && state.settings['system.language'];
-  setLang(fromSettings || (state.app && state.app.language) || 'fr');
-}
+const languageOf = (state) => (state.settings && state.settings['system.language']) || (state.app && state.app.language) || 'fr';
 
 let lastFrame = '';
-let lastAppearance, lastBackground, lastTheme;
-
-/**
- * Applies the appearance to the page and tells the host how to paint the native window
- * frame ("host.frame"): once at start-up, then whenever the ground colour or theme changes.
- */
-function syncAppearance() {
-  const raw = getPref(APPEARANCE_KEY, null);
-  const background = getPref(BG_IMAGE_KEY, null);
-  const appearance = sanitizeAppearance(raw);
-  const theme = resolveTheme(appearance);
-  if (raw === lastAppearance && background === lastBackground && theme === lastTheme) return;
-  lastAppearance = raw;
-  lastBackground = background;
-  lastTheme = theme;
-  const frame = applyAppearance(appearance, background);
-  const key = `${frame.background}|${frame.dark}`;
-  if (key === lastFrame) return;
+let lastLook = null;
+/** Applies the look to the page, and tells the host how to paint the window around it ("host.frame"). */
+function syncLook() {
+  const raw = getPref(LOOK_KEY, null);
+  if (raw === lastLook) return;
+  lastLook = raw;
+  const frame = applyLook(getLook());
+  const kept = getPref('host.frame', null);
+  const key = frame.background;
+  if (key === lastFrame || (!lastFrame && kept && kept.background === key && kept.dark === true)) {
+    lastFrame = key;
+    return;
+  }
   lastFrame = key;
   run('ui.set', { key: 'host.frame', value: frame }, { silent: true });
 }
 
+/** What earlier versions kept of the interface: what still means something moves to its new place. */
+function moveFromBefore() {
+  const before = getPref('appearance', null);
+  if (getPref(LOOK_KEY, null) === null && before) {
+    const look = lookFromBefore(before);
+    if (look) setPref(LOOK_KEY, look);
+  }
+  const picture = getPref('backgroundImage', null);
+  if (picture) {
+    // (it was kept inside the settings, over a million letters of it: it becomes a file)
+    run('scene.choose', { data: picture, use: !!before && before.bgKind === 'image' }, { silent: true }).then((res) => res.ok && setPref('backgroundImage', null));
+  }
+  for (const key of ['homeLayout', 'consoleStyles', 'appearance', 'settings.advanced']) if (getPref(key, null) !== null) setPref(key, null);
+}
+
 /**
- * The contract only exposes the last session of each console. The interface keeps its
- * own short history (a UI-owned value) so the home can list recent sessions.
+ * The host only tells the last session of each console. The interface keeps its own short
+ * history (a value of its own) for the page of a console.
  */
 function syncSessionLog(state) {
   const log = Array.isArray(getPref('sessionLog')) ? getPref('sessionLog') : [];
@@ -57,8 +64,7 @@ function syncSessionLog(state) {
     fresh.push({ consoleId: cons.id, consoleName: cons.name, ...s });
   }
   if (!fresh.length) return;
-  const next = [...log, ...fresh].sort((a, b) => b.startedAt - a.startedAt).slice(0, 30);
-  setPref('sessionLog', next);
+  setPref('sessionLog', [...log, ...fresh].sort((a, b) => b.startedAt - a.startedAt).slice(0, 30));
 }
 
 function wireEvents() {
@@ -85,6 +91,7 @@ function wireEvents() {
 function showFatal(err) {
   console.error('[distalink] start-up failed', err);
   const fr = (document.documentElement.lang || 'fr') !== 'en';
+  document.documentElement.dataset.view = 'boot';
   render(
     html`<div class="boot">
       <div class="boot-box">
@@ -100,19 +107,22 @@ function showFatal(err) {
     </div>`,
     root,
   );
-  if (boot) boot.remove();
 }
 
 async function start() {
   try {
-    await Promise.all([initBridge(), loadSchema()]);
+    // The state is asked for at once: the rest comes while the host answers.
     wireEvents();
+    const asked = initBridge().then(() => call('app.ready'));
+    const [state] = await Promise.all([asked, loadSchema(), preloadLang()]);
     // The store completes the state first, so a host that is still being built (missing
     // slice) cannot stop the start-up.
-    initState(await call('app.ready'));
-    syncLanguage(getState());
-    syncAppearance();
+    initState(state);
+    await setLang(languageOf(getState()));
+    moveFromBefore();
+    syncLook();
     syncSessionLog(getState());
+    startNav();
 
     let lastSettings = getState().settings;
     let lastApp = getState().app;
@@ -121,19 +131,19 @@ async function start() {
       if (next.settings !== lastSettings || next.app !== lastApp) {
         lastSettings = next.settings;
         lastApp = next.app;
-        syncLanguage(next);
+        setLang(languageOf(next));
       }
       if (next.consoles !== lastConsoles) {
         lastConsoles = next.consoles;
         syncSessionLog(next);
       }
     });
-    onPrefsChange(syncAppearance);
-    onSystemThemeChange(syncAppearance);
+    onPrefsChange(syncLook);
 
     document.title = getState().app.name || 'Distalink';
     render(html`<${App} />`, root);
-    if (boot) boot.remove();
+    // (the first screen is there at once; what comes after it may move)
+    setTimeout(() => delete document.documentElement.dataset.start, 700);
   } catch (err) {
     showFatal(err);
   }

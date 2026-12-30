@@ -195,6 +195,19 @@ public:
 	/// The menu combination (InputTuning::menuChord) was pressed: opens the quick
 	/// menu from the controller. Called on the SDL thread.
 	void SetMenuChord(std::function<void()> callback);
+	/// The PS button (the Xbox button) is pressed in the game, on a controller or from the
+	/// keyboard: the console's own menu is about to cover the picture. SDL thread.
+	void SetHomePressed(std::function<void()> callback);
+	/// The controllers move through the interface: what they ask of it, by name ("up", "down",
+	/// "left", "right", "accept", "back", "extra", "more", "previous", "next", "pageUp",
+	/// "pageDown", "menu", and "scroll" with how far the right stick is pushed, -1 to 1).
+	/// again: the button is still held (directions and the like repeat; "back" once, when it is
+	/// held for most of a second). SDL thread.
+	using NavSink = std::function<void(const char *action, bool again, float amount)>;
+	void SetNavSink(NavSink sink);
+	/// The window is in front and no game has the controllers: they are the interface's. What is
+	/// held at that moment is not meant for it, nor for the game when it takes them back.
+	void SetNavEnabled(bool enabled);
 	/// The D-pad changed role during a stream (true: it now swipes). SDL thread.
 	void SetDpadTouchChanged(std::function<void(bool)> callback);
 	/// What the console makes the controller do, for whoever shows it on screen or
@@ -231,6 +244,7 @@ private:
 	void TickTaps();
 	void TickDpadChord(int64_t now);
 	void TickMenuChord();
+	void TickNav(int64_t now);
 	uint32_t MappedButtons(const Pad &pad) const;
 	uint32_t EffectiveButtons(const Pad &pad) const;
 	void RecomputeKeyStateLocked();
@@ -254,6 +268,9 @@ private:
 	std::function<void()> micButton_;
 	std::function<void()> menuChord_;
 	std::function<void(bool)> dpadTouchChanged_;
+	std::function<void()> homePressed_;
+	NavSink navSink_;
+	bool navEnabled_ = false;
 	RumbleSink rumbleSink_;
 	std::vector<ControllerInfo> infos_;
 	bool ps5_ = true;
@@ -321,6 +338,14 @@ private:
 	int64_t dpadChordSinceMs_ = 0;
 	bool dpadChordFired_ = false;
 	bool menuChordHeld_ = false;
+	// Moving through the interface
+	bool navOn_ = false;
+	uint32_t navHeld_ = 0;       // what was held at the last turn (see TickNav)
+	uint32_t navRepeats_ = 0;    // the one of them that repeats
+	int navTimes_ = 0;           // how many times it has
+	int64_t navNextMs_ = 0;      // when it does again
+	int64_t navScrollMs_ = 0;
+	int64_t navUsedMs_ = 0;      // when a controller last did something
 	bool liveTriggerEffects_ = true;
 	int8_t dpadTouchId_ = -1;
 	float dpadTouchX_ = 0;

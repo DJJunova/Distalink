@@ -44,8 +44,14 @@ export async function removeVfg() {
   if (ok) await run('vfg.remove');
 }
 
-/** A setting changed from a page: NVIDIA's engine is only chosen once its files are there or on their way. */
+/**
+ * A setting changed from a page. Two choices need something first: NVIDIA's engine its files
+ * (there, or on their way), a picture of the user's own that picture (the host asks for it, and
+ * makes the choice itself once it has it).
+ */
 export async function changeSetting(key, value) {
+  const { scene } = getState().app;
+  if (key === 'scene.background' && value === 'own' && !(scene && scene.ownAt)) return run('scene.choose');
   if (key === 'image.frameGenEngine' && value === 'nvidia') {
     const vfg = kit();
     if (vfg && !['ready', 'downloading'].includes(vfg.state) && !(await installVfg())) return undefined;

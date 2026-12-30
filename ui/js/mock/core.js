@@ -15,6 +15,11 @@ export class MockError extends Error {
 
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 
+const SCENES = ['valley', 'city', 'dunes', 'sails'];
+/** The last picture of each console, as the host tells it ("scene"). */
+const withScenes = (consoles, settings) =>
+  consoles.map((c, i) => ({ ...c, scene: { at: c.lastSession && settings['scene.keep'] !== false ? c.lastSession.startedAt : 0, small: `assets/scenes/${SCENES[i % SCENES.length]}-small.jpg` } }));
+
 function loadSaved() {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -129,7 +134,8 @@ export function createCore({ schema, deliver, urlFlags }) {
     },
 
     emit(event, data) {
-      deliver(clone(data === undefined ? { event } : { event, data }));
+      const sent = event === 'state' && data.consoles ? { ...data, consoles: withScenes(data.consoles, core.state.settings) } : data;
+      deliver(clone(sent === undefined ? { event } : { event, data: sent }));
     },
 
     emitState(...keys) {
@@ -286,7 +292,8 @@ export function createCore({ schema, deliver, urlFlags }) {
         return;
       }
       try {
-        const result = await handler(args);
+        let result = await handler(args);
+        if (cmd === 'app.ready') result = { ...result, consoles: withScenes(result.consoles, core.state.settings) };
         deliver(clone(result === undefined ? { id, ok: true } : { id, ok: true, result }));
       } catch (err) {
         const code = err instanceof MockError ? err.code : 'internal';
@@ -298,7 +305,7 @@ export function createCore({ schema, deliver, urlFlags }) {
 
   const useSaved = saved && !urlFlags.has('firstrun') && !firstRun;
   core.state = {
-    app: { name: 'Distalink', version: '0.8.4', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang,
+    app: { name: 'Distalink', version: '1.0.0', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang, scene: { native: false, ownAt: 0 },
       vfg: { state: 'absent', receivedBytes: 0, totalBytes: 187778681, diskBytes: 213739181, error: null } },
     system,
     settings,

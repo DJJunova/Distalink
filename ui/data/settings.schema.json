@@ -18,7 +18,7 @@
               "help": { "fr": "Qualité utilisée au prochain lancement, sauf si la console a son propre profil.", "en": "Quality used for the next session, unless the console has a profile of its own." } },
             { "key": "session.internetProfile", "type": "profile", "default": "", "advanced": true,
               "label": { "fr": "Profil utilisé hors domicile", "en": "Profile used away from home" },
-              "help": { "fr": "Quand la connexion à une PlayStation passe par PlayStation Network, ce profil remplace celui de la console. Un débit modéré convient mieux à une connexion extérieure. Une Xbox garde le profil de la console.", "en": "When the connection to a PlayStation goes through PlayStation Network, this profile replaces the console's one. A moderate bitrate suits an outside connection better. An Xbox keeps the console's profile." } }
+              "help": { "fr": "Remplace celui de la console quand la connexion passe par PlayStation Network. Un débit modéré y convient mieux.", "en": "Replaces the console's own when the connection goes through PlayStation Network. A moderate bitrate suits it better." } }
           ]
         },
         {
@@ -27,7 +27,7 @@
           "items": [
             { "key": "video.resolution", "scope": "profile", "type": "enum", "default": 1080,
               "label": { "fr": "Résolution", "en": "Resolution" },
-              "help": { "fr": "La taille de l'image que la console envoie. Une PS5 envoie au maximum du 1080p ; une Xbox du 1080p, ou du 720p si tu choisis 720p ou moins. Ton PC l'agrandit ensuite jusqu'à la 4K (voir Image et 4K).", "en": "The size of the picture the console sends. A PS5 sends 1080p at most; an Xbox 1080p, or 720p if you choose 720p or less. Your PC then enlarges it up to 4K (see Picture and 4K)." },
+              "help": { "fr": "Ce que la console envoie : 1080p au plus pour une PS5 ou une Xbox. Ton PC l'agrandit ensuite jusqu'à la 4K.", "en": "What the console sends: 1080p at most for a PS5 or an Xbox. Your PC then enlarges it up to 4K." },
               "options": [
                 { "value": 360, "label": { "fr": "360p", "en": "360p" } },
                 { "value": 540, "label": { "fr": "540p", "en": "540p" } },
@@ -38,14 +38,14 @@
               ] },
             { "key": "video.fps", "scope": "profile", "type": "enum", "default": 60,
               "label": { "fr": "Images par seconde", "en": "Frames per second" },
-              "help": { "fr": "60 pour un mouvement fluide ; 30 demande deux fois moins de débit, pour un réseau lent. Une Xbox envoie toujours 60 images par seconde.", "en": "60 for smooth motion; 30 needs half the bitrate, for a slow network. An Xbox always sends 60 frames per second." },
+              "help": { "fr": "60 pour un mouvement fluide, 30 pour un réseau lent (deux fois moins de débit). Une Xbox envoie toujours 60.", "en": "60 for smooth motion, 30 for a slow network (half the bitrate). An Xbox always sends 60." },
               "options": [
                 { "value": 30, "label": { "fr": "30 i/s", "en": "30 fps" } },
                 { "value": 60, "label": { "fr": "60 i/s", "en": "60 fps" } }
               ] },
             { "key": "video.codec", "scope": "profile", "type": "enum", "default": "hevc", "advanced": true,
               "label": { "fr": "Codec vidéo", "en": "Video codec" },
-              "help": { "fr": "La façon dont l'image est compressée. HEVC donne une image plus propre à débit égal ; HEVC HDR demande un écran HDR activé dans Windows (pour du 10 bits sans HDR : Précision des couleurs, dans Image et 4K) ; H.264 est le seul que la PS4 et la Xbox envoient.", "en": "How the picture is compressed. HEVC gives a cleaner picture at the same bitrate; HEVC HDR needs an HDR display enabled in Windows (for 10 bits without HDR: Colour precision, in Picture and 4K); H.264 is the only one the PS4 and the Xbox send." },
+              "help": { "fr": "HEVC : image plus propre à débit égal. HEVC HDR : pour un écran HDR activé dans Windows. H.264 : le seul de la PS4 et de la Xbox.", "en": "HEVC: a cleaner picture at the same bitrate. HEVC HDR: for an HDR display enabled in Windows. H.264: the only one of the PS4 and the Xbox." },
               "options": [
                 { "value": "h264", "label": { "fr": "H.264", "en": "H.264" } },
                 { "value": "hevc", "label": { "fr": "HEVC", "en": "HEVC" } },
@@ -53,7 +53,7 @@
               ] },
             { "key": "video.bitrate", "scope": "profile", "type": "int", "default": 0, "min": 0, "max": 100000, "step": 500, "minNonZero": 2000, "unit": "kb/s", "entry": true, "zeroLabel": { "fr": "Automatique", "en": "Automatic" },
               "label": { "fr": "Débit", "en": "Bitrate" },
-              "help": { "fr": "La quantité de données demandée à la console, de 2 à 100 Mb/s. Plus de débit donne une image plus propre, si le réseau suit : au-delà de 30 Mb/s, relie la console et le PC par câble. Automatique : 15 Mb/s en 1080p, 10 en 720p. La console peut envoyer moins ; le débit reçu s'affiche dans le HUD. Pour une Xbox, c'est un plafond : elle choisit son débit en dessous (automatique : jusqu'à 30 Mb/s).", "en": "The amount of data asked of the console, from 2 to 100 Mb/s. More bitrate gives a cleaner picture if the network keeps up: above 30 Mb/s, connect the console and the PC by cable. Automatic: 15 Mb/s at 1080p, 10 at 720p. The console may send less; the bitrate received is shown in the HUD. For an Xbox it is a ceiling: the console picks its bitrate below it (automatic: up to 30 Mb/s)." } }
+              "help": { "fr": "Plus de débit, image plus propre, si le réseau suit : au-delà de 30 Mb/s, mieux vaut un câble. Automatique : 15 Mb/s en 1080p. La console peut envoyer moins, le HUD affiche ce qui arrive.", "en": "More bitrate, cleaner picture, if the network keeps up: above 30 Mb/s a cable is better. Automatic: 15 Mb/s at 1080p. The console may send less; the HUD shows what arrives." } }
           ]
         },
         {
@@ -63,13 +63,13 @@
           "items": [
             { "key": "stream.packetLossMax", "scope": "profile", "type": "float", "default": 0.05, "min": 0, "max": 1, "step": 0.01, "format": "percent",
               "label": { "fr": "Pertes signalées à la console (plafond)", "en": "Loss reported to the console (cap)" },
-              "help": { "fr": "La console baisse sa qualité quand on lui signale des pertes. Un plafond bas garde l'image nette sur un réseau qui perd un peu ; un plafond haut privilégie la fluidité. Sans effet sur une Xbox.", "en": "The console lowers quality when loss is reported. A low cap keeps the picture sharp on a slightly lossy network; a high cap favours smoothness. No effect on an Xbox." } },
+              "help": { "fr": "La console baisse sa qualité quand on lui signale des pertes. Plafond bas : image nette malgré quelques pertes. Plafond haut : le mouvement d'abord. Sans effet sur une Xbox.", "en": "The console lowers its quality when loss is reported. Low cap: a sharp picture despite some loss. High cap: motion first. No effect on an Xbox." } },
             { "key": "stream.idrOnFecFailure", "scope": "profile", "type": "bool", "default": true,
               "label": { "fr": "Image clé immédiate après une image irrécupérable", "en": "Immediate keyframe after an unrecoverable frame" },
               "help": { "fr": "Répare l'image plus vite après une grosse perte, au prix d'un bref pic de débit.", "en": "Repairs the picture faster after a large loss, at the cost of a brief bitrate spike." } },
             { "key": "stream.dualsense", "scope": "profile", "type": "bool", "default": true,
               "label": { "fr": "Fonctions DualSense", "en": "DualSense features" },
-              "help": { "fr": "Retour haptique et gâchettes adaptatives. La console se comporte alors comme avec une DualSense branchée. Sans effet sur une Xbox.", "en": "Haptic feedback and adaptive triggers. The console then behaves as if a DualSense were plugged in. No effect on an Xbox." } }
+              "help": { "fr": "Retour haptique et gâchettes adaptatives, comme avec une DualSense branchée à la console. Sans effet sur une Xbox.", "en": "Haptic feedback and adaptive triggers, as with a DualSense plugged into the console. No effect on an Xbox." } }
           ]
         }
       ]
@@ -102,7 +102,7 @@
               ] },
             { "key": "image.sharpen", "type": "int", "default": 0, "min": 0, "max": 100, "step": 5, "unit": "%", "live": true,
               "label": { "fr": "Netteté", "en": "Sharpening" },
-              "help": { "fr": "Accentue les contours de l'image. À 0, elle n'est pas retouchée ; avec RTX Video Super Resolution, c'est rarement utile.", "en": "Sharpens the edges of the picture. At 0 it is untouched; with RTX Video Super Resolution it is rarely useful." } },
+              "help": { "fr": "Accentue les contours. Rarement utile avec RTX VSR.", "en": "Firms up edges. Rarely useful with RTX VSR." } },
             { "key": "image.vsrQuality", "type": "enum", "default": 4, "live": true, "requires": { "image.upscaler": ["auto", "vsr_sdk", "dlss", "fsr", "xess"] }, "needs": "gpu.vsrSdk", "advanced": true,
               "label": { "fr": "Qualité RTX VSR", "en": "RTX VSR quality" },
               "options": [
@@ -113,7 +113,7 @@
               ] },
             { "key": "image.dlssPreset", "type": "enum", "default": "auto", "live": true, "requires": { "image.upscaler": ["dlss"] }, "needs": "gpu.dlss", "advanced": true,
               "label": { "fr": "Modèle DLSS", "en": "DLSS model" },
-              "help": { "fr": "M et L sont les modèles de DLSS 4.5, K celui de DLSS 4. Sur un flux vidéo, M donne la meilleure image pour le moindre coût (mesuré) ; L est plus lourd pour un résultat voisin, K reste en retrait.", "en": "M and L are the models of DLSS 4.5, K that of DLSS 4. On a video stream M gives the best picture for the least cost (measured); L is heavier for a similar result, K stays behind." },
+              "help": { "fr": "M et L sont ceux de DLSS 4.5, K celui de DLSS 4. Sur un flux vidéo, M donne la meilleure image pour le moindre coût.", "en": "M and L belong to DLSS 4.5, K to DLSS 4. On a video stream M gives the best picture for the least cost." },
               "options": [
                 { "value": "auto", "label": { "fr": "Automatique (DLSS 4.5, modèle M)", "en": "Automatic (DLSS 4.5, model M)" } },
                 { "value": "m", "label": { "fr": "DLSS 4.5 · modèle M", "en": "DLSS 4.5 · model M" } },
@@ -122,14 +122,14 @@
               ] },
             { "key": "image.fsrVersion", "type": "enum", "default": "auto", "live": true, "requires": { "image.upscaler": ["fsr"] }, "needs": "gpu.fsr", "advanced": true,
               "label": { "fr": "Version de FSR", "en": "FSR version" },
-              "help": { "fr": "Automatique prend la version la plus récente que ta carte graphique propose : FSR 4 sur les cartes Radeon qui l'ont (il vient de leur pilote), FSR 3.1 sur toutes les autres.", "en": "Automatic takes the most recent version your graphics card offers: FSR 4 on the Radeon cards that have it (it comes with their driver), FSR 3.1 on all the others." },
+              "help": { "fr": "Automatique : FSR 4 sur les Radeon qui l'ont (il vient de leur pilote), FSR 3.1 sur les autres cartes.", "en": "Automatic: FSR 4 on the Radeons that have it (it comes with their driver), FSR 3.1 on the other cards." },
               "options": [
                 { "value": "auto", "label": { "fr": "Automatique", "en": "Automatic" } },
                 { "value": "3", "label": { "fr": "FSR 3.1", "en": "FSR 3.1" } }
               ] },
             { "key": "image.enlargeBefore", "type": "enum", "default": "auto", "live": true, "requires": { "image.upscaler": ["dlss", "fsr", "xess"] }, "advanced": true,
               "label": { "fr": "Agrandissement avant DLSS, FSR ou XeSS", "en": "Enlargement before DLSS, FSR or XeSS" },
-              "help": { "fr": "Ces trois technologies sont faites pour les jeux : elles attendent des images qu'un jeu décale d'une fraction de pixel à chaque fois, ce qu'un flux vidéo ne fait pas. Seules, elles donnent ici une image moins fidèle qu'un simple filtre (mesuré). Distalink agrandit donc d'abord l'image, puis leur confie ce qu'elles font bien : la stabiliser d'une image à l'autre.", "en": "These three technologies are made for games: they expect pictures a game shifts by a fraction of a pixel every time, which a video stream does not do. On their own they give a less faithful picture here than a plain filter (measured). So Distalink enlarges the picture first, then hands them what they do well: keeping it steady from one picture to the next." },
+              "help": { "fr": "Ces technologies sont faites pour les jeux : seules, elles rendent une vidéo moins fidèle qu'un simple filtre. Distalink agrandit donc d'abord l'image, puis leur confie sa stabilité.", "en": "These technologies are made for games: on their own they make a video less faithful than a plain filter. So Distalink enlarges the picture first, then leaves its steadiness to them." },
               "options": [
                 { "value": "auto", "label": { "fr": "Automatique (RTX VSR si possible)", "en": "Automatic (RTX VSR when possible)" } },
                 { "value": "lanczos", "label": { "fr": "Filtre Lanczos", "en": "Lanczos filter" } },
@@ -143,7 +143,7 @@
           "items": [
             { "key": "image.frameGen", "type": "enum", "default": "off", "live": true,
               "label": { "fr": "Génération d'images", "en": "Frame generation" },
-              "help": { "fr": "Calcule des images entre celles de la console, pour un mouvement plus fluide sur un écran rapide. Chaque rafraîchissement de l'écran reçoit l'image de son instant précis : le mouvement reste aussi régulier avec un jeu à 60, à 30 ou irrégulier, et quand le réseau hésite. Maximale en montre une nouvelle à chaque rafraîchissement ; x2, x3… en calculent moins, pour une carte graphique plus modeste.", "en": "Computes pictures between the console's, for smoother motion on a fast display. Every refresh of the display gets the picture of its own instant: the motion is just as even with a game at 60, at 30 or irregular, and when the network hesitates. Maximum shows a new one at every refresh; x2, x3… compute fewer, for a more modest graphics card." },
+              "help": { "fr": "Calcule des images entre celles de la console. Maximale : une nouvelle à chaque rafraîchissement. x2 ou x3 : moins de travail pour la carte.", "en": "Computes pictures between the console's. Maximum: a new one at every refresh. x2 or x3: less work for the card." },
               "options": [
                 { "value": "off", "label": { "fr": "Désactivée", "en": "Off" } },
                 { "value": "auto", "label": { "fr": "Maximale", "en": "Maximum" } },
@@ -156,7 +156,7 @@
               ] },
             { "key": "image.frameGenPriority", "type": "enum", "default": "balanced", "live": true, "requires": { "image.frameGen": ["auto", "x2", "x3", "x4", "x5", "x6", "x8"] },
               "label": { "fr": "Priorité de la génération", "en": "What generation favours" },
-              "help": { "fr": "Montrer une image entre deux de la console oblige à attendre la seconde. Distalink évite une partie de cette attente en prolongeant le mouvement de la dernière image reçue : plus il le prolonge, moins il y a de retard, et plus les contours de ce qui bouge vite peuvent se déformer. Mesuré à 60 images par seconde sur un écran 240 Hz : 13 ms de retard en plus avec Qualité, 9 avec Équilibrée, 5 avec Réactivité, moins de 1 avec Latence minimale.", "en": "Showing a picture between two of the console's means waiting for the second one. Distalink spares part of that wait by carrying on the motion of the last picture received: the further it does, the less delay there is, and the more the outlines of what moves fast can bend. Measured at 60 pictures per second on a 240 Hz display: 13 ms of added delay with Quality, 9 with Balanced, 5 with Responsive, under 1 with Lowest latency." },
+              "help": { "fr": "Prolonger le mouvement de la dernière image évite d'attendre la suivante : moins de retard, mais les contours de ce qui bouge vite peuvent se déformer.", "en": "Carrying on the motion of the last picture spares waiting for the next one: less delay, but the outlines of what moves fast can bend." },
               "options": [
                 { "value": "quality", "label": { "fr": "Qualité", "en": "Quality" } },
                 { "value": "balanced", "label": { "fr": "Équilibrée", "en": "Balanced" } },
@@ -165,21 +165,21 @@
               ] },
             { "key": "image.frameGenEngine", "type": "enum", "default": "distalink", "live": true, "needs": "gpu.vfg", "requires": { "image.frameGen": ["auto", "x2", "x3", "x4", "x5", "x6", "x8"] },
               "label": { "fr": "Moteur de génération", "en": "Generation engine" },
-              "help": { "fr": "Distalink fonctionne sur toutes les cartes graphiques et leur demande peu. NVIDIA VFG (Video Frame Generation) est un réseau de neurones de NVIDIA pour les GeForce RTX série 40 et plus récentes, plus exigeant : il calcule les images entre deux de la console, Distalink les finit à partir des vraies et calcule celles qui prolongent le mouvement.", "en": "Distalink runs on every graphics card and asks little of it. NVIDIA VFG (Video Frame Generation) is a neural network of NVIDIA's for GeForce RTX 40 series cards and later, more demanding: it computes the pictures between two of the console's, Distalink finishes them from the real ones and computes those that carry the motion on." },
+              "help": { "fr": "Distalink marche partout et demande peu. NVIDIA VFG, plus exigeant, veut une GeForce RTX 40 ou plus récente.", "en": "Distalink runs everywhere and asks little. NVIDIA VFG, more demanding, needs a GeForce RTX 40 or later." },
               "options": [
                 { "value": "distalink", "label": { "fr": "Distalink", "en": "Distalink" } },
                 { "value": "nvidia", "label": { "fr": "NVIDIA VFG", "en": "NVIDIA VFG" }, "needs": "gpu.vfg" }
               ] },
             { "key": "image.frameGenQuality", "type": "enum", "default": "medium", "live": true, "requires": { "image.frameGen": ["auto", "x2", "x3", "x4", "x5", "x6", "x8"], "image.frameGenEngine": ["nvidia"] },
               "label": { "fr": "Qualité de NVIDIA VFG", "en": "Quality of NVIDIA VFG" },
-              "help": { "fr": "Haute confie au réseau le plus fin de NVIDIA l'image à mi-chemin entre deux de la console, la plus difficile à deviner, et au réseau moyen celles qui l'entourent. C'est pour ce qui bouge vite, surtout dans un jeu à 30, avec un peu plus de retard. Moyenne fait toutes les images quand la carte graphique n'a pas le temps d'en faire plus, quand le jeu est irrégulier, et avec les priorités Réactivité et Latence minimale.", "en": "High has NVIDIA's finest network make the picture half-way between two of the console's, the hardest one to guess, and the medium one those around it. It is for what moves fast, above all in a game at 30, with a little more delay. Medium makes them all when the graphics card has no time for more, when the game runs unevenly, and with the Responsive and Lowest latency priorities." },
+              "help": { "fr": "Haute : le réseau le plus fin de NVIDIA pour l'image la plus difficile. Utile surtout dans un jeu à 30, avec un peu plus de retard.", "en": "High: NVIDIA's finest network for the hardest picture. Useful above all in a game at 30, with a little more delay." },
               "options": [
                 { "value": "medium", "label": { "fr": "Moyenne", "en": "Medium" } },
                 { "value": "high", "label": { "fr": "Haute", "en": "High" } }
               ] },
             { "key": "image.frameGenCadence", "type": "bool", "default": true, "live": true, "requires": { "image.frameGen": ["auto", "x2", "x3", "x4", "x5", "x6", "x8"] }, "advanced": true,
               "label": { "fr": "Suivre la cadence du jeu", "en": "Follow the game's own frame rate" },
-              "help": { "fr": "Un jeu à 30 images par seconde dans un flux à 60 arrive en double, un jeu à 45 ou 50 en partie. Distalink reconnaît ces copies et calcule le mouvement d'une vraie image à la suivante : il devient régulier. Coût : jusqu'à une image du flux de retard en plus (17 ms), seulement tant que le jeu tourne ainsi.", "en": "A game at 30 frames per second in a 60 stream arrives doubled, one at 45 or 50 in part. Distalink recognises those copies and computes the motion from one real picture to the next: it becomes even. Cost: up to one more stream picture of delay (17 ms), only while the game runs that way." } },
+              "help": { "fr": "Un jeu à 30 dans un flux à 60 arrive en double. Distalink reconnaît ces copies et calcule le mouvement d'une vraie image à la suivante, pour 17 ms de retard en plus au maximum.", "en": "A game at 30 in a 60 stream arrives doubled. Distalink recognises those copies and computes the motion from one real picture to the next, for 17 ms of added delay at most." } },
             { "key": "image.frameGenBridge", "type": "bool", "default": true, "live": true, "requires": { "image.frameGen": ["auto", "x2", "x3", "x4", "x5", "x6", "x8"] }, "advanced": true,
               "label": { "fr": "Combler les images en retard", "en": "Fill in for late pictures" },
               "help": { "fr": "Quand une image de la console arrive en retard ou se perd, le mouvement continue au lieu de se figer, jusqu'à 25 ms.", "en": "When a picture of the console's comes late or is lost, the motion goes on instead of freezing, for up to 25 ms." } },
@@ -188,7 +188,7 @@
               "help": { "fr": "Si la carte graphique ne suit pas, moins d'images sont calculées pour ce flux plutôt que des images en retard.", "en": "If the graphics card cannot keep up, fewer pictures are computed for this stream rather than late ones." } },
             { "key": "display.smoothness", "type": "enum", "default": "auto", "live": true,
               "label": { "fr": "Régularité du mouvement", "en": "Evenness of motion" },
-              "help": { "fr": "La console n'envoie pas ses images à intervalles parfaitement réguliers. Automatique garde chacune juste le temps qu'il faut pour que le mouvement soit régulier, et rien de plus quand le flux l'est déjà. Latence minimale les affiche plus tôt, au prix de petites saccades. Fluidité maximale vise presque toutes les images, même sur un réseau difficile. Avec la génération d'images, c'est elle qui s'en charge.", "en": "The console does not send its pictures at perfectly even intervals. Automatic keeps each one just long enough for the motion to be even, and no longer when the stream already is. Lowest latency shows them sooner, at the price of small stutters. Maximum smoothness aims for nearly every picture, even on a difficult network. With frame generation, the generation takes care of it." },
+              "help": { "fr": "Automatique garde chaque image juste le temps qu'il faut pour un mouvement régulier. Latence minimale les montre plus tôt ; Fluidité maximale garde une petite réserve.", "en": "Automatic keeps each picture just long enough for an even motion. Lowest latency shows them sooner; Maximum smoothness keeps a small reserve." },
               "options": [
                 { "value": "auto", "label": { "fr": "Automatique", "en": "Automatic" } },
                 { "value": "latency", "label": { "fr": "Latence minimale", "en": "Lowest latency" } },
@@ -196,13 +196,13 @@
               ] },
             { "key": "display.direct", "type": "bool", "default": true, "live": true, "advanced": true,
               "label": { "fr": "Affichage direct en fenêtre", "en": "Direct display in a window" },
-              "help": { "fr": "Pendant le flux, la fenêtre a des coins droits : Windows 11 envoie alors l'image directement à l'écran au lieu de la recomposer avec le bureau. Un rafraîchissement de gagné : 4 ms à 240 Hz, 17 ms à 60 Hz.", "en": "During the stream the window has square corners: Windows 11 then sends the picture straight to the display instead of composing it with the desktop. One refresh gained: 4 ms at 240 Hz, 17 ms at 60 Hz." } },
+              "help": { "fr": "Des coins droits pendant le flux, et Windows 11 envoie l'image directement à l'écran : 4 ms de gagnées à 240 Hz, 17 ms à 60 Hz.", "en": "Square corners during the stream, and Windows 11 sends the picture straight to the display: 4 ms gained at 240 Hz, 17 ms at 60 Hz." } },
             { "key": "display.vsync", "type": "bool", "default": true, "live": true, "advanced": true,
               "label": { "fr": "Synchronisation verticale (V-Sync)", "en": "Vertical sync (V-Sync)" },
-              "help": { "fr": "Chaque image est affichée entière, à un rafraîchissement de l'écran choisi pour elle : le mouvement reste régulier. Désactivée, l'image part à l'écran dès qu'elle est prête : un peu moins de retard, mais elle peut se déchirer (sauf avec un écran G-Sync ou FreeSync en plein écran). La génération d'images reste toujours synchronisée.", "en": "Every picture is shown whole, at a display refresh chosen for it: the motion stays even. When off, a picture goes to the display as soon as it is ready: a little less delay, but it may tear (unless a G-Sync or FreeSync display is used in fullscreen). Frame generation always stays in sync." } },
+              "help": { "fr": "Chaque image est affichée entière. Désactivée, elle part dès qu'elle est prête : un peu moins de retard, mais elle peut se déchirer. La génération d'images reste toujours synchronisée.", "en": "Every picture is shown whole. When off, it leaves as soon as it is ready: a little less delay, but it may tear. Frame generation always stays in sync." } },
             { "key": "display.reflex", "type": "bool", "default": false, "live": true, "needs": "gpu.reflex",
               "label": { "fr": "NVIDIA Reflex", "en": "NVIDIA Reflex" },
-              "help": { "fr": "Garde la carte graphique à sa fréquence maximale tant que le flux est affiché (« Boost ») et active le mode faible latence du pilote NVIDIA. Entre deux images la carte a peu à faire : son pilote la ralentit, et l'image suivante attend qu'elle reparte. Mesuré sur une RTX 5080 : chaque image arrive à l'écran 0,5 à 1,4 ms plus tôt, pour 13 à 26 watts de plus. Sans effet avec la génération d'images ou RTX VSR suivi de DLSS, où la carte tourne déjà vite.", "en": "Keeps the graphics card at its highest clock while the stream is shown (\"Boost\") and turns on the NVIDIA driver's low latency mode. Between two pictures the card has little to do: its driver slows it down, and the next picture waits for it to pick up again. Measured on an RTX 5080: each picture reaches the display 0.5 to 1.4 ms sooner, for 13 to 26 watts more. No effect with frame generation or RTX VSR followed by DLSS, where the card already runs fast." } }
+              "help": { "fr": "Garde la carte graphique à sa fréquence maximale : 0,5 à 1,4 ms de moins par image, pour 13 à 26 watts de plus (mesuré sur une RTX 5080). Sans effet avec la génération d'images.", "en": "Keeps the graphics card at its highest clock: 0.5 to 1.4 ms less per picture, for 13 to 26 watts more (measured on an RTX 5080). No effect with frame generation." } }
           ]
         },
         {
@@ -211,14 +211,14 @@
           "items": [
             { "key": "image.hdrOutput", "type": "enum", "default": "auto", "live": true, "needs": "display.hdr",
               "label": { "fr": "Sortie HDR", "en": "HDR output" },
-              "help": { "fr": "Automatique : un flux HDR (profil « Qualité 4K HDR ») reste en HDR jusqu'à l'écran quand celui-ci est en mode HDR dans Windows (Système > Écran > Utiliser HDR) ; sinon il est converti en SDR. Un flux HDR est agrandi par le filtre Lanczos : les filtres RTX sont faits pour des images SDR.", "en": "Automatic: an HDR stream (\"4K HDR quality\" profile) stays HDR all the way to the display when that display is in HDR mode in Windows (System > Display > Use HDR); otherwise it is converted to SDR. An HDR stream is enlarged by the Lanczos filter: the RTX filters are made for SDR pictures." },
+              "help": { "fr": "Automatique : un flux HDR reste en HDR quand Windows est en mode HDR, sinon il passe en SDR. Un flux HDR est agrandi par le filtre Lanczos.", "en": "Automatic: an HDR stream stays HDR when Windows is in HDR mode, otherwise it becomes SDR. An HDR stream is enlarged by the Lanczos filter." },
               "options": [
                 { "value": "auto", "label": { "fr": "Automatique", "en": "Automatic" } },
                 { "value": "off", "label": { "fr": "Toujours SDR", "en": "Always SDR" } }
               ] },
             { "key": "image.outputDepth", "type": "enum", "default": "8", "live": true, "advanced": true,
               "label": { "fr": "Précision des couleurs", "en": "Colour precision" },
-              "help": { "fr": "En 10 bits, une PS5 envoie aussi son image en 10 bits, sans HDR sur ton écran : Distalink lui demande son image HDR10 et la ramène en SDR, à l'identique tant que rien ne dépasse le blanc. Quand l'image a des reflets plus clairs que le blanc (jeux HDR, certaines illustrations), les tons proches du blanc sont un peu adoucis pour leur faire de la place. Les ombres et les dégradés sombres gagnent trois à neuf fois plus de nuances, et l'image reste en 10 bits jusqu'à l'écran. Le flux change à la session suivante ; il faut le codec HEVC, une carte graphique qui décode le HEVC 10 bits et le HDR activé sur la PS5.", "en": "In 10 bits a PS5 also sends its picture in 10 bits, without HDR on your display: Distalink asks for its HDR10 picture and brings it back to SDR, identical as long as nothing is brighter than white. When the picture has highlights brighter than white (HDR games, some artwork), the tones near white are softened a little to make room for them. Shadows and dark gradients get three to nine times more shades, and the picture stays in 10 bits all the way to the display. The stream changes at the next session; it needs the HEVC codec, a graphics card that decodes 10-bit HEVC and HDR turned on on the PS5." },
+              "help": { "fr": "En 10 bits, la PS5 envoie trois à neuf fois plus de nuances dans les ombres et les dégradés, sans HDR sur ton écran. Il faut le codec HEVC et le HDR activé sur la PS5. Pris en compte au prochain flux.", "en": "In 10 bits the PS5 sends three to nine times more shades in shadows and gradients, without HDR on your display. It needs the HEVC codec, and HDR turned on on the PS5. Applied to the next stream." },
               "options": [
                 { "value": "8", "label": { "fr": "8 bits", "en": "8 bits" } },
                 { "value": "auto", "label": { "fr": "Automatique (10 bits si l'écran les affiche)", "en": "Automatic (10 bits when the display shows them)" } },
@@ -226,7 +226,7 @@
               ] },
             { "key": "image.rtxHdr", "type": "bool", "default": false, "live": true, "requires": { "image.hdrOutput": ["auto"] }, "needs": ["gpu.rtxHdr", "display.hdr"], "advanced": true,
               "label": { "fr": "RTX Video HDR pour les flux SDR", "en": "RTX Video HDR for SDR streams" },
-              "help": { "fr": "Convertit une image SDR en HDR par IA, après la mise à l'échelle. Demande un écran en mode HDR dans Windows et la sortie HDR sur Automatique.", "en": "Converts an SDR picture to HDR with AI, after upscaling. Needs a display in HDR mode in Windows and HDR output on Automatic." } },
+              "help": { "fr": "Convertit une image SDR en HDR par IA. Demande un écran en mode HDR dans Windows.", "en": "Converts an SDR picture to HDR with AI. Needs a display in HDR mode in Windows." } },
             { "key": "image.rtxHdrContrast", "type": "int", "default": 100, "min": 0, "max": 200, "step": 5, "live": true, "requires": { "image.rtxHdr": [true], "image.hdrOutput": ["auto"] }, "needs": ["gpu.rtxHdr", "display.hdr"], "advanced": true, "label": { "fr": "RTX Video HDR : contraste", "en": "RTX Video HDR: contrast" } },
             { "key": "image.rtxHdrSaturation", "type": "int", "default": 100, "min": 0, "max": 200, "step": 5, "live": true, "requires": { "image.rtxHdr": [true], "image.hdrOutput": ["auto"] }, "needs": ["gpu.rtxHdr", "display.hdr"], "advanced": true, "label": { "fr": "RTX Video HDR : saturation", "en": "RTX Video HDR: saturation" } },
             { "key": "image.rtxHdrMiddleGray", "type": "int", "default": 50, "min": 10, "max": 100, "step": 5, "live": true, "requires": { "image.rtxHdr": [true], "image.hdrOutput": ["auto"] }, "needs": ["gpu.rtxHdr", "display.hdr"], "advanced": true, "label": { "fr": "RTX Video HDR : luminosité moyenne", "en": "RTX Video HDR: mid brightness" } },
@@ -241,7 +241,7 @@
           "items": [
             { "key": "display.startFullscreen", "type": "bool", "default": true,
               "label": { "fr": "Plein écran dès que le flux démarre", "en": "Fullscreen as soon as the stream starts" },
-              "help": { "fr": "La fenêtre retrouve sa taille à la fin du flux. Le raccourci Plein écran ou un double-clic sur l'image changent de mode à tout moment.", "en": "The window gets its size back when the stream ends. The Fullscreen shortcut or a double-click on the picture switch at any time." } },
+              "help": { "fr": "La fenêtre retrouve sa taille à la fin du flux.", "en": "The window gets its size back when the stream ends." } },
             { "key": "image.scaling", "type": "enum", "default": "fit", "live": true, "advanced": true,
               "label": { "fr": "Cadrage", "en": "Framing" },
               "options": [
@@ -254,7 +254,7 @@
               "help": { "fr": "Agrandit ou réduit l'image autour de son centre, en plus du cadrage. Au-delà de 100 %, les bords sortent de la fenêtre.", "en": "Enlarges or shrinks the picture around its centre, on top of the framing. Above 100% the edges leave the window." } },
             { "key": "display.streamButtons", "type": "enum", "default": "hover", "live": true, "advanced": true,
               "label": { "fr": "Boutons de fenêtre pendant le flux", "en": "Window buttons during the stream" },
-              "help": { "fr": "Réduire, agrandir et fermer, en haut à droite de l'image comme sur la fenêtre principale. La croix quitte le flux et ramène à la fenêtre principale. Au survol, une bande permet aussi de déplacer la fenêtre.", "en": "Minimise, maximise and close, at the top right of the picture as on the main window. The cross leaves the stream and brings the main window back. On hover, a strip also lets you move the window." },
+              "help": { "fr": "Réduire, agrandir et fermer, en haut à droite de l'image. La croix quitte le flux et ramène à la fenêtre principale.", "en": "Minimise, maximise and close, at the top right of the picture. The cross leaves the stream and brings the main window back." },
               "options": [
                 { "value": "hover", "label": { "fr": "Au survol du haut de l'image", "en": "When the pointer reaches the top" } },
                 { "value": "always", "label": { "fr": "Toujours visibles", "en": "Always visible" } }
@@ -270,7 +270,7 @@
           "items": [
             { "key": "image.look", "type": "enum", "default": "off", "live": true,
               "label": { "fr": "Style d'image", "en": "Picture style" },
-              "help": { "fr": "Un ensemble de réglages tout prêt, sans coût pour la latence. Naturel laisse l'image de la console comme elle est ; Visibilité éclaire ce qui se cache dans l'ombre ; Nuit repose les yeux. Les curseurs des réglages avancés s'y ajoutent.", "en": "A ready-made set of adjustments, at no cost in latency. Natural leaves the console's picture as it is; Visibility lights up what hides in the dark; Night rests the eyes. The sliders of the advanced settings add to it." },
+              "help": { "fr": "Naturel laisse l'image de la console comme elle est. Tes retouches s'ajoutent au style choisi.", "en": "Natural leaves the console's picture as it is. Your fine tuning adds to the chosen style." },
               "options": [
                 { "value": "off", "label": { "fr": "Naturel", "en": "Natural" } },
                 { "value": "vivid", "label": { "fr": "Éclatant", "en": "Vivid" } },
@@ -316,7 +316,7 @@
               "label": { "fr": "Force du fichier de couleurs", "en": "Strength of the colour file" } },
             { "key": "image.cleanup", "type": "enum", "default": "off", "live": true, "advanced": true,
               "label": { "fr": "Nettoyage de la compression", "en": "Compression clean-up" },
-              "help": { "fr": "Retire de l'image reçue le grésillement et les blocs légers laissés par la compression, avant de l'agrandir. Mesuré sur une scène de test : une image plus proche de l'original (jusqu'à 0,35 dB), mais 3 à 8 % de détails fins en moins. Surtout utile avec un débit faible. Sans effet avec « Super résolution du pilote », qui prend l'image telle qu'elle est décodée.", "en": "Takes off the picture received the shimmer and the faint blocks compression leaves, before enlarging it. Measured on a test scene: a picture nearer to the original (by up to 0.35 dB), but 3 to 8 % less fine detail. Mostly useful at a low bitrate. No effect with \"Driver super resolution\", which takes the picture as it is decoded." },
+              "help": { "fr": "Retire le grésillement et les blocs laissés par la compression, contre 3 à 8 % de détails fins. Utile surtout à faible débit.", "en": "Takes off the shimmer and the blocks compression leaves, for 3 to 8% of fine detail. Mostly useful at a low bitrate." },
               "options": [
                 { "value": "off", "label": { "fr": "Désactivé", "en": "Off" } },
                 { "value": "light", "label": { "fr": "Léger", "en": "Light" } },
@@ -325,7 +325,7 @@
               ] },
             { "key": "image.deband", "type": "enum", "default": "off", "live": true, "advanced": true,
               "label": { "fr": "Lissage des dégradés", "en": "Gradient smoothing" },
-              "help": { "fr": "Atténue les bandes que la compression vidéo laisse dans les ciels et les zones sombres. Réglé trop fort, il gomme aussi de très fins détails.", "en": "Softens the bands video compression leaves in skies and dark areas. Set too high it also wipes out very fine detail." },
+              "help": { "fr": "Atténue les bandes dans les ciels et les zones sombres. Trop fort, il gomme aussi de très fins détails.", "en": "Softens the bands in skies and dark areas. Too high, it also wipes out very fine detail." },
               "options": [
                 { "value": "off", "label": { "fr": "Désactivé", "en": "Off" } },
                 { "value": "light", "label": { "fr": "Léger", "en": "Light" } },
@@ -341,7 +341,7 @@
           "items": [
             { "key": "decoder.mode", "type": "enum", "default": "auto",
               "label": { "fr": "Décodeur", "en": "Decoder" },
-              "help": { "fr": "Matériel : l'image reste sur la carte graphique du décodage à l'affichage, sans copie. Logiciel : pour dépanner seulement ; au-delà d'environ 50 Mb/s, le processeur peut ne plus suivre. Pris en compte au prochain flux.", "en": "Hardware: the picture stays on the graphics card from decoding to display, with no copy. Software: for troubleshooting only; above about 50 Mb/s the processor may fall behind. Applied to the next stream." },
+              "help": { "fr": "Logiciel ne sert qu'à dépanner : au-delà d'environ 50 Mb/s, le processeur peut ne plus suivre. Pris en compte au prochain flux.", "en": "Software is for troubleshooting only: above about 50 Mb/s the processor may fall behind. Applied to the next stream." },
               "options": [
                 { "value": "auto", "label": { "fr": "Automatique (matériel)", "en": "Automatic (hardware)" } },
                 { "value": "software", "label": { "fr": "Logiciel (processeur)", "en": "Software (CPU)" } }
@@ -388,7 +388,7 @@
               "help": { "fr": "La force des vibrations de la manette. À 0, elles sont coupées.", "en": "How strongly the controller rumbles. At 0 it is off." } },
             { "key": "input.visualRumble", "type": "enum", "default": "auto", "live": true,
               "label": { "fr": "Vibrations à l'écran", "en": "Rumble on screen" },
-              "help": { "fr": "Un halo sur les bords de l'image montre les vibrations que le jeu envoie : à gauche les secousses fortes, à droite les secousses fines. Automatique : seulement quand tu joues au clavier ou à la souris, ou quand aucune manette branchée ne vibre.", "en": "A glow on the edges of the picture shows the rumble the game sends: strong shakes on the left, fine ones on the right. Automatic: only while you play with the keyboard or the mouse, or when no connected controller can rumble." },
+              "help": { "fr": "Un halo sur les bords de l'image : à gauche les secousses fortes, à droite les fines. Automatique : quand tu joues sans manette qui vibre.", "en": "A glow on the edges of the picture: strong shakes on the left, fine ones on the right. Automatic: when you play without a controller that rumbles." },
               "options": [
                 { "value": "off", "label": { "fr": "Désactivées", "en": "Off" } },
                 { "value": "auto", "label": { "fr": "Automatique (sans manette qui vibre)", "en": "Automatic (without a rumbling controller)" } },
@@ -401,7 +401,7 @@
               "help": { "fr": "La résistance des gâchettes d'une DualSense, comme sur la console.", "en": "The resistance of a DualSense's triggers, as on the console." } },
             { "key": "haptics.mode", "type": "enum", "default": "rumble", "live": true, "advanced": true,
               "label": { "fr": "Retour haptique des jeux PS5", "en": "Haptic feedback of PS5 games" },
-              "help": { "fr": "Les jeux PS5 envoient un retour haptique fin, que seule une DualSense reliée à la console restitue tel quel. Ici, il est converti en vibration de la manette.", "en": "PS5 games send fine haptic feedback, which only a DualSense connected to the console reproduces as it is. Here it is converted to controller rumble." },
+              "help": { "fr": "Le retour haptique fin des jeux PS5 demande une DualSense reliée à la console. Ici, il devient une vibration de la manette.", "en": "The fine haptic feedback of PS5 games needs a DualSense connected to the console. Here it becomes controller rumble." },
               "options": [
                 { "value": "rumble", "label": { "fr": "Converti en vibration", "en": "Converted to rumble" } },
                 { "value": "off", "label": { "fr": "Désactivé", "en": "Off" } }
@@ -422,10 +422,10 @@
           "items": [
             { "key": "keyboard.enabled", "type": "bool", "default": true, "live": true,
               "label": { "fr": "Jouer au clavier", "en": "Play with the keyboard" },
-              "help": { "fr": "Sans manette, le clavier la remplace : Z, Q, S, D (W, A, S, D sur un clavier QWERTY) pour le stick gauche, Espace pour Croix. Chaque touche se change dans les réglages avancés.", "en": "Without a controller the keyboard replaces it: W, A, S, D (Z, Q, S, D on an AZERTY keyboard) for the left stick, Space for Cross. Every key can be changed in the advanced settings." } },
+              "help": { "fr": "Sans manette : Z, Q, S, D (W, A, S, D en QWERTY) pour le stick gauche, Espace pour Croix. Les touches se changent dans « Clavier et souris ».", "en": "Without a controller: W, A, S, D (Z, Q, S, D on AZERTY) for the left stick, Space for Cross. The keys are changed in \"Keyboard and mouse\"." } },
             { "key": "mouse.mode", "type": "enum", "default": "off", "live": true,
               "label": { "fr": "Rôle de la souris", "en": "Role of the mouse" },
-              "help": { "fr": "La souris peut viser à la place du stick droit, ou servir de pavé tactile. Gyroscope : dans un jeu PlayStation qui accepte la visée au gyroscope (à activer dans les options du jeu), la souris est envoyée comme le mouvement de la manette ; la visée suit alors ta main, sans la zone morte ni l'accélération d'un stick. Le jeu capture la souris depuis le menu rapide ou avec le raccourci « Capturer ou libérer la souris ».", "en": "The mouse can aim in place of the right stick, or act as the touchpad. Gyro: in a PlayStation game that supports gyro aiming (to be turned on in the game's options), the mouse is sent as the motion of the controller; the aim then follows your hand, without a stick's dead zone or acceleration. The game captures the mouse from the quick menu or with the \"Capture or release the mouse\" shortcut." },
+              "help": { "fr": "Gyroscope : la visée suit ta main, dans les jeux PlayStation qui l'acceptent. Le jeu prend la souris avec le menu rapide ou son raccourci.", "en": "Gyro: the aim follows your hand, in the PlayStation games that support it. The game takes the mouse with the quick menu or its shortcut." },
               "options": [
                 { "value": "off", "label": { "fr": "Non utilisée", "en": "Not used" } },
                 { "value": "rightStick", "label": { "fr": "Stick droit (visée)", "en": "Right stick (aim)" } },
@@ -435,7 +435,7 @@
             { "key": "mouse.sensitivity", "type": "int", "default": 100, "min": 10, "max": 400, "step": 5, "unit": "%", "live": true, "requires": { "mouse.mode": ["rightStick", "gyro"] }, "label": { "fr": "Sensibilité de la visée", "en": "Aim sensitivity" } },
             { "key": "mouse.gyroWindow", "type": "enum", "default": 17, "live": true, "requires": { "mouse.mode": ["gyro"] }, "advanced": true,
               "label": { "fr": "Visée au gyroscope : cadence du jeu", "en": "Gyro aim: the game's frame rate" },
-              "help": { "fr": "Le jeu lit la manette une fois par image. Le mouvement de la souris est réparti sur la durée d'une image du jeu, pour qu'aucun geste ne lui échappe : choisis la cadence du jeu auquel tu joues.", "en": "The game reads the controller once per picture. The mouse's movement is spread over one picture of the game, so that no gesture escapes it: choose the frame rate of the game you play." },
+              "help": { "fr": "Le mouvement de la souris est réparti sur la durée d'une image du jeu, pour qu'aucun geste ne lui échappe : choisis sa cadence.", "en": "The mouse's movement is spread over one picture of the game, so that no gesture escapes it: choose its frame rate." },
               "options": [
                 { "value": 8, "label": { "fr": "120 images par seconde (8 ms)", "en": "120 frames per second (8 ms)" } },
                 { "value": 17, "label": { "fr": "60 images par seconde (17 ms)", "en": "60 frames per second (17 ms)" } },
@@ -445,10 +445,10 @@
               "default": { "lsUp": "KeyW", "lsDown": "KeyS", "lsLeft": "KeyA", "lsRight": "KeyD", "rsUp": "KeyI", "rsDown": "KeyK", "rsLeft": "KeyJ", "rsRight": "KeyL", "dpadUp": "ArrowUp", "dpadDown": "ArrowDown", "dpadLeft": "ArrowLeft", "dpadRight": "ArrowRight", "cross": "Space", "circle": "KeyX", "square": "KeyC", "triangle": "KeyV", "l1": "KeyQ", "r1": "KeyE", "l2": "ShiftLeft", "r2": "KeyR", "l3": "KeyZ", "r3": "KeyB", "options": "Tab", "share": "KeyF", "touchpad": "KeyT", "ps": "" },
               "codes": ["Backquote", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Digit0", "Minus", "Equal", "Backspace", "Tab", "KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyP", "BracketLeft", "BracketRight", "Enter", "ControlLeft", "KeyA", "KeyS", "KeyD", "KeyF", "KeyG", "KeyH", "KeyJ", "KeyK", "KeyL", "Semicolon", "Quote", "ShiftLeft", "Backslash", "KeyZ", "KeyX", "KeyC", "KeyV", "KeyB", "KeyN", "KeyM", "Comma", "Period", "Slash", "ShiftRight", "Space", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12", "IntlBackslash", "ControlRight", "Numpad0", "Numpad1", "Numpad2", "Numpad3", "Numpad4", "Numpad5", "Numpad6", "Numpad7", "Numpad8", "Numpad9", "NumpadMultiply", "NumpadSubtract", "NumpadAdd", "NumpadDecimal", "NumpadEnter", "NumpadDivide", "Home", "End", "PageUp", "PageDown", "Insert", "Delete", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"],
               "label": { "fr": "Touches du clavier", "en": "Keyboard keys" },
-              "help": { "fr": "Les touches sont repérées par leur position sur le clavier : la disposition reste la même en AZERTY et en QWERTY. Entrée et Retour arrière valident et annulent tant qu'elles ne sont pas affectées à autre chose.", "en": "Keys are identified by their position on the keyboard: the layout stays the same on AZERTY and QWERTY. Enter and Backspace confirm and cancel as long as they are not assigned to something else." } },
+              "help": { "fr": "Repérées par leur position : la disposition est la même en AZERTY et en QWERTY. Entrée et Retour arrière valident et annulent tant qu'elles sont libres.", "en": "Identified by their position: the layout is the same on AZERTY and QWERTY. Enter and Backspace confirm and cancel as long as they are free." } },
             { "key": "input.consoleKeyboard", "type": "bool", "default": false, "experimental": true, "advanced": true,
               "label": { "fr": "Saisir le texte de la console au clavier du PC", "en": "Type the console's text on the PC keyboard" },
-              "help": { "fr": "Quand un champ de texte s'ouvre sur la console, une fenêtre de saisie apparaît ici à la place du clavier de la console. Jamais essayé sur une vraie console : désactive-le si un champ de texte ne s'ouvre plus. Pris en compte au prochain flux.", "en": "When a text field opens on the console, an entry window appears here instead of the console's keyboard. Never tried on a real console: turn it off if a text field no longer opens. Applied to the next stream." } }
+              "help": { "fr": "Quand un champ de texte s'ouvre sur la console, tu l'écris ici. Désactive ce réglage si un champ ne s'ouvre plus. Pris en compte au prochain flux.", "en": "When a text field opens on the console, you type it here. Turn this off if a field no longer opens. Applied to the next stream." } }
           ]
         },
         {
@@ -480,7 +480,7 @@
               "sources": ["cross", "circle", "square", "triangle", "dpadUp", "dpadDown", "dpadLeft", "dpadRight", "l1", "r1", "l2", "r2", "l3", "r3", "options", "share", "ps", "touchpad", "paddle1", "paddle2", "paddle3", "paddle4", "misc1"],
               "targets": ["cross", "circle", "square", "triangle", "dpadUp", "dpadDown", "dpadLeft", "dpadRight", "l1", "r1", "l2", "r2", "l3", "r3", "options", "share", "ps", "touchpad", "none"],
               "label": { "fr": "Réaffectation des boutons", "en": "Button remapping" },
-              "help": { "fr": "Choisis ce que chaque bouton de ta manette envoie à la console. Utile pour les palettes arrière, pour intervertir gâchettes et boutons de tranche, ou pour une manette sans pavé tactile.", "en": "Choose what each button of your controller sends to the console. Handy for back paddles, for swapping triggers and bumpers, or for a controller without a touchpad." } }
+              "help": { "fr": "Ce que chaque bouton envoie à la console : pour des palettes arrière, des gâchettes interverties, une manette sans pavé tactile.", "en": "What each button sends to the console: for back paddles, swapped triggers, a controller without a touchpad." } }
           ]
         },
         {
@@ -499,7 +499,7 @@
               ] },
             { "key": "input.dpadTouch", "type": "bool", "default": false, "live": true,
               "label": { "fr": "Glissements tactiles avec les flèches", "en": "Touch swipes with the D-pad" },
-              "help": { "fr": "Les flèches de la manette font glisser un doigt sur le pavé tactile de la console, dans la direction pressée. Pour les manettes sans pavé tactile. Une Xbox n'a pas de pavé tactile : laisse-le désactivé pour elle.", "en": "The D-pad slides a finger across the console's touchpad in the direction pressed. For controllers without a touchpad. An Xbox has no touchpad: leave it off for one." } },
+              "help": { "fr": "Les flèches font glisser un doigt sur le pavé tactile de la console, pour les manettes qui n'en ont pas. À laisser désactivé pour une Xbox.", "en": "The D-pad slides a finger across the console's touchpad, for controllers that have none. Leave it off for an Xbox." } },
             { "key": "input.dpadTouchChord", "type": "enum", "default": "l1r1", "live": true, "requires": { "input.dpadTouch": [true] },
               "label": { "fr": "Basculer entre flèches et glissements", "en": "Switch between D-pad and swipes" },
               "help": { "fr": "Maintiens la combinaison un instant : les flèches passent du mode normal aux glissements, et inversement.", "en": "Hold the combination for a moment: the D-pad switches from its normal role to swipes, and back." },
@@ -529,8 +529,8 @@
               "label": { "fr": "Réveiller la console si elle est en veille", "en": "Wake the console if it is in rest mode" },
               "help": { "fr": "Distalink allume la console en mode repos avant de s'y connecter.", "en": "Distalink wakes a console in rest mode before connecting to it." } },
             { "key": "session.autoConnect", "type": "bool", "default": false,
-              "label": { "fr": "Se connecter à la console épinglée au lancement", "en": "Connect to the pinned console at launch" },
-              "help": { "fr": "À l'ouverture de Distalink, le flux démarre tout seul vers la console épinglée (page Consoles).", "en": "When Distalink opens, the stream starts by itself to the pinned console (Consoles page)." } },
+              "label": { "fr": "Se connecter à l'ouverture de Distalink", "en": "Connect when Distalink opens" },
+              "help": { "fr": "Le flux démarre tout seul vers la console mise « Toujours en premier ».", "en": "The stream starts by itself to the console set as \"Always first\"." } },
             { "key": "session.onDisconnect", "type": "enum", "default": "ask",
               "label": { "fr": "Quand tu quittes le flux", "en": "When you leave the stream" },
               "help": { "fr": "Ce que devient la console à la fin de la session.", "en": "What happens to the console when the session ends." },
@@ -567,7 +567,7 @@
               ] },
             { "key": "net.wifiStreamingMode", "type": "bool", "default": true, "advanced": true,
               "label": { "fr": "Mode jeu pour le Wi-Fi", "en": "Game mode for Wi-Fi" },
-              "help": { "fr": "Suspend les recherches de réseaux en arrière-plan pendant le flux : elles provoquent des à-coups toutes les minutes. Sans effet en Ethernet.", "en": "Suspends background network scans during the stream: they cause a hitch every minute or so. No effect on Ethernet." } },
+              "help": { "fr": "Suspend les recherches de réseaux pendant le flux : elles provoquent des à-coups toutes les minutes. Sans effet en Ethernet.", "en": "Suspends network scans during the stream: they cause a hitch every minute or so. No effect on Ethernet." } },
             { "key": "net.highPriority", "type": "bool", "default": true, "advanced": true,
               "label": { "fr": "Priorité élevée pendant le flux", "en": "High priority during the stream" },
               "help": { "fr": "Donne la priorité au flux sur les autres programmes pour le processeur et les minuteries.", "en": "Gives the stream priority over other programs for CPU time and timers." } }
@@ -603,7 +603,7 @@
           "items": [
             { "key": "session.media", "type": "enum", "default": "all",
               "label": { "fr": "Ce que la console envoie", "en": "What the console sends" },
-              "help": { "fr": "Sans image, le PC sert de manette et de haut-parleur pendant que tu regardes la télévision. Sans son, l'audio reste sur la télévision. Une Xbox envoie toujours l'image. Pris en compte au prochain flux.", "en": "Without picture the PC acts as a controller and a speaker while you watch the television. Without sound the audio stays on the television. An Xbox always sends the picture. Applied to the next stream." },
+              "help": { "fr": "Sans image, le PC sert de manette et de haut-parleur devant la télévision. Une Xbox envoie toujours l'image. Pris en compte au prochain flux.", "en": "Without picture the PC acts as a controller and a speaker in front of the television. An Xbox always sends the picture. Applied to the next stream." },
               "options": [
                 { "value": "all", "label": { "fr": "Image et son", "en": "Picture and sound" } },
                 { "value": "noAudio", "label": { "fr": "Image seule", "en": "Picture only" } },
@@ -690,7 +690,7 @@
             { "key": "system.launchAtLogin", "type": "bool", "default": false, "label": { "fr": "Lancer Distalink au démarrage de Windows", "en": "Start Distalink with Windows" } },
             { "key": "system.streamerMode", "type": "bool", "default": false, "live": true, "advanced": true,
               "label": { "fr": "Mode diffusion : masquer les informations sensibles", "en": "Streamer mode: hide sensitive information" },
-              "help": { "fr": "Les adresses IP, les identifiants des consoles et le nom du réseau Wi-Fi sont remplacés par des points dans l'interface. À activer avant de partager ton écran.", "en": "IP addresses, console identifiers and the Wi-Fi network name are replaced by dots in the interface. Turn it on before sharing your screen." } }
+              "help": { "fr": "Adresses IP, identifiants et nom du Wi-Fi deviennent des points, et aucune image de tes parties n'est montrée. À activer avant de partager ton écran.", "en": "IP addresses, identifiers and the Wi-Fi name become dots, and no picture of your games is shown. Turn it on before sharing your screen." } }
           ]
         },
         {
@@ -703,7 +703,7 @@
               "help": { "fr": "Beaucoup de jeux font vibrer la manette quand une partie est trouvée ou quand vient ton tour.", "en": "Many games rumble the controller when a match is found or when your turn comes." } },
             { "key": "watch.picture", "type": "enum", "default": "medium", "live": true,
               "label": { "fr": "Prévenir quand l'écran change", "en": "Tell me when the screen changes" },
-              "help": { "fr": "La fin d'un chargement, une file d'attente qui aboutit, une fenêtre qui s'ouvre. Un écran qui bouge déjà beaucoup ne peut pas être surveillé : Distalink te le dit au moment où tu actives la vigie.", "en": "The end of a loading screen, a queue that comes through, a window that opens. A screen that already moves a lot cannot be watched: Distalink says so when you turn the lookout on." },
+              "help": { "fr": "La fin d'un chargement, une file d'attente qui aboutit. Un écran qui bouge déjà beaucoup ne peut pas être surveillé : Distalink te le dit.", "en": "The end of a loading screen, a queue that comes through. A screen that already moves a lot cannot be watched: Distalink says so." },
               "options": [
                 { "value": "off", "label": { "fr": "Non", "en": "No" } },
                 { "value": "low", "label": { "fr": "Quand presque tout l'écran change", "en": "When nearly the whole screen changes" } },
@@ -738,7 +738,7 @@
               ] },
             { "key": "system.logSanitize", "type": "bool", "default": true,
               "label": { "fr": "Retirer les informations sensibles du journal", "en": "Remove sensitive information from the log" },
-              "help": { "fr": "Les adresses IP, les identifiants des consoles et ceux du compte sont remplacés avant d'être écrits : le journal peut alors être partagé sans crainte.", "en": "IP addresses, console identifiers and account identifiers are replaced before being written: the log can then be shared safely." } },
+              "help": { "fr": "Adresses IP et identifiants sont remplacés avant d'être écrits : le journal peut être partagé sans crainte.", "en": "IP addresses and identifiers are replaced before being written: the log can be shared safely." } },
             { "key": "system.gpu", "type": "device", "deviceKind": "gpu", "default": "",
               "label": { "fr": "Carte graphique utilisée", "en": "Graphics card used" },
               "help": { "fr": "Pour les PC qui en ont plusieurs. Le changement s'applique au prochain lancement de Distalink.", "en": "For PCs that have several. The change applies the next time Distalink starts." } }
@@ -753,12 +753,30 @@
       "label": { "fr": "Apparence", "en": "Appearance" },
       "groups": [
         {
+          "id": "scene",
+          "label": { "fr": "Image de fond", "en": "Background picture" },
+          "items": [
+            { "key": "scene.background", "type": "enum", "default": "last", "scope": "global", "live": true, "status": "ready",
+              "label": { "fr": "Image de fond", "en": "Background picture" },
+              "help": { "fr": "Ce qui remplit la fenêtre derrière l'interface. La dernière image du jeu change à chaque partie ; elle reste sur ce PC.", "en": "What fills the window behind the interface. The last picture of the game changes with every session; it stays on this PC." },
+              "options": [
+                { "value": "last", "label": { "fr": "La dernière image du jeu", "en": "The game's last picture" } },
+                { "value": "given", "label": { "fr": "Un paysage de Distalink", "en": "A Distalink landscape" } },
+                { "value": "own", "label": { "fr": "Une image à toi", "en": "A picture of yours" } },
+                { "value": "plain", "label": { "fr": "Aucune, couleur unie", "en": "None, plain colour" } }
+              ] },
+            { "key": "scene.keep", "type": "bool", "default": true, "scope": "global", "live": true, "status": "ready",
+              "label": { "fr": "Garder la dernière image de chaque console", "en": "Keep the last picture of each console" },
+              "help": { "fr": "Enregistrée à la fin d'une partie dans le dossier de Distalink sur ce PC, et nulle part ailleurs. Couper ce réglage efface celles qui sont gardées.", "en": "Saved at the end of a session in Distalink's folder on this PC, and nowhere else. Turning this off deletes the ones that are kept." } }
+          ]
+        },
+        {
           "id": "hud",
           "label": { "fr": "HUD : statistiques pendant le flux", "en": "HUD: statistics during the stream" },
           "items": [
             { "key": "hud.mode", "type": "enum", "default": "compact", "live": true,
               "label": { "fr": "Afficher le HUD", "en": "Show the HUD" },
-              "help": { "fr": "Images par seconde, latence, débit et pertes, affichés par-dessus l'image. Se change aussi pendant le flux, depuis le menu rapide ou avec son raccourci.", "en": "Frames per second, latency, bitrate and loss, shown over the picture. Can also be changed during the stream, from the quick menu or with its shortcut." },
+              "help": { "fr": "Images par seconde, latence, débit et pertes par-dessus l'image. Se change aussi en jeu, depuis le menu ou avec son raccourci.", "en": "Frames per second, latency, bitrate and loss over the picture. Can also be changed in the game, from the menu or with its shortcut." },
               "options": [
                 { "value": "off", "label": { "fr": "Masqué", "en": "Hidden" } },
                 { "value": "compact", "label": { "fr": "Compact", "en": "Compact" } },
@@ -795,7 +813,7 @@
           "items": [
             { "key": "system.updates", "type": "enum", "default": "install",
               "label": { "fr": "Mises à jour automatiques", "en": "Automatic updates" },
-              "help": { "fr": "Distalink demande à GitHub, au démarrage puis toutes les 12 heures, si une nouvelle version est publiée. Télécharger et installer : elle est téléchargée et vérifiée en arrière-plan, puis installée quand tu fermes Distalink, jamais pendant un flux ; Windows demande ton accord. Prévenir seulement : un message te le dit et tu choisis quand l'installer.", "en": "Distalink asks GitHub, at start-up and then every 12 hours, whether a new version is published. Download and install: it is downloaded and checked in the background, then installed when you close Distalink, never during a stream; Windows asks for your consent. Notify only: a message tells you and you choose when to install it." },
+              "help": { "fr": "Vérifiée, puis installée quand tu fermes Distalink, jamais pendant un flux. Windows demande ton accord.", "en": "Checked, then installed when you close Distalink, never during a stream. Windows asks for your consent." },
               "options": [
                 { "value": "install", "label": { "fr": "Télécharger et installer", "en": "Download and install" } },
                 { "value": "notify", "label": { "fr": "Prévenir seulement", "en": "Notify only" } },

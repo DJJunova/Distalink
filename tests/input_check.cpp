@@ -15,6 +15,8 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace {
 
@@ -320,6 +322,80 @@ void CheckInput()
 	Check(capture.Next().buttons == PSR_BUTTON_BOX, "Reconnected gamepad did not send its mapped press");
 	Check(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH, false), "Virtual button release failed");
 	Check(capture.Next().buttons == 0, "Reconnected gamepad did not send its release");
+
+	// ---- the controller in the interface (a menu over the game)
+	{
+		std::mutex mutex;
+		std::vector<std::pair<std::string, bool>> asked;
+		hub.SetNavSink([&](const char *action, bool repeated, float) {
+			std::lock_guard lock(mutex);
+			asked.emplace_back(action, repeated);
+		});
+		const auto take = [&] {
+			std::lock_guard lock(mutex);
+			return std::exchange(asked, {});
+		};
+		const auto only = [&](const char *action, const char *message) {
+			const auto got = take();
+			Check(got.size() == 1 && got[0].first == action && !got[0].second, message);
+		};
+		// (what is held when the menu opens was pressed for the game)
+		Check(SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH, true), "Virtual button input failed");
+		Check(capture.Next().buttons == PSR_BUTTON_BOX, "Held button missing");
+		hub.SetGameInputEnabled(false, false);
+		hub.SetNavEnabled(true);
+		Check(capture.Next().buttons == 0, "A menu over the game left a button held in it");
+		std::this_thread::sleep_for(120ms);
+		Check(take().empty(), "A button held for the game pressed something in the menu");
+		SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH, false);
+		std::this_thread::sleep_for(60ms);
+		Check(take().empty(), "Releasing a button of the game pressed something in the menu");
+		SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH, true);
+		std::this_thread::sleep_for(60ms);
+		SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_SOUTH, false);
+		std::this_thread::sleep_for(60ms);
+		only("accept", "One press is not one press in the menu");
+		// (a direction held goes on by itself, after a moment)
+		SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_DPAD_DOWN, true);
+		std::this_thread::sleep_for(200ms);
+		only("down", "A direction repeats too soon, or was not told");
+		std::this_thread::sleep_for(600ms);
+		SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_DPAD_DOWN, false);
+		std::this_thread::sleep_for(60ms);
+		const auto repeated = take();
+		Check(repeated.size() >= 3 && repeated.size() <= 8, "A direction held does not repeat at its pace");
+		for(const auto &one : repeated)
+			Check(one.first == "down" && one.second, "What a direction repeats is not itself");
+		std::this_thread::sleep_for(300ms);
+		Check(take().empty(), "A direction goes on after its release");
+		// (the left stick is a direction, once per push)
+		SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, 30000);
+		std::this_thread::sleep_for(80ms);
+		SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, 16000); // (not back yet)
+		std::this_thread::sleep_for(80ms);
+		SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, 0);
+		std::this_thread::sleep_for(80ms);
+		only("right", "One push of the stick is not one step");
+		// (the button that closes the menu is not played by the game)
+		SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_EAST, true);
+		std::this_thread::sleep_for(60ms);
+		only("back", "The button that goes back was not told");
+		capture.Settle();
+		hub.SetNavEnabled(false);
+		hub.SetGameInputEnabled(true, false);
+		std::this_thread::sleep_for(120ms);
+		capture.Settle(); // (nothing but the state at rest)
+		SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_EAST, false);
+		std::this_thread::sleep_for(60ms);
+		capture.Settle();
+		SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_EAST, true);
+		Check(capture.NextWhere([](const psr_controller_state &s) { return s.buttons != 0; }, "The game does not get the button back").buttons == PSR_BUTTON_MOON,
+				"The game does not get the button back");
+		SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_EAST, false);
+		Check(capture.Next().buttons == 0, "The button stayed held in the game");
+		Check(take().empty(), "The interface goes on hearing of the game's buttons");
+		hub.SetNavSink(nullptr);
+	}
 
 	// ---- the mouse as the controller's gyroscope, through the hub
 	tuning.mouseMode = "gyro";

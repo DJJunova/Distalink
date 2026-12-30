@@ -8,7 +8,7 @@ import { href, navigate } from '../lib/router.js';
 import { loadReleaseNotes, newSince, compareVersions } from '../lib/release-notes.js';
 import { Modal } from './modal.js';
 import { Button } from './ui.js';
-import { ReleaseText } from '../screens/notes.js';
+import { ReleaseText } from './release-text.js';
 
 /** The last version whose patch notes the user has seen (a UI-owned value). */
 const SEEN = 'notes.seen';
@@ -51,7 +51,7 @@ export function WhatsNew() {
     icon="sparkles"
     size="lg"
     onClose=${close}
-    footer=${html`<${Button} onClick=${() => { close(); navigate(href('notes')); }}>${t('notes.all')}<//>
+    footer=${html`<${Button} onClick=${() => { close(); navigate(href('settings', 'app', 'notes')); }}>${t('notes.all')}<//>
       <${Button} variant="primary" autofocus onClick=${close}>${t('notes.continue')}<//>`}
   >
     ${news.map((r) => html`<section key=${r.version} class="note-part">

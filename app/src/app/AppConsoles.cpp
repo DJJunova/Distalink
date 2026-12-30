@@ -277,6 +277,7 @@ void App::CmdConsolesRemove(int64_t id, const json &args)
 		return;
 	}
 	consoles_.Flush();
+	scenes_.Remove(consoleId); // (its last picture goes with it)
 	Reply(id);
 	ConsolesChanged();
 }

@@ -4,9 +4,16 @@ import { html, cx, useState, useEffect, useRef, useUid } from '../lib/preact.js'
 import { Icon } from './icon.js';
 import { t } from '../lib/i18n.js';
 import { isHex, normalizeHex, readableOn } from '../lib/color.js';
+import { useStep } from '../lib/nav.js';
 
 export function Switch({ checked, onChange, disabled = false, id, label, labelledBy, describedBy }) {
+  const ref = useRef(null);
+  // (with a controller: right is on, left is off)
+  useStep(ref, (dir) => {
+    if (!disabled && (dir > 0) !== (checked === true)) onChange(dir > 0);
+  });
   return html`<input
+    ref=${ref}
     type="checkbox"
     role="switch"
     class="switch"
@@ -36,6 +43,27 @@ export function Slider({ value, min = 0, max = 100, step = 1, onInput, onCommit,
   const [local, setLocal] = useState(null);
   const timer = useRef(0);
   const lastInput = useRef(0);
+  const ref = useRef(null);
+  const landing = useRef(0);
+  // With a controller or the arrows: one step each time, larger ones when the button stays held.
+  const held = useRef(0);
+  useStep(ref, (dir, again) => {
+    if (disabled) return;
+    held.current = again ? held.current + 1 : 0;
+    const from = local === null ? value : local;
+    const stride = step * (held.current > 14 ? 5 : held.current > 6 ? 2 : 1);
+    const v = Number(Math.min(max, Math.max(min, Math.round((from + dir * stride - min) / step) * step + min)).toFixed(6));
+    if (v === from) return;
+    lastInput.current = Date.now();
+    clearTimeout(timer.current);
+    setLocal(v);
+    if (onInput) onInput(v);
+    clearTimeout(landing.current);
+    landing.current = setTimeout(() => {
+      if (onCommit) onCommit(v);
+      timer.current = setTimeout(() => setLocal(null), 1500);
+    }, 260);
+  });
   useEffect(() => {
     // A value that comes back during the gesture (live settings are written while the thumb
     // moves) must not pull the thumb from under the pointer: it waits for the gesture's end.
@@ -48,6 +76,7 @@ export function Slider({ value, min = 0, max = 100, step = 1, onInput, onCommit,
   const shown = local === null ? value : local;
   const pct = max > min ? ((shown - min) / (max - min)) * 100 : 0;
   return html`<input
+    ref=${ref}
     type="range"
     class=${cx('slider', cls)}
     id=${id}
@@ -76,10 +105,23 @@ export function Slider({ value, min = 0, max = 100, step = 1, onInput, onCommit,
   />`;
 }
 
-/** Segmented control built on real radio inputs (arrow keys, focus, screen readers for free). */
-export function Segmented({ value, options, onChange, label, labelledBy, block = false, disabled = false, class: cls }) {
+/** A few choices side by side, built on real radio inputs. wide: they share the whole width. */
+export function Segmented({ value, options, onChange, label, labelledBy, wide = false, disabled = false, class: cls }) {
   const name = useUid('seg');
-  return html`<div class=${cx('seg', block && 'seg--block', cls)} role="radiogroup" aria-label=${label || null} aria-labelledby=${labelledBy || null}>
+  const ref = useRef(null);
+  useStep(ref, (dir) => {
+    const open = options.filter((o) => o.disabled !== true);
+    const at = open.findIndex((o) => o.value === value);
+    const next = at < 0 ? open[dir > 0 ? 0 : open.length - 1] : open[at + dir];
+    if (disabled || !next) return;
+    onChange(next.value);
+    // (the focus goes with the choice: it is the chosen one that stands for all)
+    requestAnimationFrame(() => {
+      const input = ref.current && ref.current.querySelectorAll('input')[options.indexOf(next)];
+      if (input) input.focus({ preventScroll: true });
+    });
+  });
+  return html`<div ref=${ref} class=${cx(wide ? 'segs' : 'seg', cls)} role="radiogroup" aria-label=${label || null} aria-labelledby=${labelledBy || null}>
     ${options.map(
       (o) => html`<label key=${String(o.value)} title=${o.title || null}>
         <input

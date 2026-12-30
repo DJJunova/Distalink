@@ -1,11 +1,13 @@
 #pragma once
 
 #include "app/ConsoleStore.h"
+#include "app/PicturePreview.h"
 #include "app/Psn.h"
 #include "app/Settings.h"
 #include "app/StreamWatch.h"
 #include "app/SystemInfo.h"
 #include "app/ReleaseNotes.h"
+#include "app/Scenes.h"
 #include "app/Updater.h"
 #include "app/VfgKit.h"
 #include "audio/AudioOutput.h"
@@ -256,6 +258,7 @@ private:
 	void CmdControllersTestMode(int64_t id, const json &args);
 	void CmdNetDiagnose(int64_t id, const json &args);
 	void CmdCapturesList(int64_t id, const json &args);
+	void CmdCapturesSmall(int64_t id, const json &args);
 	void CmdCapturesReveal(int64_t id, const json &args);
 	void CmdCapturesDelete(int64_t id, const json &args);
 	void CmdLogsTail(int64_t id, const json &args);
@@ -269,11 +272,23 @@ private:
 	void CmdXboxLoginCancel(int64_t id, const json &args);
 	void CmdXboxLogout(int64_t id, const json &args);
 	void CmdXboxRefresh(int64_t id, const json &args);
+	void CmdSceneShow(int64_t id, const json &args);
+	void CmdSceneChoose(int64_t id, const json &args);
+	/// A picture of the user's own, read by `read` on another thread, becomes the background.
+	void TakeOwnPicture(int64_t id, bool use, std::function<std::shared_ptr<StillPicture>()> read);
+	void CmdPreviewStart(int64_t id, const json &args);
+	void CmdPreviewSplit(int64_t id, const json &args);
+	void CmdPreviewStop(int64_t id, const json &args);
 	void CmdDevStart(int64_t id, const json &args);
 	void CmdDevReport(int64_t id, const json &args);
 	void CmdDevSanitize(int64_t id, const json &args);
 
 	// ---- settings
+	/// What the graphics card can do, as an earlier run found out on it with the same driver
+	/// and the same modules (local\graphics.json).
+	std::string GraphicsKey() const;
+	void ReadKnownGraphics();
+	void KeepKnownGraphics();
 	void ApplyAllSettings();
 	void ApplyRenderConfig();
 	void ApplyInputTuning();
@@ -315,6 +330,10 @@ private:
 	void OnStreamChanged();
 	void OnStreamUnstable();
 	void UpdateInputRouting();
+	/// The page is out of the way when it shows nothing over the game, and while the window is
+	/// minimised: it then has no surface of its own, and its browser gives back what it can.
+	void UpdatePage();
+	void OnPointer();
 	void SetMouseCaptured(bool captured);
 	void ToggleFullscreen();
 	/// The token for an attempt through PSN; renews it in the background when it expired.
@@ -357,6 +376,26 @@ private:
 	void OnXboxTick(int64_t now);
 	void WakeXbox(const ConsoleEntry &console);
 	bool StartXboxStream(const ConsoleEntry &console, const StreamProfile &profile, std::string &errorCode, std::string &errorMessage);
+
+	// ---- what is behind the interface (AppScene.cpp)
+	struct ScenePicture
+	{
+		std::string key; // tells one picture from another
+		std::filesystem::path file; // empty: the plain colour
+	};
+	void InitScene();
+	ScenePicture SceneFor(const std::string &consoleId) const;
+	void LoadScene(int fadeMs);
+	json SceneJson(const std::string &consoleId) const;
+	std::string SceneUrl(const std::string &name) const;
+	void OnLastPicture(const std::string &of, const std::shared_ptr<StillPicture> &picture);
+	void OnSceneSetting(const std::string &key);
+	void MapScenes();
+	void StopPreview();
+	void PreviewConfig(RenderConfig &config);
+	void RefreshPreview(const RenderConfig &config);
+	void MeasurePreview();
+	void TellPreview();
 
 	// ---- updates (AppUpdates.cpp)
 	void InitUpdates();
@@ -430,6 +469,18 @@ private:
 	/// pairing clean-up, PSN requests).
 	Worker ioWorker_{ L"Distalink io" };
 	Worker diagWorker_{ L"Distalink diagnostics" };
+	/// Pictures read and written: never behind a call to the network.
+	Worker sceneWorker_{ L"Distalink pictures" };
+	Scenes scenes_;
+	std::string sceneConsole_; // the console whose picture is wanted behind the interface
+	std::string sceneKey_;     // the picture there now, or on its way (see SceneFor)
+	std::atomic<uint64_t> sceneAsked_{ 0 };
+	PicturePreview preview_{ &renderer_ };
+	bool previewWanted_ = false;
+	float previewSplit_ = 0.5f;
+	std::string previewMethod_;
+	std::string graphicsKept_; // what local\graphics.json holds
+	int64_t previewTellAtMs_ = 0;
 	Updater updater_;
 	VfgKit vfgKit_;
 	/// What frame generation was set to before the shortcut switched it off.
@@ -482,6 +533,9 @@ private:
 	bool windowMaximized_ = false;
 	bool pageHasFocus_ = false;
 	bool overlayInteractive_ = false;
+	/// The page shows something, or is about to (it says so: see CmdUiOverlay).
+	bool pageWanted_ = true;
+	bool pageHidden_ = false;
 	bool mouseCaptured_ = false;
 	/// Asked from a menu of the interface, which still had the mouse: the capture
 	/// starts when that menu closes.

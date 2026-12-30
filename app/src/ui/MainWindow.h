@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <climits>
 #include <functional>
 #include <string>
 
@@ -18,6 +19,9 @@ public:
 		std::function<void()> onCloseRequest;
 		std::function<void(bool active)> onActivate;
 		std::function<void(HRAWINPUT input)> onRawInput;
+		/// The pointer moved, or a button was pressed, over the window itself: over the picture,
+		/// while the interface is out of the way.
+		std::function<void()> onPointer;
 		/// true: the PC is about to sleep. false: it just woke up.
 		std::function<void(bool suspending)> onPower;
 		std::function<void()> onDisplayChange;
@@ -60,6 +64,9 @@ public:
 	/// resize border back above it.
 	void RaiseResizeHandle();
 
+	/// No pointer over the window itself (see onPointer).
+	void HidePointer(bool hide);
+
 	/// Square corners (while a stream is shown in a window), or those Windows 11 gives
 	/// every window. It composes the desktop anew for a window whose corners are
 	/// rounded, and its picture is then on screen a refresh later than it could be;
@@ -100,8 +107,10 @@ private:
 	HWND hwnd_ = nullptr;
 	HWND resizeHandle_ = nullptr;
 	HWND cover_ = nullptr;
-	COLORREF frameColor_ = RGB(0xEC, 0xEE, 0xF2);
+	COLORREF frameColor_ = RGB(0x0B, 0x16, 0x22);
 	Events events_;
+	bool pointerHidden_ = false;
+	POINT pointer_{ LONG_MIN, LONG_MIN };
 	bool listeningToRawInput_ = false;
 	bool fullscreen_ = false;
 	bool sessionEnding_ = false;

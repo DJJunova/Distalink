@@ -107,14 +107,24 @@ const I = {
   type: '<path d="M4 7V5h10v2M9 5v14M7 19h4"/><path d="M14 13v-1.500h7V13M17.500 11.500V19M16 19h3"/>',
   grid: '<rect x="4" y="4" width="7" height="7" rx="1.500"/><rect x="13" y="4" width="7" height="7" rx="1.500"/><rect x="4" y="13" width="7" height="7" rx="1.500"/><rect x="13" y="13" width="7" height="7" rx="1.500"/>',
 
+  // the controller's buttons, by where they are (whatever is printed on them)
+  'pad-bottom': '<circle cx="12" cy="4.8" r="2.3" opacity=".45"/><circle cx="4.8" cy="12" r="2.3" opacity=".45"/><circle cx="19.2" cy="12" r="2.3" opacity=".45"/><circle cx="12" cy="19.2" r="3" fill="currentColor"/>',
+  'pad-right': '<circle cx="12" cy="4.8" r="2.3" opacity=".45"/><circle cx="4.8" cy="12" r="2.3" opacity=".45"/><circle cx="19.2" cy="12" r="3" fill="currentColor"/><circle cx="12" cy="19.2" r="2.3" opacity=".45"/>',
+  'pad-left': '<circle cx="12" cy="4.8" r="2.3" opacity=".45"/><circle cx="4.8" cy="12" r="3" fill="currentColor"/><circle cx="19.2" cy="12" r="2.3" opacity=".45"/><circle cx="12" cy="19.2" r="2.3" opacity=".45"/>',
+  'pad-top': '<circle cx="12" cy="4.8" r="3" fill="currentColor"/><circle cx="4.8" cy="12" r="2.3" opacity=".45"/><circle cx="19.2" cy="12" r="2.3" opacity=".45"/><circle cx="12" cy="19.2" r="2.3" opacity=".45"/>',
+  'dpad': '<path d="M9 3.500h6V9h5.500v6H15v5.500H9V15H3.500V9H9z"/>',
+  'frames': '<rect x="8" y="4" width="13" height="10" rx="2"/><path d="M5.500 7.500v8a2 2 0 0 0 2 2H18"/><path d="M3 11v8a2 2 0 0 0 2 2h10.500"/>',
+  'layers': '<path d="M12 3.500 3 8.500l9 5 9-5z"/><path d="M3.500 13 12 17.800 20.500 13"/>',
+  'headphones': '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4.500" height="6.500" rx="2"/><rect x="16.500" y="14" width="4.500" height="6.500" rx="2"/>',
+  'sliders': '<path d="M5 4v6M5 14v6M12 4v2M12 10v10M19 4v9M19 17v3"/><circle cx="5" cy="12" r="2"/><circle cx="12" cy="8" r="2"/><circle cx="19" cy="15" r="2"/>',
+  'expand': '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>',
+
   // window
   'win-min': '<path d="M5 12h14"/>',
   'win-max': '<rect x="6" y="6" width="12" height="12" rx="1.500"/>',
   'win-restore': '<rect x="5" y="8" width="11" height="11" rx="1.500"/><path d="M8.500 8V6.500A1.500 1.500 0 0 1 10 5h7.500A1.500 1.500 0 0 1 19 6.500V14a1.500 1.500 0 0 1-1.500 1.500H16"/>',
   'win-close': '<path d="M6 6l12 12M18 6 6 18"/>',
 };
-
-export const ICON_NAMES = Object.keys(I);
 
 /** `size` is in px at 100 % interface scale (it follows the scale). */
 export function Icon({ name, size = 18, class: cls, strokeWidth = 2 }) {

@@ -4,7 +4,7 @@
 
 Application Windows pour jouer à distance sur une PS5, une PS4 ou une Xbox (One, Series X|S), dans l'esprit de chiaki et de PXPlay : découverte et réveil des consoles, flux vidéo et audio, manette DualSense, et mise à l'échelle 4K par RTX Video Super Resolution, DLSS, FSR ou XeSS. Une PlayStation passe par le réseau local avec le protocole de chiaki-ng ; une Xbox, chez toi comme ailleurs, par les serveurs de Microsoft.
 
-![L'accueil de Distalink](docs/images/home.png)
+![L'accueil de Distalink : la dernière image du jeu, et un bouton pour y retourner](docs/images/home.jpg)
 
 Distalink n'est affilié ni à Sony Interactive Entertainment ni à Microsoft, ni approuvé par eux. « PlayStation », « PS5 », « PS4 » et « DualSense » sont des marques de Sony Interactive Entertainment ; « Xbox » est une marque de Microsoft.
 
@@ -12,7 +12,7 @@ Distalink s’appelait PSRemote jusqu’à la version 0.2. La mise à jour depui
 
 ## État du projet
 
-Version 0.8, en cours de développement.
+Version 1.0.
 
 | Fonction | État |
 | --- | --- |
@@ -23,7 +23,7 @@ Version 0.8, en cours de développement.
 | Réception renforcée pour les hauts débits (tampon réseau, très grandes images) | fait, vérifié par un programme de contrôle (`scripts\build-core.ps1 -Check`) |
 | Décodage H.264 / HEVC / HEVC 10 bits sur la carte graphique, repli processeur | fait, vérifié sur flux de test jusqu'à 110 Mb/s |
 | Mise à l'échelle : RTX Video Super Resolution (SDK), super résolution du pilote, Lanczos, bicubique… | fait, vérifié (1080p → 4K à 60 i/s) |
-| Technologies de NVIDIA (DLSS, RTX VSR piloté par l'application, RTX Video HDR), d'AMD (FSR) et d'Intel (XeSS) dans des modules à part (dossiers `nvidia` et `upscalers`), chargés par Distalink quand ils sont là ; un seul installeur, où chacune est un composant | fait, vérifié : chaque fonction passe par son module, et sans lui l'application le signale dans « Image et 4K » ; installeur essayé avec chaque choix de composants (`scripts\test-installer.ps1`) |
+| Technologies de NVIDIA (DLSS, RTX VSR piloté par l'application, RTX Video HDR), d'AMD (FSR) et d'Intel (XeSS) dans des modules à part (dossiers `nvidia` et `upscalers`), chargés par Distalink quand ils sont là ; un seul installeur, où chacune est un composant | fait, vérifié : chaque fonction passe par son module, et sans lui l'application le signale dans « Réglages > Image » ; installeur essayé avec chaque choix de composants (`scripts\test-installer.ps1`) |
 | DLSS 4.5 (modèles M et L) et DLSS 4 (modèle K), AMD FSR (FSR 4 sur les Radeon qui l'ont, FSR 3.1 ailleurs), Intel XeSS, au choix dans un sélecteur : l'image est agrandie d'abord (RTX VSR, sinon Lanczos), puis la technologie la stabilise d'une image à l'autre, avec le mouvement estimé par l'application, et reste tenue à l'image du moment | fait, mesuré avec DLSS 4.5, FSR 3.1.6 et XeSS 2.0.2 sur une scène d'essai dont chaque image exacte est connue (voir « À propos de la 4K ») |
 | Génération d'images, de x2 jusqu'à une nouvelle image à chaque rafraîchissement de l'écran : images calculées par l'application à partir du mouvement | son principe a été refait en 0.8 (chaque rafraîchissement reçoit l'image de son instant précis) ; mesurée sur l'écran lui-même, et sur une scène d'essai façon jeu dont chaque instant est connu exactement (voir « Génération d'images ») |
 | Génération d'images calée sur le jeu : un jeu à 30 (ou 20) images par seconde dans un flux à 60 est reconnu, un jeu irrégulier (45, 50) aussi, et le mouvement est calculé d'une vraie image du jeu à la suivante | fait ; cadence d'un jeu à 30 images par seconde reconnue sur une vraie PS5 (copies strictement identiques) |
@@ -33,7 +33,7 @@ Version 0.8, en cours de développement.
 | Vigie : pendant que tu fais autre chose, une alerte Windows quand la manette vibre, quand l'écran change ou quand le son reprend | fait ; vibration et son vérifiés contre une Xbox simulée, écran sur une séquence de test (fenêtre réduite comprise) |
 | Vibrations à l'écran : la vibration demandée par le jeu dessinée en halo sur les bords de l'image, pour jouer au clavier ou avec une manette sans moteurs | fait, vérifié avec une vibration simulée |
 | Visée à la souris par le gyroscope (expérimental) : la souris envoyée comme le mouvement de la manette | fait, l'angle transmis est vérifié par un programme de contrôle |
-| Réglages en deux niveaux : 37 réglages essentiels en clair, les 100 autres derrière « Réglages avancés » ; quatre « Réglages express » qui changent tout d'un coup | fait |
+| Interface : la dernière image du jeu en accueil, réglages de l'image vus sur elle, tout à la manette comme au clavier et à la souris ; quatre réglages express | fait, vérifié dans le programme avec une manette virtuelle ; mémoire et temps mesurés (voir [L'interface](#linterface)) |
 | Réglages d'image : styles prêts à l'emploi, netteté, zoom, luminosité, contraste, saturation, gamma, teinte, température de couleur, ombres, hautes lumières, vibrance, clarté, grain, tables de couleurs `.cube`, lissage des dégradés, nettoyage de la compression | fait, vérifié sur flux de test |
 | Image en 10 bits par couleur de la conversion à l'écran (au choix), sortie HDR10 pour un flux HDR, RTX Video HDR pour un flux SDR | fait ; les valeurs envoyées à l'écran sont vérifiées sur une mire |
 | Flux 10 bits sans HDR : l'image HDR10 de la PS5 ramenée exactement en SDR, ses reflets plus clairs que le blanc adoucis | fait en 0.7.2 ; ce qu'envoie une PS5 pour chaque demande et le niveau de son blanc SDR mesurés sur une vraie PS5, conversion vérifiée sur ses propres images (voir « 10 bits et HDR ») |
@@ -68,14 +68,14 @@ DLSS, RTX Video Super Resolution piloté directement, RTX Video HDR (NVIDIA), FS
 
 Le code que Distalink ajoute dans ces modules est sous licence MIT (`nvidia\LICENSE.txt`, `upscalers\LICENSE.txt`). **Distalink lui-même** est un logiciel libre sous licence GNU AGPL : c'est lui, et lui seul, que contient ce dépôt.
 
-L'installeur publié avec chaque version contient le programme et ces modules, en composants distincts : chacun dans son dossier, avec la licence de son éditeur, affichée avant l'installation, et chacun peut être décoché. Compilé à partir de ce dépôt seul, Distalink n'en a aucun ; les scripts récupèrent les kits qui sont publics (DLSS, FSR, XeSS), et l'application dit dans « Image et 4K » ce qui manque à une copie.
+L'installeur publié avec chaque version contient le programme et ces modules, en composants distincts : chacun dans son dossier, avec la licence de son éditeur, affichée avant l'installation, et chacun peut être décoché. Compilé à partir de ce dépôt seul, Distalink n'en a aucun ; les scripts récupèrent les kits qui sont publics (DLSS, FSR, XeSS), et l'application dit dans « Réglages > Image » ce qui manque à une copie.
 
 ### Xbox
 
 Distalink joue aussi sur une Xbox One ou Series X|S, chez toi comme ailleurs, par les serveurs de Microsoft (la même lecture à distance que l'application Xbox).
 
 1. Sur la console : **Paramètres > Appareils et connexions > Fonctionnalités à distance**, coche « Activer les fonctionnalités à distance ». Pour pouvoir l'allumer depuis le PC, choisis le mode d'alimentation « Veille » (mise en route instantanée).
-2. Dans Distalink, **Se connecter avec Microsoft (Xbox)** (sur la page Consoles ou par le bouton « Xbox » en haut) affiche un code : ouvre microsoft.com/link, entre le code et connecte-toi avec le compte de ta Xbox. Distalink ne voit jamais ton mot de passe ; il garde, chiffré pour ton compte Windows, le jeton qui renouvelle la connexion.
+2. Dans Distalink, **Ajouter une console > Relier mon compte Microsoft** affiche un code : ouvre microsoft.com/link, entre le code et connecte-toi avec le compte de ta Xbox. Distalink ne voit jamais ton mot de passe ; il garde, chiffré pour ton compte Windows, le jeton qui renouvelle la connexion.
 3. Tes Xbox apparaissent dans la liste des consoles, avec leur état (allumée, en veille, éteinte). **Se connecter**, ou **Réveiller et jouer** pour une console en veille.
 
 Ce que la console envoie : du H.264 en 1080p ou 720p à 60 images par seconde, selon le profil (Flux) ; le débit du profil est un plafond. L'image passe ensuite par les mêmes réglages que celle d'une PS5 (mise à l'échelle 4K, génération d'images, HUD). La manette est vue comme une manette Xbox : croix A, rond B, carré X, triangle Y, Options Menu, Create (ou le clic du pavé tactile) Affichage, PS le bouton Xbox. Hors de chez toi, si la connexion échoue, ouvre les ports 9002 et 3074 vers la console sur ta box.
@@ -84,7 +84,7 @@ Distalink suit ce que les projets publics Greenlight, xbox-xcloud-player et xal-
 
 ### Mises à jour
 
-Distalink demande à GitHub, au démarrage puis toutes les 12 heures, si une nouvelle version est publiée (**À propos > Mises à jour**, où se trouve aussi le bouton **Rechercher les mises à jour**). Il n'envoie rien d'autre que sa propre version.
+Distalink demande à GitHub, au démarrage puis toutes les 12 heures, si une nouvelle version est publiée (**Réglages > Application**, où se trouve aussi le bouton **Rechercher les mises à jour**). Il n'envoie rien d'autre que sa propre version.
 
 - **Télécharger et installer** (par défaut) : la nouvelle version est téléchargée en arrière-plan, jamais pendant un flux, et chaque fichier est vérifié contre l'empreinte SHA-256 que GitHub publie ; un fichier qui ne correspond pas est supprimé sans être ouvert. Elle s'installe quand tu fermes Distalink, ou tout de suite avec **Installer maintenant** (Distalink se ferme puis redémarre). Windows demande ton accord, puisque l'installation se fait dans Program Files. Les technologies choisies à l'installation sont mises à jour avec le programme : c'est le même fichier.
 - **Prévenir seulement** : un message annonce la nouvelle version ; rien n'est téléchargé avant que tu cliques sur « Installer ».
@@ -92,7 +92,7 @@ Distalink demande à GitHub, au démarrage puis toutes les 12 heures, si une nou
 
 Une installation ne démarre jamais pendant un flux, ni quand Windows s'éteint. Une copie qui ne vient pas de l'installeur (compilée ou portable) ne s'installe pas elle-même : elle propose la page de la nouvelle version.
 
-**Patch notes.** Le bouton **Patch notes** (**À propos > Mises à jour**) affiche celles de toutes les versions publiées ici, dans la langue de l'interface, y compris celles d'une version trouvée mais pas encore installée. Au premier lancement d'une nouvelle version, Distalink montre une fois ce qui a changé, versions sautées comprises. Les textes sont ceux de GitHub, tels quels ; une copie est gardée pour les lire sans connexion. Avec les mises à jour automatiques désactivées, GitHub n'est interrogé que lorsque tu ouvres la page.
+**Patch notes.** **Réglages > Application > Nouveautés** affiche celles de toutes les versions publiées ici, dans la langue de l'interface, y compris celles d'une version trouvée mais pas encore installée. Au premier lancement d'une nouvelle version, Distalink montre une fois ce qui a changé, versions sautées comprises. Les textes sont ceux de GitHub, tels quels ; une copie est gardée pour les lire sans connexion. Avec les mises à jour automatiques désactivées, GitHub n'est interrogé que lorsque tu ouvres la page.
 
 ### À propos de la 4K
 
@@ -113,7 +113,7 @@ Ce que chaque méthode coûte à la carte graphique, par image, de 1080p vers la
 | RTX VSR puis DLSS 4.5 (modèle L) | 8,8 ms |
 | Lanczos puis FSR 3.1.6 / XeSS 2.0.2 / DLSS 4.5 (M) | 2,8 / 3,2 / 5,4 ms |
 
-**DLSS, FSR et XeSS** sont faits pour les jeux : ils assemblent des images que le jeu décale d'une fraction de pixel à chaque fois, et dont il donne le mouvement exact et la profondeur. Un flux vidéo n'apporte rien de cela. Distalink estime donc lui-même le mouvement entre deux images, sur la carte graphique, et s'en sert là où ces technologies aident : l'image est **agrandie d'abord** (par RTX Video Super Resolution quand il est là, sinon par le filtre Lanczos), puis la technologie choisie reçoit l'image agrandie, à sa propre taille (DLAA pour DLSS, « Native AA » pour FSR, « Anti-aliasing » pour XeSS), pour la stabiliser d'une image à l'autre. **Image et 4K > Technologie** les propose dans le même sélecteur que les autres méthodes ; « Agrandissement avant DLSS, FSR ou XeSS » (réglage avancé) choisit ce qui agrandit.
+**DLSS, FSR et XeSS** sont faits pour les jeux : ils assemblent des images que le jeu décale d'une fraction de pixel à chaque fois, et dont il donne le mouvement exact et la profondeur. Un flux vidéo n'apporte rien de cela. Distalink estime donc lui-même le mouvement entre deux images, sur la carte graphique, et s'en sert là où ces technologies aident : l'image est **agrandie d'abord** (par RTX Video Super Resolution quand il est là, sinon par le filtre Lanczos), puis la technologie choisie reçoit l'image agrandie, à sa propre taille (DLAA pour DLSS, « Native AA » pour FSR, « Anti-aliasing » pour XeSS), pour la stabiliser d'une image à l'autre. **Réglages > Image > Technologie** les propose dans le même sélecteur que les autres méthodes ; « Agrandissement avant DLSS, FSR ou XeSS » (réglage avancé) choisit ce qui agrandit.
 
 Ces technologies composent leur image à partir des précédentes, le long d'un mouvement qui n'est ici qu'estimé : ce qui bouge peut laisser une traînée derrière lui, et perdre de son détail. Depuis la 0.8.4, ce qu'elles rendent est donc **tenu à l'image du moment**, simplement agrandie : aucune couleur ne s'écarte plus de celles que cette image a au même endroit, et ce qui bouge reprend le détail qui lui manque. Ce qui ne bouge pas garde tout ce qu'elles apportent.
 
@@ -149,15 +149,15 @@ Une technologie qui prend plus de 12,5 ms par image sur ta carte graphique (les 
 
 ### L'image à ton goût
 
-**Image et 4K > Réglages express** change d'un coup tout ce qui touche à l'image et à sa fluidité : **Réactivité**, **Équilibre**, **Fluidité** ou **Qualité**. Celui dont toutes les valeurs sont en place est indiqué ; rien n'empêche d'en changer une ensuite.
+Sur l'accueil, les **réglages express** changent d'un coup tout ce qui touche à l'image et à sa fluidité : **Réactivité**, **Équilibre**, **Fluidité** ou **Qualité**. Celui dont toutes les valeurs sont en place est indiqué ; rien n'empêche d'en changer une ensuite.
 
-**Image et 4K > Réglages d'image > Style d'image** propose des rendus prêts à l'emploi (Éclatant, Cinéma, Doux, Visibilité, Nuit, Noir et blanc), que Ctrl+Maj+L fait défiler pendant le flux. Ils s'ajoutent à tes propres réglages : aux curseurs habituels s'ajoutent les **ombres** et les **hautes lumières** (une courbe qui ne touche ni au noir ni au blanc), la **vibrance** (les couleurs ternes d'abord), la **clarté** (le contraste local) et un **grain** de film. **Fichier de couleurs** applique une table `.cube`, comme ceux des logiciels d'étalonnage. Sur un écran en HDR, le blanc ordinaire reste où il est : les hautes lumières commencent au-dessus.
+**Réglages > Image > Style d'image** propose des rendus prêts à l'emploi (Éclatant, Cinéma, Doux, Visibilité, Nuit, Noir et blanc), que Ctrl+Maj+L fait défiler pendant le flux. Ils s'ajoutent à tes propres réglages : aux curseurs habituels s'ajoutent les **ombres** et les **hautes lumières** (une courbe qui ne touche ni au noir ni au blanc), la **vibrance** (les couleurs ternes d'abord), la **clarté** (le contraste local) et un **grain** de film. **Fichier de couleurs** applique une table `.cube`, comme ceux des logiciels d'étalonnage. Sur un écran en HDR, le blanc ordinaire reste où il est : les hautes lumières commencent au-dessus.
 
 **Nettoyage de la compression** retire de l'image reçue, avant de l'agrandir, le grésillement et les blocs légers que laisse l'encodeur. Mesuré sur la scène d'essai de 4 à 15 Mb/s : une image plus proche de l'exacte (0,2, 0,3 et 0,35 dB) au prix de 3, 5 et 8 % du détail le plus fin ; au-delà, l'image s'éloigne de nouveau. Utile surtout à faible débit, désactivé par défaut.
 
 ### Génération d'images
 
-**Image et 4K > Fluidité > Génération d'images** (désactivée par défaut ; aussi dans le menu rapide pendant le flux, et avec Ctrl+Maj+F) fait afficher plus d'images que la console n'en envoie : un flux à 60 images par seconde en montre 240 sur un écran 240 Hz. **Maximale** montre une nouvelle image à chaque rafraîchissement ; x2, x3… en calculent moins, pour une carte graphique plus modeste.
+**Réglages > Fluidité > Génération d'images** (désactivée par défaut ; aussi dans le menu rapide pendant le flux, et avec Ctrl+Maj+F) fait afficher plus d'images que la console n'en envoie : un flux à 60 images par seconde en montre 240 sur un écran 240 Hz. **Maximale** montre une nouvelle image à chaque rafraîchissement ; x2, x3… en calculent moins, pour une carte graphique plus modeste.
 
 Ce n'est pas la « Frame Generation » de DLSS : celle-ci a besoin de données que seul le moteur du jeu possède (profondeur, vecteurs de mouvement exacts, interface séparée de l'image) et ne s'applique pas à un flux vidéo. Distalink calcule donc lui-même ces images, sur la carte graphique, à partir du mouvement qu'il estime entre deux images du flux.
 
@@ -212,7 +212,7 @@ Si un défaut se voit dans un jeu, il peut être rejoué à l'identique : lancé
 
 ### La vigie
 
-Une file d'attente, un chargement, un téléchargement, une partie qui se cherche : la **vigie** surveille le flux pendant que tu fais autre chose sur le PC, et te prévient quand il s'y passe quelque chose. Elle s'active depuis le menu rapide du flux (tuile **Vigie**) ou avec son raccourci (Ctrl+Maj+V par défaut), et se règle dans **Réglages > Application > Vigie**.
+Une file d'attente, un chargement, un téléchargement, une partie qui se cherche : la **vigie** surveille le flux pendant que tu fais autre chose sur le PC, et te prévient quand il s'y passe quelque chose. Elle s'active depuis le menu rapide du flux (**Vigie**) ou avec son raccourci (Ctrl+Maj+V par défaut), et se règle dans **Réglages > Application > Vigie**.
 
 Trois signaux, au choix :
 
@@ -226,32 +226,50 @@ Ce qui a été vérifié : la vibration et le retour du son contre une Xbox simu
 
 ### Vibrations à l'écran
 
-Au clavier et à la souris, ou avec une manette sans moteurs, les vibrations du jeu sont perdues, et avec elles ce qu'elles disent : un coup reçu, un moteur qui cale, une touche à presser. **Réglages > Commandes > Manette > Vibrations à l'écran** les dessine : un halo sur le bord gauche de l'image pour le moteur gauche (les vibrations graves), sur le bord droit pour le moteur droit (les aiguës), d'autant plus marqué que la vibration est forte.
+Au clavier et à la souris, ou avec une manette sans moteurs, les vibrations du jeu sont perdues, et avec elles ce qu'elles disent : un coup reçu, un moteur qui cale, une touche à presser. **Réglages > Commandes > Vibrations à l'écran** les dessine : un halo sur le bord gauche de l'image pour le moteur gauche (les vibrations graves), sur le bord droit pour le moteur droit (les aiguës), d'autant plus marqué que la vibration est forte.
 
 - **Automatique** (par défaut) : quand tu joues au clavier ou à la souris, ou quand aucune manette branchée ne vibre (manette sans moteurs, vibrations désactivées) ;
 - **Toujours** : en plus de la manette ; **Désactivées** : jamais.
 
-Le réglage avancé **Force du halo** va de 25 à 200 %. Le halo est dessiné par l'interface, au-dessus de l'image du jeu, qu'il ne modifie pas ; les captures d'écran ne le contiennent pas. Vérifié avec une vibration simulée.
+**Force du halo**, dans **Manette en détail**, va de 25 à 200 %. Le halo est dessiné par l'interface, au-dessus de l'image du jeu, qu'il ne modifie pas ; les captures d'écran ne le contiennent pas. Vérifié avec une vibration simulée.
 
 ### Viser à la souris par le gyroscope
 
-Expérimental. Avec **Réglages > Commandes > Clavier et souris > Rôle de la souris > Gyroscope (visée directe)**, la souris n'imite plus le stick droit : elle est envoyée à la console comme le mouvement de la manette. Dans un jeu PlayStation qui propose la visée au gyroscope (à activer dans les options du jeu), la visée suit alors la main, sans la zone morte ni l'accélération qu'un jeu applique à un stick. Clic gauche : R2 ; clic droit : L2 ; clic du milieu : R3. Une Xbox ne reçoit pas le mouvement de la manette : ce rôle n'y fait rien.
+Expérimental. Avec **Réglages > Commandes > Rôle de la souris > Gyroscope (visée directe)**, la souris n'imite plus le stick droit : elle est envoyée à la console comme le mouvement de la manette. Dans un jeu PlayStation qui propose la visée au gyroscope (à activer dans les options du jeu), la visée suit alors la main, sans la zone morte ni l'accélération qu'un jeu applique à un stick. Clic gauche : R2 ; clic droit : L2 ; clic du milieu : R3. Une Xbox ne reçoit pas le mouvement de la manette : ce rôle n'y fait rien.
 
 Ce que l'application garantit, et qu'un programme de contrôle vérifie (`psr_input_check`) : l'angle que le jeu reconstitue en lisant la manette une fois par image est celui que la main a fait, à 4 % près pour un mouvement continu, quel que soit l'instant où le jeu lit la manette (0,022° par point de souris à 100 % de sensibilité). Pour cela, chaque mouvement est réparti sur la durée d'une image du jeu (réglage avancé **Visée au gyroscope : cadence du jeu**, 120, 60 ou 30 images par seconde), et un geste plus rapide que ce que la manette sait annoncer (28 radians par seconde) est rattrapé aussitôt après au lieu d'être perdu. La manette paraît posée à plat : seule sa rotation change.
 
 La sensibilité finale dépend aussi de celle que le jeu applique lui-même au gyroscope.
 
-### Réglages simples et réglages avancés
+### L'interface
 
-**Réglages** (la roue dentée en haut à droite) s'ouvre sur l'essentiel : quelques réglages, chacun avec une phrase qui dit ce qu'il change. L'interrupteur **Réglages avancés**, en haut de la page (et de l'éditeur de profil), montre les autres ; chaque page indique combien elle en masque. Les sections : Image et 4K, Son, Commandes (manette, clavier, souris), Connexion (réseau et session), Raccourcis, Application, puis Apparence et À propos.
+Trois endroits : **Jouer**, **Réglages**, **Captures**. L'accueil montre une console à la fois, sur la dernière image de son jeu : Distalink en garde une à la fin de chaque partie, sur ton PC et nulle part ailleurs (**Réglages > Apparence** permet de ne pas le faire, ou d'y mettre une autre image). Un bouton suffit pour y retourner ; les autres consoles sont en bas.
 
-Chaque réglage n'a qu'une place dans l'interface : ce que la console envoie se règle dans **Flux** (barre du haut), les captures dans **Captures**, le HUD dans **Apparence**, les mises à jour dans **À propos**. La recherche des Réglages les trouve tous et mène à leur place ; un lien vers un réglage avancé l'affiche quel que soit le mode.
+À la manette, les flèches ou le stick gauche déplacent, le bouton du bas valide, celui de droite revient en arrière, L1 et R1 passent d'un endroit à l'autre, le stick droit fait défiler. Celui de gauche ouvre les options de la console. Pendant le jeu, L1 + R1 + L3 + R3 (ou Ctrl+Maj+M) ouvre le menu : cinq choses à régler en bas de l'image, quelques lignes pour chacune, et le jeu reste visible. Un bouton pressé pour l'interface n'est jamais envoyé au jeu.
+
+**Réglages** a neuf rubriques : Image, Fluidité, Son, Commandes, Connexion, Consoles et profils, Raccourcis, Apparence, Application. L'essentiel de chacune se voit d'un coup d'œil, les réglages plus fins sont une page plus loin, et la recherche (Ctrl+K) les trouve tous. Chaque réglage n'a qu'une place ; ceux des captures sont avec les captures. **Image** fait passer la dernière image de ton jeu par tout ce que traverse un flux, agrandissement compris : reçue à gauche d'une ligne, affichée à droite. Le temps indiqué est celui que ta carte graphique vient de prendre.
+
+L'image derrière l'interface n'est pas celle de la page : c'est le moteur vidéo qui la dessine, sous une page transparente. Il ne l'assombrit que là où il y a des mots, davantage quand elle est claire, et ne dessine rien tant que rien ne change. C'est de là que vient l'essentiel de ce qui suit, mesuré face à la 0.8.4 sur le même PC (Ryzen 9 9950X, RTX 5080, fenêtre de 2883 × 1620 ; programme et page ensemble) :
+
+| | 0.8.4 | 1.0 |
+| --- | --- | --- |
+| Mémoire réservée, à l'accueil | 433 Mo | 328 Mo |
+| Mémoire vidéo, à l'accueil | 272 Mo | 195 Mo |
+| Mémoire réservée, dans les réglages de l'image | 686 Mo | 488 Mo |
+| Mémoire réservée par la page, en jeu | 282 Mo | 212 Mo |
+| Travail pour un changement de page (réglages, accueil, commandes) | 27, 21, 27 ms | 20, 5, 5 ms |
+| Première image de l'interface après le lancement | 0,31 s | 0,29 s |
+
+- **Après une partie**, les bibliothèques de NVIDIA sont rendues au bout de trois secondes : le programme passe d'environ 970 Mo réservés à 420. Leurs réseaux restent chargés, à dessein : les décharger laissait derrière eux une centaine de mégaoctets à chaque partie.
+- **Pendant le jeu**, quand l'interface n'a rien à montrer (HUD masqué, pointeur immobile), sa page est retirée : plus d'image à garder pour elle, plus rien à calculer. Elle est de retour 4 ms après avoir été appelée.
+- **Les captures** sont montrées en petit : Distalink en fait une version réduite une seule fois, au lieu de faire relire à la page des fichiers de plusieurs mégaoctets.
+- **Au défilement**, à 240 Hz, aucune image n'est en retard (vérifié sur les pages les plus longues).
 
 ### Flux, codecs et débit
 
-Tout ce que la console envoie se règle dans **Flux**, dans la barre du haut : résolution demandée, 30 ou 60 images par seconde, codec (H.264, HEVC, HEVC HDR 10 bits), débit vidéo, robustesse face aux pertes. Ces valeurs vivent dans des **profils** ; le décodeur, lui, est dans **Réglages > Image et 4K**.
+Tout ce que la console envoie se règle dans **Réglages > Consoles et profils** : résolution demandée, 30 ou 60 images par seconde, codec (H.264, HEVC, HEVC HDR 10 bits), débit vidéo, robustesse face aux pertes. Ces valeurs vivent dans des **profils** ; le décodeur, lui, est dans **Réglages > Image > HDR, 10 bits, décodage**.
 
-- Le **profil par défaut**, choisi en haut de la page Flux, sert à toutes les consoles qui n'ont pas le leur ; la page dit lesquelles en ont un. Une console peut garder un profil à elle (menu « Profil » sur l'accueil et dans Consoles), et un autre profil peut servir hors domicile.
+- Le **profil par défaut** sert à toutes les consoles qui n'ont pas le leur ; la page dit lesquelles en ont un. Une console peut garder un profil à elle (sur sa page, dans la même rubrique), et un autre profil peut servir hors de chez toi (**Connexion > Hors de chez toi**).
 - Les profils fournis (Équilibré, Qualité 4K, Stabilité…) se modifient comme les tiens ; « Valeurs d'origine » les rétablit.
 - Le **débit** va de 2 à 100 Mb/s, comme dans chiaki-ng, ou reste sur Automatique (15 Mb/s en 1080p, la valeur de l'application officielle). C'est une demande : la console reste libre d'envoyer moins. Le HUD affiche le débit réellement reçu à côté du débit demandé. Au-delà de 30 Mb/s, relie la console et le PC par câble.
 
@@ -324,7 +342,7 @@ Une fois par minute et à la fin de chaque flux, le journal dit combien de rafra
 
 Dans un jeu, NVIDIA Reflex fait deux choses. Son mode faible latence retient le jeu pour qu'aucune image n'attende derrière celle que la carte graphique dessine ; son « Boost » garde la carte à sa fréquence maximale. Un flux n'a pas la file d'attente que le premier supprime : les images viennent de la console à leur rythme, et Distalink remet chacune à l'écran quand la carte l'a finie. Le second, lui, sert. La carte n'a que quelques millisecondes de travail toutes les 16,7 ms : son pilote la croit au repos et la ralentit (avec le filtre Lanczos, une RTX 5080 tourne autour de 350 à 600 MHz, contre 2 200 à 2 700 avec Reflex), et chaque image attend qu'elle reparte.
 
-Le réglage **Image et 4K > Fluidité > NVIDIA Reflex** (désactivé par défaut, cartes NVIDIA seulement) demande les deux au pilote tant que le flux est affiché. Mesuré avec la 0.7.3 (même écran, même fenêtre de 3132 × 1760, même flux d'essai régulier), sans et avec Reflex en alternance, 3 100 images du flux par case avec la synchronisation verticale et 2 300 sans ; la puissance est celle de toute la carte graphique, relevée à part :
+Le réglage **Réglages > Fluidité > NVIDIA Reflex** (désactivé par défaut, cartes NVIDIA seulement) demande les deux au pilote tant que le flux est affiché. Mesuré avec la 0.7.3 (même écran, même fenêtre de 3132 × 1760, même flux d'essai régulier), sans et avec Reflex en alternance, 3 100 images du flux par case avec la synchronisation verticale et 2 300 sans ; la puissance est celle de toute la carte graphique, relevée à part :
 
 | Agrandissement | De l'arrivée à l'écran, sans Reflex | Avec | Carte graphique, sans | Avec |
 | --- | --- | --- | --- | --- |
@@ -350,19 +368,19 @@ Il faut une GeForce série 900 ou plus récente et un pilote NVIDIA 455 ou plus 
 Ce que l'application fait pour que rien n'attende inutilement, et ce que cela coûte, mesuré sur un Ryzen 9 9950X et une RTX 5080 :
 
 - **Fils prioritaires.** Le fil qui lit le flux et remet images et son, celui qui envoie l'état de la manette à la console et celui qui lit les manettes passent devant le travail ordinaire quand le processeur est occupé ; le fil d'affichage l'était déjà. Ils travaillent par à-coups très brefs : rien d'autre n'en est ralenti. Chaque fil de la bibliothèque de protocole porte aussi un nom, lisible dans un profil ou un rapport d'incident.
-- **Démarrage.** Le pilote graphique et le navigateur de l'interface (WebView2) sont ce qui prend le plus de temps : ils démarrent tous les deux dès le premier instant, chacun de son côté, et tout le reste se met en place pendant ce temps. La fenêtre n'attend ni l'un ni l'autre : elle s'ouvre 0,06 s après le lancement, au lieu de 0,19 avec la 0.7.4, dans la couleur du fond de l'interface, qui s'y dessine un tiers de seconde après le lancement (25 ms plus tôt qu'avec la 0.7.4). Les manettes et le son (SDL) s'initialisent sur leur propre fil.
+- **Démarrage.** Le pilote graphique et le navigateur de l'interface (WebView2) sont ce qui prend le plus de temps : ils démarrent tous les deux dès le premier instant, chacun de son côté, et tout le reste se met en place pendant ce temps. La fenêtre n'attend ni l'un ni l'autre : elle s'ouvre 0,06 s après le lancement, au lieu de 0,19 avec la 0.7.4, dans la couleur du fond de l'interface, qui s'y dessine 0,29 s après le lancement. Les manettes et le son (SDL) s'initialisent sur leur propre fil.
 - **En arrière-plan.** Le clavier et la souris bruts ne sont demandés à Windows que pendant que la fenêtre est active : avant, chaque mouvement de souris réveillait l'application tant qu'elle était ouverte, même réduite. Fenêtre réduite, les images du flux ne sont plus ni agrandies ni dessinées (depuis la 0.7.3 ; Windows ne signalait pas toujours que la fenêtre n'était plus visible) : avec DLSS, la carte graphique redescend de 86 à 28 W. La vigie reçoit toujours les siennes. Pendant un flux, le journal n'est plus envoyé ligne par ligne à la page, qui ne l'affiche pas à ce moment-là (elle demande les dernières lignes quand on ouvre le journal).
-- **Coût pendant un flux.** Lecture d'un flux de test 1080p60 HEVC à 100 Mb/s agrandi par DLSS (modèle L) dans une fenêtre de 3154 × 1772, HUD masqué : 4,6 % d'un cœur pour l'application, 0,3 % pour l'interface, 60 images par seconde sans image perdue. Au repos sur l'accueil : 0,3 % d'un cœur et 60 Mo pour l'application, environ 340 Mo pour les processus de l'interface.
+- **Coût pendant un flux.** Lecture d'un flux de test 1080p60 HEVC à 100 Mb/s agrandi par DLSS (modèle L) dans une fenêtre de 3154 × 1772, HUD masqué : 4,6 % d'un cœur pour l'application, 0,3 % pour l'interface, 60 images par seconde sans image perdue. Au repos sur l'accueil : 0,3 % d'un cœur (la mémoire est dans [L'interface](#linterface)).
 
 Le temps entre la présentation d'une image et son affichage réel par Windows (composition du bureau) n'est pas compris dans ces chiffres ; il est mesuré à part, voir [Un rythme régulier à l'écran](#un-rythme-régulier-à-lécran).
 
 ### La fenêtre pendant le flux
 
-Pendant le flux, l'image occupe toute la fenêtre. En approchant le pointeur du haut de l'image, on retrouve les trois boutons de la fenêtre principale, en haut à droite : réduire, agrandir (ou quitter le plein écran) et la croix, qui quitte le flux et ramène à la fenêtre principale. Une bande portant le nom de la console apparaît en même temps : hors plein écran, elle sert à déplacer la fenêtre. Le réglage avancé **Image et 4K > Fenêtre et cadrage > Boutons de fenêtre pendant le flux** peut laisser les boutons visibles en permanence. Ils disparaissent tant que la souris est donnée au jeu.
+Pendant le flux, l'image occupe toute la fenêtre. En approchant le pointeur du haut de l'image, on retrouve les trois boutons de la fenêtre principale, en haut à droite : réduire, agrandir (ou quitter le plein écran) et la croix, qui quitte le flux et ramène à la fenêtre principale. Hors plein écran, la bande du haut sert à déplacer la fenêtre. **Réglages > Image > Fenêtre et cadrage > Boutons de fenêtre pendant le flux** peut laisser les boutons visibles en permanence. Ils disparaissent tant que la souris est donnée au jeu.
 
 ### Le HUD
 
-Le HUD affiche par-dessus l'image les images par seconde, la latence, le débit reçu et les pertes ; détaillé, il ajoute le temps mesuré entre l'arrivée d'une image et son affichage, la régularité du mouvement et ce que fait la génération d'images. Il se règle dans **Apparence**, avec son habillage (style, opacité, taille) : masqué, compact, détaillé ou avec graphique, position, affichage seulement en cas de problème réseau. Pendant le flux, le raccourci « Afficher ou masquer le HUD » (Ctrl+Maj+S par défaut) le fait apparaître et disparaître, et le menu rapide en change le niveau.
+Le HUD affiche par-dessus l'image les images par seconde, la latence, le débit reçu et les pertes ; détaillé, il ajoute le temps mesuré entre l'arrivée d'une image et son affichage, la régularité du mouvement et ce que fait la génération d'images. Il se règle dans **Réglages > Apparence > HUD**, avec son habillage (forme, opacité, taille) : masqué, compact, détaillé ou avec graphique, position, affichage seulement en cas de problème réseau. Pendant le flux, le raccourci « Afficher ou masquer le HUD » (Ctrl+Maj+S par défaut) le fait apparaître et disparaître, et le menu rapide en change le niveau.
 
 ### Les options de chiaki
 
@@ -370,7 +388,7 @@ Les réglages que propose chiaki-ng et qui ont un sens sous Windows existent dan
 
 ### 10 bits et HDR
 
-Une PS5 n'envoie du 10 bits que dans son image HDR10. Mesuré sur une PS5 en lui demandant chaque combinaison : demandée en SDR, elle envoie du HEVC 8 bits (BT.709), quel que soit le type de flux annoncé ; demandée en HDR, du HEVC Main 10 (PQ, BT.2020). Trois réglages, dans **Image et 4K > HDR**, disent ce que Distalink en fait :
+Une PS5 n'envoie du 10 bits que dans son image HDR10. Mesuré sur une PS5 en lui demandant chaque combinaison : demandée en SDR, elle envoie du HEVC 8 bits (BT.709), quel que soit le type de flux annoncé ; demandée en HDR, du HEVC Main 10 (PQ, BT.2020). Trois réglages, dans **Réglages > Image > HDR, 10 bits, décodage**, disent ce que Distalink en fait :
 
 - **Sortie HDR** (Automatique par défaut). Quand l'écran est en mode HDR dans Windows (« Utiliser HDR »), un flux HDR garde ses valeurs, PQ et BT.2020, de la conversion jusqu'à l'écran, en 10 bits. Sur une mire aux valeurs connues, ce qui part vers l'écran correspond à ce que contient le flux à moins d'un millième près. Sur un écran en mode SDR, ou avec « Toujours SDR », le flux HDR est converti en SDR comme avant. Un flux gardé en HDR est agrandi par le filtre Lanczos : les filtres RTX sont faits pour des images SDR.
 - **Précision des couleurs** (8 bits par défaut). En 10 bits, ou en Automatique quand l'écran reçoit 10 bits, Distalink demande à une PS5 son image HDR10 et la ramène en SDR : un flux 10 bits sans HDR sur l'écran. L'image reste ensuite en 10 bits jusqu'à l'écran, RTX VSR et DLSS compris (à la taille d'une grande fenêtre, 3132 × 1760, DLSS modèle M tient 60 images par seconde comme en 8 bits). Le retour en SDR suit ce que fait la console : sur une PS5 qui a envoyé le même écran d'accueil en SDR puis en HDR10, chaque niveau SDR V y reçoit 247 × V^2,2 nits (1,3 % d'écart moyen sur les gris), et l'image HDR10 ramenée ainsi par Distalink retrouve l'image SDR à 36,6 dB (deux encodages différents du même écran ; 30,7 dB avec la conversion d'avant, qui prenait le blanc à 203 nits). Ce retour est à l'identique tant que rien ne dépasse le blanc. Ce que la console montre au-dessus du blanc SDR (les reflets des jeux HDR, et déjà certaines illustrations de l'écran d'accueil) est adouci plutôt que coupé, d'après la lumière la plus forte mesurée sur les images précédentes, et les tons proches du blanc le sont un peu aussi pour lui faire de la place : sur l'écran d'accueil, le blanc du texte sort alors à 97,5 %. Le gain est dans les ombres : sur ce même écran, un dégradé sombre du fond compte 39 niveaux au lieu de 12. Par le calcul, les tons sombres ont trois à neuf fois plus de nuances qu'en 8 bits, les tons moyens deux fois plus, les tons très clairs autant (le HDR10 garde ses niveaux pour les lumières au-dessus du blanc). Il faut le codec HEVC, un décodage 10 bits par la carte graphique et le HDR activé sur la PS5 ; si la console envoie malgré tout du 8 bits, Distalink le signale. Le flux change à la session suivante. Avec un écran en mode SDR, un flux 8 bits garde aussi le bénéfice des 10 bits après la conversion : moins d'arrondis à chaque étape (quelques centièmes de décibel mesurés).
@@ -437,7 +455,7 @@ third_party\ sources tierces récupérées par fetch-deps.ps1 (non versionnées)
 
 - Le protocole de Lecture à distance vient de [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng). Il est compilé avec GCC, comme sa version officielle pour Windows, dans une DLL dont l'interface (`core\include\psr_core.h`) ne dépend d'aucun compilateur.
 - L'image est décodée par FFmpeg sur la carte graphique (D3D11VA) et reste en mémoire vidéo jusqu'à l'affichage. Le rendu se fait dans la fenêtre principale ; l'interface est une page WebView2 transparente posée par-dessus.
-- `ui\js\contract.d.ts` décrit tous les échanges entre l'interface et le programme, et `ui\data\settings.schema.json` est la liste unique des réglages, lue par les deux côtés.
+- `ui\js\contract.d.ts` décrit tous les échanges entre l'interface et le programme, et `ui\data\settings.schema.json` est la liste unique des réglages, lue par les deux côtés. `ui\js\lib\settings-map.js` dit où chacun se trouve, et `tools\check_ui.py` vérifie que rien ne manque ni ne traîne (réglages, textes des deux langues, modules).
 - Réglages : `%APPDATA%\Distalink`. Journaux : `%LOCALAPPDATA%\Distalink\logs`. Un fichier `portable.txt` à côté de l'exécutable place tout dans un dossier `data` voisin.
 
 ## Contribuer
@@ -447,12 +465,12 @@ Les rapports de bugs et les idées sont les bienvenus dans les [issues](https://
 - Pour un problème pendant un flux, joins le journal `%LOCALAPPDATA%\Distalink\logs\distalink.log`. Le réglage « Retirer les informations sensibles du journal », actif par défaut, y remplace les adresses IP, les identifiants des consoles et du compte PSN, et le nom de ton compte Windows. Ne publie jamais les fichiers de `%APPDATA%\Distalink` (`consoles.json`, `psn.json`, `xbox.json`) : ils contiennent les clés d'appairage de tes consoles, ta connexion PlayStation Network et celle de ton compte Microsoft.
 - Les scripts `.ps1` et `.bat` restent en ASCII : Windows PowerShell 5.1 lit un fichier sans BOM comme de l'ANSI. Les `.bat` sont en CRLF, ce que `.gitattributes` garantit.
 - Une modification de chiaki-ng prend la forme d'un correctif dans `patches\chiaki-ng`, appliqué par `scripts\fetch-deps.ps1` ; le dossier `third_party` n'est jamais versionné.
-- Un nouveau réglage s'ajoute dans `ui\data\settings.schema.json`, et un nouvel échange entre l'interface et le programme dans `ui\js\contract.d.ts`.
+- Un nouveau réglage s'ajoute dans `ui\data\settings.schema.json`, sa place dans `ui\js\lib\settings-map.js`, et un nouvel échange entre l'interface et le programme dans `ui\js\contract.d.ts`.
 
 ## Licence et remerciements
 
 Distalink est distribué sous licence GNU Affero General Public License version 3 (voir `LICENSE`), comme chiaki-ng dont il utilise la bibliothèque de protocole. Merci à Florian Märkl (Chiaki) et à l'équipe de chiaki-ng. La lecture à distance Xbox suit ce qu'en ont décrit les projets publics Greenlight, xbox-xcloud-player et xal-node (UnknownSKL), XStreaming (Geocld) et Better xCloud (redphx).
 
-Bibliothèques : FFmpeg, SDL 3, OpenSSL, libcurl, Opus, zlib, libdatachannel et libjuice (MPL 2.0), nlohmann/json, WIL, Microsoft Edge WebView2, Preact et htm (voir `ui\vendor\NOTICE.txt`). Polices : Bricolage Grotesque, Inter, JetBrains Mono (SIL Open Font License).
+Bibliothèques : FFmpeg, SDL 3, OpenSSL, libcurl, Opus, zlib, libdatachannel et libjuice (MPL 2.0), nlohmann/json, WIL, Microsoft Edge WebView2, Preact et htm (voir `ui\vendor\NOTICE.txt`). Police : [Mona Sans](https://github.com/github/mona-sans) (SIL Open Font License).
 
 Distalink ne contient aucun code de NVIDIA, d'AMD ou d'Intel. Leurs technologies sont dans des modules à part (dossiers `nvidia` et `upscalers`), dont le code propre à Distalink est sous licence MIT (`nvidia\LICENSE.txt`, `upscalers\LICENSE.txt`). Une fois compilés, ces modules contiennent ou accompagnent des bibliothèques de leurs éditeurs (NGX et `nvngx_*.dll` sous la licence NVIDIA RTX SDKs, `amd_fidelityfx_*.dll` sous la licence d'AMD, `libxess.dll` sous l'Intel Simplified Software License), qui ne sont pas des licences libres : ce sont des composants distincts de Distalink, jamais dans ce dépôt, que l'installeur publié réunit avec lui. NVIDIA, RTX, DLSS et Reflex sont des marques de NVIDIA Corporation ; AMD, Radeon et FidelityFX, d'Advanced Micro Devices, Inc. ; Intel, Arc et XeSS, d'Intel Corporation. Distalink n'est ni soutenu ni approuvé par NVIDIA, AMD ou Intel. Les fichiers de NVIDIA Video Frame Generation ne sont livrés nulle part avec Distalink : ton PC les prend chez NVIDIA, sous la licence de NVIDIA, si tu choisis ce moteur.

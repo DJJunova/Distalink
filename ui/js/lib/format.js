@@ -88,13 +88,6 @@ export function fmtDuration(sec) {
   return getLang() === 'fr' ? `${h}${NBSP}h${NBSP}${mm}` : `${h}${NBSP}h${NBSP}${mm}${NBSP}min`;
 }
 
-/** Stopwatch: "01:42:10" */
-export function fmtClock(sec) {
-  const s = Math.max(0, Math.floor(finite(sec) ? sec : 0));
-  const pad = (v) => String(v).padStart(2, '0');
-  return `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`;
-}
-
 function dayDiff(ts) {
   const a = new Date(ts);
   const b = new Date();
@@ -126,10 +119,17 @@ export function fmtDay(ts, lower = false) {
   return lower ? out.charAt(0).toLowerCase() + out.slice(1) : out;
 }
 
-/** "Hier, 21:14", "12 nov., 18:02" */
-export function fmtDateTime(ts) {
-  if (!finite(ts) || ts <= 0) return '–';
-  return `${fmtDay(ts)}, ${fmtTime(ts)}`;
+/** In a sentence: "aujourd'hui à 9 h 05", "hier à 23 h 12", "dimanche à 18 h 40", "le 5 décembre". */
+export function fmtWhen(ts) {
+  if (!finite(ts) || ts <= 0) return '';
+  const d = new Date(ts);
+  const time = getLang() === 'fr' ? `${d.getHours()}${NBSP}h${NBSP}${String(d.getMinutes()).padStart(2, '0')}` : fmtTime(ts);
+  const days = dayDiff(ts);
+  if (days <= 0) return t('date.when.today', { time });
+  if (days === 1) return t('date.when.yesterday', { time });
+  if (days < 7) return t('date.when.week', { day: df({ weekday: 'long' }).format(d), time });
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return t('date.when.date', { date: df(sameYear ? { day: 'numeric', month: 'long' } : { day: 'numeric', month: 'long', year: 'numeric' }).format(d) });
 }
 
 /** "15 décembre 2026" */
@@ -148,9 +148,6 @@ export function fmtAgo(ts) {
   if (sec < 86400 * 30) return rtf.format(-Math.round(sec / 86400), 'day');
   return fmtDay(ts);
 }
-
-/** "1080p", "2160p" */
-export const fmtRes = (height) => (finite(height) && height > 0 ? `${height}p` : '–');
 
 /** Friendly name of an output height: "4K", "1440p", "1080p". */
 export function fmtResName(height) {

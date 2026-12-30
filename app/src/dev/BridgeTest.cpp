@@ -107,6 +107,9 @@ LR"JS(
   await step('window frame colours', 'ui.set', { key: 'host.frame', value: { background: '#ECEEF2', dark: false } }, 'ok');
   await step('overlay on', 'ui.overlay', { interactive: true }, 'ok');
   await step('overlay off', 'ui.overlay', { interactive: false }, 'ok');
+  // (outside a stream the page stays, whatever it says)
+  await step('nothing to show', 'ui.overlay', { interactive: false, visible: false, pointer: false }, 'ok');
+  await step('something again', 'ui.overlay', { interactive: true, visible: true, pointer: true }, 'ok');
 
   const saved = await step('create a profile', 'profiles.save',
     { profile: { id: '', name: 'Essai auto', values: { 'video.resolution': 720, 'video.fps': 60, 'video.codec': 'hevc', 'video.bitrate': 9000 } } },
@@ -227,6 +230,7 @@ LR"JS(
   await step('sign out', 'psn.logout', undefined, 'ok');
 
   await step('list captures', 'captures.list', undefined, 'ok', (v) => must(Array.isArray(v), 'array'));
+  await step('refuse the small picture of a file outside captures', 'captures.small', { file: 'C:\\Windows\\notepad.exe' }, 'invalid');
   await step('refuse revealing a file outside captures', 'captures.reveal', { file: 'C:\\Windows\\notepad.exe' }, 'invalid');
   await step('refuse deleting a file outside captures', 'captures.delete', { file: 'C:\\Windows\\notepad.exe' }, 'invalid');
   await step('log tail', 'logs.tail', { lines: 5 }, 'ok', (v) => must(Array.isArray(v) && v.length > 0 && v[0].message !== undefined, 'lines returned'));
@@ -241,7 +245,30 @@ LR"JS(
 )JS"
 LR"JS(
   const streaming = state && state.stream && state.stream.phase === 'streaming';
+  const nowhere = [0, 0, 0, 0];
+  await step('what is behind the interface', 'scene.show', { console: '', look: { left: [0.6, 0.4, 0.3, 0.5], right: nowhere, top: nowhere, bottom: nowhere, veil: 0.25, blur: 0.5 }, fade: 100, home: true }, 'ok');
+  await step('the next start begins with it', 'app.ready', undefined, 'ok', (s) => must(s.ui['host.scene'] && s.ui['host.scene'].look.veil === 0.25, 'kept'));
+  await step('refuse a picture that is not one', 'scene.choose', { data: 'data:image/png;base64,AAAA' }, 'decode');
+  const canvas = document.createElement('canvas');
+  canvas.width = 320;
+  canvas.height = 180;
+  canvas.getContext('2d').fillRect(40, 40, 100, 100);
+  await step("a picture of the user's own", 'scene.choose', { data: canvas.toDataURL('image/jpeg'), use: true }, 'ok');
+  await step('it is the one shown', 'app.ready', undefined, 'ok', (s) => must(s.app.scene.ownAt > 0 && s.settings['scene.background'] === 'own', 'chosen'));
+  await step('take it away', 'scene.choose', { remove: true }, 'ok');
+  await step('it is gone', 'app.ready', undefined, 'ok', (s) => must(s.app.scene.ownAt === 0, 'none'));
+  await step('the background back', 'settings.reset', { key: 'scene.background' }, 'ok');
+  await step('every console has a picture', 'app.ready', undefined, 'ok', (s) => must(s.consoles.every((c) => c.scene && typeof c.scene.small === 'string'), `${s.consoles.length} consoles`));
+)JS"
+LR"JS(
   if (streaming) {
+    await step('no preview during a stream', 'preview.start', { split: 0.5 }, 'busy');
+    await step('the page out of the way', 'ui.overlay', { interactive: false, visible: false, pointer: false }, 'ok');
+    await sleep(400);
+    results.push({ name: 'it is hidden', cmd: 'ui.overlay', expect: 'hidden', got: document.visibilityState, pass: document.visibilityState === 'hidden' });
+    await step('and back', 'ui.overlay', { interactive: false, visible: true, pointer: true }, 'ok');
+    await sleep(200);
+    results.push({ name: 'it is there again', cmd: 'ui.overlay', expect: 'visible', got: document.visibilityState, pass: document.visibilityState === 'visible' });
     await step('compare split', 'stream.compare', { enabled: true, split: 0.5 }, 'ok');
     await sleep(300);
     await step('compare off', 'stream.compare', { enabled: false }, 'ok');
@@ -324,16 +351,34 @@ LR"JS(
     await step('the state says so', 'app.ready', undefined, 'ok', (s) => must(s.stream.watch && s.stream.watch.armed === false && !s.stream.watch.fired, 'lookout off'));
     await step('refuse a bad login code', 'stream.sendPin', { pin: 'abcd' }, 'invalid');
     await step('screenshot', 'stream.screenshot', undefined, 'ok', (v) => must(v && typeof v.file === 'string' && v.file.length > 3, 'file returned'));
-    await step('captures now list it', 'captures.list', undefined, 'ok', (v) => must(Array.isArray(v) && v.length > 0 && v[0].kind === 'screenshot', 'one capture'));
+    const shots = await step('captures now list it', 'captures.list', undefined, 'ok', (v) => must(Array.isArray(v) && v.length > 0 && v[0].kind === 'screenshot', 'one capture'));
+    const small = await step('its small picture', 'captures.small', { file: shots && shots[0] ? shots[0].file : '' }, 'ok', (v) => must(v && /^https:/.test(v.url), 'an address'));
+    if (small) {
+      const image = new Image();
+      image.src = small.url;
+      await image.decode().catch(() => {});
+      results.push({ name: 'it can be read', cmd: 'captures.small', expect: 'up to 640 x 360', got: `${image.naturalWidth} x ${image.naturalHeight}`, pass: image.naturalWidth > 100 && image.naturalWidth <= 640 });
+    }
     // Leaving with the lookout set: ending the stream from here is not news for it.
     await step('lookout on before leaving', 'stream.watch', { enabled: true }, 'ok');
     await sleep(600);
     await step('disconnect', 'stream.stop', {}, 'ok');
     await sleep(700);
     await step('no alert for a stream ended from here', 'app.ready', undefined, 'ok', (s) => must(s.stream.watch && s.stream.watch.armed === false && !s.stream.watch.fired, 'lookout off, nothing fired'));
+)JS"
+LR"JS(
   } else {
     await step('refuse an unknown console', 'stream.start', { consoleId: 'nope' }, 'not_found');
     await step('no lookout without a stream', 'stream.watch', { enabled: true }, 'not_streaming');
+    // The settings of the picture, seen on it: what this PC's enlargement really costs comes back.
+    let measured = null;
+    bridge.on('preview', (d) => { if (d && d.measuring === false) measured = d; });
+    await step('the picture as the stream would show it', 'preview.start', { split: 0.4 }, 'ok');
+    for (let i = 0; i < 80 && !measured; i++) await sleep(100);
+    results.push({ name: 'its cost', cmd: 'preview', expect: 'a figure', got: measured ? `${measured.upscaleMs} ms (${measured.upscaler})` : 'nothing',
+      pass: !!measured && measured.upscaleMs >= 0 && measured.outWidth > 0 });
+    await step('move the line between the two', 'preview.split', { split: 0.7 }, 'ok');
+    await step('leave it', 'preview.stop', undefined, 'ok');
     await step('network diagnosis', 'net.diagnose', { host: '127.0.0.1' }, 'ok');
     for (let i = 0; i < 80 && !events['net.diag'].some((p) => p === 'done' || p === 'failed'); i++) await sleep(100);
     // A real console answering on the network, when there is one: the same measurement against it.

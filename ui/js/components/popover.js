@@ -161,7 +161,7 @@ export function Menu({ items: entries, trigger, label, buttonClass = 'btn btn--i
  * Select: a button showing the current option and a listbox popover.
  * options: [{ value, label, sub?, disabled?, badge?, badgeTone?, note? }]
  */
-export function Select({ value, options, onChange, label, labelledBy, disabled = false, block = false, placeholder, place, id: givenId, class: cls, renderValue }) {
+export function Select({ value, options, onChange, label, labelledBy, disabled = false, placeholder, place, id: givenId, class: cls, bare = false }) {
   const auto = useUid('sel');
   const id = givenId || auto;
   const popId = `${id}-list`;
@@ -181,7 +181,7 @@ export function Select({ value, options, onChange, label, labelledBy, disabled =
     <button
       type="button"
       id=${id}
-      class=${cx('select', block && 'select--block', cls)}
+      class=${cx(bare ? 'pick-value' : 'select', cls)}
       popovertarget=${popId}
       role="combobox"
       aria-haspopup="listbox"
@@ -198,8 +198,7 @@ export function Select({ value, options, onChange, label, labelledBy, disabled =
         }
       }}
     >
-      <span class="select-value">${current ? (renderValue ? renderValue(current) : current.label) : placeholder || '–'}</span>
-      <${Icon} name="chevron-down" size=${16} />
+      ${bare ? (current ? current.label : placeholder || '–') : html`<span class="select-value">${current ? current.label : placeholder || '–'}</span><${Icon} name="chevron-down" size=${16} />`}
     </button>
     <div
       id=${popId}

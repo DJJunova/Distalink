@@ -1,5 +1,5 @@
 // Command palette (Ctrl+K): actions, consoles, profiles and settings in one search box.
-import { html, useState, useMemo, useRef, useEffect, useUid } from '../lib/preact.js';
+import { html, useState, useMemo, useRef, useEffect, useLatest, useUid } from '../lib/preact.js';
 import { Modal } from './modal.js';
 import { Icon } from './icon.js';
 import { Kbd } from './ui.js';
@@ -9,40 +9,30 @@ import { href, navigate } from '../lib/router.js';
 import { getSections, missingCapability, fold } from '../lib/schema.js';
 import { primaryAction } from '../lib/domain.js';
 import { scanConsoles, startStream, openPath, runDiagnostic, run, wakeConsole } from '../lib/actions.js';
-import { applyPreset, getAppearance, patchAppearance, resolveTheme, PRESET_IDS } from '../lib/appearance.js';
-import { psnLogin } from './status.js';
-import { NAV, NAV_SECONDARY } from './chrome.js';
-import { settingHref } from '../screens/settings.js';
+import { SECTIONS, settingHref } from '../lib/settings-map.js';
+import { psnLogin, xboxLogin } from './accounts.js';
 
 function buildEntries(state) {
   const entries = [];
   const add = (group, entry) => entries.push({ group, ...entry, search: fold(`${entry.label} ${entry.sub || ''} ${entry.keywords || ''}`) });
   const go = (target) => () => navigate(target);
 
-  // ---- actions
-  for (const item of [...NAV, ...NAV_SECONDARY]) {
-    add('actions', { id: `nav-${item.id}`, icon: item.icon, label: t('palette.goTo', { page: t(`nav.${item.id}`) }), run: go(href(item.id)) });
+  // ---- places and actions
+  add('actions', { id: 'nav-captures', icon: 'camera', label: t('nav.captures'), run: go(href('captures')) });
+  for (const section of SECTIONS) {
+    add('actions', { id: `nav-${section.id}`, icon: 'settings', label: t(`set.${section.id}`), sub: t('nav.settings'), run: go(href('settings', section.id)) });
+    for (const page of section.pages) add('actions', { id: `nav-${section.id}-${page.id}`, icon: 'settings', label: t(`set.${section.id}.${page.id}`), sub: `${t('nav.settings')} › ${t(`set.${section.id}`)}`, run: go(href('settings', section.id, page.id)) });
   }
-  add('actions', { id: 'scan', icon: 'refresh', label: t('consoles.scan'), run: () => { navigate(href('consoles')); scanConsoles(); } });
-  add('actions', { id: 'add', icon: 'plus', label: t('consoles.add'), run: go(href('consoles', { add: '1' })) });
-  add('actions', { id: 'diag', icon: 'activity', label: t('network.runDiag'), run: () => { navigate(href('network')); runDiagnostic({}); } });
-  add('actions', { id: 'layout', icon: 'layout', label: t('home.editLayout'), run: go(href('home', { edit: '1' })) });
-  add('actions', { id: 'padtest', icon: 'gamepad', label: t('controllers.test'), run: go(href('controllers', { test: '1' })) });
-  const appearance = getAppearance();
-  const dark = resolveTheme(appearance) === 'dark';
-  add('actions', {
-    id: 'theme', icon: dark ? 'sun' : 'moon', label: dark ? t('palette.themeLight') : t('palette.themeDark'),
-    keywords: 'theme sombre clair dark light',
-    run: () => patchAppearance({ theme: dark ? 'light' : 'dark' }),
-  });
-  for (const id of PRESET_IDS) {
-    add('actions', { id: `preset-${id}`, icon: 'palette', label: t('palette.preset', { name: t(`appearance.preset.${id}`) }), run: () => applyPreset(id) });
-  }
+  add('actions', { id: 'scan', icon: 'refresh', label: t('consoles.scan'), run: scanConsoles });
+  add('actions', { id: 'add', icon: 'plus', label: t('consoles.add'), run: go(href('add')) });
+  add('actions', { id: 'diag', icon: 'activity', label: t('network.runDiag'), run: () => { navigate(href('settings', 'connection', 'network')); runDiagnostic({}); } });
+  if (state.controllers.length) add('actions', { id: 'padtest', icon: 'gamepad', label: t('set.controls.test'), run: go(href('settings', 'controls', 'test')) });
   add('actions', { id: 'open-captures', icon: 'folder', label: t('about.openCaptures'), run: () => openPath('captures') });
   add('actions', { id: 'open-logs', icon: 'folder', label: t('about.openLogs'), run: () => openPath('logs') });
   add('actions', { id: 'open-data', icon: 'folder', label: t('about.openData'), run: () => openPath('data') });
   if (state.psn.signedIn) add('actions', { id: 'psn-out', icon: 'logout', label: t('psn.logout'), run: () => run('psn.logout') });
   else add('actions', { id: 'psn-in', icon: 'globe', label: t('psn.login'), run: psnLogin });
+  if (!state.xbox.signedIn) add('actions', { id: 'xbox-in', icon: 'globe', label: t('xbox.login'), run: xboxLogin });
   add('actions', { id: 'quit', icon: 'power', label: t('palette.quit'), run: () => run('app.quit') });
 
   // ---- consoles
@@ -56,7 +46,7 @@ function buildEntries(state) {
       keywords: `${cons.host} ${cons.kind}`,
       run: () => {
         if (action.kind === 'pair') navigate(href('pair', cons.id));
-        else if (action.kind === 'retry') { navigate(href('consoles')); scanConsoles(); }
+        else if (action.kind === 'retry') scanConsoles();
         else startStream(cons.id, action.kind === 'wake' ? { wake: true } : undefined);
       },
     });
@@ -67,7 +57,7 @@ function buildEntries(state) {
 
   // ---- profiles
   for (const profile of state.profiles) {
-    add('profiles', { id: `p-${profile.id}`, icon: 'profiles', label: profile.name, sub: profile.summary, run: go(href('profiles', profile.id)) });
+    add('profiles', { id: `p-${profile.id}`, icon: 'profiles', label: profile.name, sub: profile.summary, run: go(href('settings', 'consoles', 'profile', profile.id)) });
   }
 
   // ---- settings
@@ -79,8 +69,8 @@ function buildEntries(state) {
           id: `s-${item.key}`,
           icon: 'settings',
           label: pick(item.label),
-          sub: `${pick(section.label)} › ${pick(group.label)}`,
-          keywords: `${item.key} ${item.label.fr} ${item.label.en}`,
+          sub: placeOf(item.key),
+          keywords: [item.key, item.label.fr, item.label.en, pick(section.label), pick(group.label), item.help && pick(item.help), ...(item.options || []).map((o) => pick(o.label))].filter(Boolean).join(' '),
           run: go(settingHref(item.key)),
         });
       }
@@ -89,11 +79,19 @@ function buildEntries(state) {
   return entries;
 }
 
+/** "Image › Retouches": where a setting is. */
+function placeOf(key) {
+  const [, section, page] = settingHref(key).split('?')[0].slice(1).split('/').filter(Boolean);
+  if (!section) return t('nav.captures');
+  if (page === 'profile') return t('profiles.heading');
+  return page ? `${t(`set.${section}`)} › ${t(`set.${section}.${page}`)}` : t(`set.${section}`);
+}
+
 const GROUP_ORDER = ['actions', 'consoles', 'profiles', 'settings'];
 
 function filterEntries(entries, query) {
   const tokens = fold(query).split(/\s+/).filter(Boolean);
-  if (!tokens.length) return entries.filter((e) => e.group === 'consoles' || (e.group === 'actions' && !e.id.startsWith('preset-') && !e.id.startsWith('open-'))).slice(0, 14);
+  if (!tokens.length) return entries.filter((e) => e.group === 'consoles' || (e.group === 'actions' && !/^(open|nav)-/.test(e.id)));
   const scored = [];
   for (const entry of entries) {
     if (!tokens.every((tok) => entry.search.includes(tok))) continue;
@@ -110,6 +108,7 @@ export function CommandPalette() {
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const listRef = useRef(null);
+  const inputRef = useRef(null);
   const baseId = useUid('cmd');
   const entries = useMemo(() => buildEntries(getState()), [consoles, profiles, psn, system]);
   const results = useMemo(() => {
@@ -133,19 +132,31 @@ export function CommandPalette() {
     if (entry) entry.run();
   };
 
+  const step = (dir) => setIndex(results.length ? (active + dir + results.length) % results.length : 0);
   // (Home and End are left to the text being typed: they move the caret)
   const onKeyDown = (e) => {
-    if (e.key === 'ArrowDown') {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      setIndex(results.length ? (active + 1) % results.length : 0);
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setIndex(results.length ? (active - 1 + results.length) % results.length : 0);
+      step(e.key === 'ArrowDown' ? 1 : -1);
     } else if (e.key === 'Enter') {
       e.preventDefault();
       runEntry(results[active]);
     }
   };
+  // The same with a controller (see lib/nav.js).
+  const latest = useLatest((e) => {
+    const { action } = e.detail;
+    if (action !== 'up' && action !== 'down' && action !== 'accept') return;
+    e.preventDefault();
+    if (action === 'accept') runEntry(results[active]);
+    else step(action === 'down' ? 1 : -1);
+  });
+  useEffect(() => {
+    const el = inputRef.current;
+    const onNav = (e) => latest.current(e);
+    el.addEventListener('nav', onNav);
+    return () => el.removeEventListener('nav', onNav);
+  }, []);
 
   let lastGroup = null;
   const rows = [];
@@ -175,6 +186,7 @@ export function CommandPalette() {
     <div class="palette-input">
       <${Icon} name="search" size=${20} />
       <input
+        ref=${inputRef}
         type="text"
         role="combobox"
         aria-expanded="true"
@@ -196,11 +208,6 @@ export function CommandPalette() {
     </div>
     <div class="palette-list" id=${`${baseId}-list`} role="listbox" aria-label=${t('palette.results')} ref=${listRef}>
       ${rows.length ? rows : html`<p class="palette-empty">${t('palette.empty', { query })}</p>`}
-    </div>
-    <div class="palette-foot">
-      <span><${Kbd} combo="↑" /><${Kbd} combo="↓" /> ${t('palette.hint.move')}</span>
-      <span><${Kbd} combo=${t('palette.key.enter')} /> ${t('palette.hint.run')}</span>
-      <span><${Kbd} combo="Esc" /> ${t('palette.hint.close')}</span>
     </div>
   <//>`;
 }

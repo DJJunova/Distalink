@@ -1,30 +1,53 @@
 <!doctype html>
-<html lang="fr" data-theme="light" data-palette="bento" data-view="boot">
+<html lang="fr" data-view="boot" data-input="mouse" data-start="true">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Distalink</title>
-<link rel="preload" href="assets/fonts/Inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="assets/fonts/BricolageGrotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/fonts.css">
-<link rel="stylesheet" href="css/tokens.css">
-<link rel="stylesheet" href="css/base.css">
-<link rel="stylesheet" href="css/controls.css">
-<link rel="stylesheet" href="css/shell.css">
-<link rel="stylesheet" href="css/tiles.css">
-<link rel="stylesheet" href="css/overlays.css">
-<link rel="stylesheet" href="css/screens.css">
-<link rel="stylesheet" href="css/settings.css">
-<link rel="stylesheet" href="css/flows.css">
-<link rel="stylesheet" href="css/stream.css">
+<link rel="icon" href="data:,">
+<link rel="preload" href="assets/fonts/MonaSans-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/app.css">
+<!-- (everything the first screen needs, asked for at once instead of one after the other: kept by tools/check_ui.py) -->
+<!-- start modules -->
+<link rel="modulepreload" href="js/lib/preact.js">
+<link rel="modulepreload" href="js/bridge.js">
+<link rel="modulepreload" href="js/store.js">
+<link rel="modulepreload" href="js/lib/schema.js">
+<link rel="modulepreload" href="js/lib/i18n.js">
+<link rel="modulepreload" href="js/lib/toasts.js">
+<link rel="modulepreload" href="js/lib/stats.js">
+<link rel="modulepreload" href="js/lib/actions.js">
+<link rel="modulepreload" href="js/lib/prefs.js">
+<link rel="modulepreload" href="js/lib/look.js">
+<link rel="modulepreload" href="js/lib/nav.js">
+<link rel="modulepreload" href="js/lib/stream-track.js">
+<link rel="modulepreload" href="js/app.js">
+<link rel="modulepreload" href="vendor/htm-preact-standalone.module.js">
+<link rel="modulepreload" href="js/lib/mini-store.js">
+<link rel="modulepreload" href="js/lib/format.js">
+<link rel="modulepreload" href="js/lib/domain.js">
+<link rel="modulepreload" href="js/lib/color.js">
+<link rel="modulepreload" href="js/lib/scene.js">
+<link rel="modulepreload" href="js/lib/top-layer.js">
+<link rel="modulepreload" href="js/lib/overlay.js">
+<link rel="modulepreload" href="js/lib/dialogs.js">
+<link rel="modulepreload" href="js/lib/lazy.js">
+<link rel="modulepreload" href="js/lib/router.js">
+<link rel="modulepreload" href="js/lib/settings-map.js">
+<link rel="modulepreload" href="js/components/toaster.js">
+<link rel="modulepreload" href="js/components/modal.js">
+<link rel="modulepreload" href="js/components/top.js">
+<link rel="modulepreload" href="js/screens/play.js">
+<link rel="modulepreload" href="js/components/icon.js">
+<link rel="modulepreload" href="js/components/ui.js">
+<link rel="modulepreload" href="js/components/logo.js">
+<link rel="modulepreload" href="js/lib/quick-presets.js">
+<link rel="modulepreload" href="js/lib/framegen.js">
+<link rel="modulepreload" href="js/components/form.js">
+<!-- /start modules -->
 </head>
 <body>
-<div id="app">
-  <div id="root"></div>
-  <div id="boot" class="boot" role="status" aria-label="Distalink">
-    <div class="boot-box"><span class="spinner spinner--lg"></span></div>
-  </div>
-</div>
+<div id="app"><div id="root"></div></div>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>

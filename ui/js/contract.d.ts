@@ -24,7 +24,14 @@
  *  - Shortcuts that concern the page arrive as "hotkey" events.
  *  - The pointer stays with the page (hover, clicks) unless the mouse is captured for the
  *    game (`stream.mouseCaptured`). Hiding the idle pointer ("display.hideCursorSec") is done
- *    by the page with CSS.
+ *    by the page with CSS, and by the host while the page is out of the way.
+ *
+ * What is behind the page: the page is transparent, and paints no ground. The host draws the
+ * last picture of the console (or another one) under it, and darkens it where the page says its
+ * texts are (`scene.show`). During a stream it draws the game there.
+ *
+ * Controllers: while the page has the controllers (no stream, or an interactive overlay), what
+ * they ask arrives as "pad" events; otherwise they belong to the game.
  */
 
 // ----------------------------------------------------------------- state
@@ -34,7 +41,8 @@ export interface AppState {
   system: SystemInfo;
   /** Flat map "section.key" -> value, global scope. Keys are defined in data/settings.schema.json. */
   settings: Record<string, SettingValue>;
-  /** Opaque values owned by the UI (appearance, layout...). Persisted by the host, never interpreted. */
+  /** Opaque values owned by the UI (its look, its history...). Persisted by the host, which only
+   *  reads two of them: "host.frame" and "host.scene" (see `ui.set` and `scene.show`). */
   ui: Record<string, unknown>;
   profiles: Profile[];
   consoles: Console[];
@@ -66,6 +74,9 @@ export interface XboxState {
 }
 
 export interface AppInfo {
+  /** native: the host draws what is behind the page. ownAt: when the user's own background
+   *  picture was chosen (ms since 1970), 0 when there is none. */
+  scene: { native: boolean; ownAt: number };
   name: string;            // "Distalink"
   version: string;         // "0.6.0"
   protocol: string;        // "chiaki-ng 1.10.1"
@@ -194,6 +205,9 @@ export interface Profile {
 export type ConsoleStatus = "ready" | "standby" | "offline" | "unknown";
 
 export interface Console {
+  /** The picture of this console: at, when its last session left it (ms since 1970; 0: it is one
+   *  of those that come with the interface); small, the address of a small version of it. */
+  scene: { at: number; small: string };
   /** Stable id: the MAC address as 12 hex digits; "xbox-<serverId>" for an Xbox. */
   id: string;
   name: string;
@@ -403,7 +417,27 @@ export interface Commands {
    *  Send it at start-up and whenever the theme changes. */
   "ui.set": { args: { key: string; value: unknown }; result: void };
   /** While streaming: true when a panel that needs the pointer is open (quick menu, dialog). */
-  "ui.overlay": { args: { interactive: boolean }; result: void };
+  "ui.overlay": { args: {
+    interactive: boolean;
+    /** false: the page shows nothing. During a stream the host then hides it (no memory for its
+     *  picture, no work) until it says otherwise or the pointer moves ("pointer"). Default true. */
+    visible?: boolean;
+    /** false: the pointer over the picture is hidden too, while the page is. Default true. */
+    pointer?: boolean;
+  }; result: void };
+
+  // --- what is behind the page
+  /** Which console's picture is behind the page, and how dark each edge is. Remembered with
+   *  `home` ("host.scene"): the next start shows it before the page is there. */
+  "scene.show": { args: { console: string; look: SceneLook; fade?: number; home?: boolean }; result: void };
+  /** The user's own background picture: picked in a dialog, or given as a data: address, or removed.
+   *  Once picked (or given with `use`) it becomes the one shown ("scene.background"). */
+  "scene.choose": { args: { remove?: boolean; data?: string; use?: boolean }; result: { chosen: boolean } };
+  /** The picture behind the page goes through all a stream's would: received at the left of
+   *  `split` (a share of the window's width), shown at its right. Refused ("busy") during a stream. */
+  "preview.start": { args: { split: number }; result: void };
+  "preview.split": { args: { split: number }; result: void };
+  "preview.stop": { args: void; result: void };
 
   /** id "" (or unknown): creates a custom profile from name and values. Otherwise updates
    *  that profile with the values given (the others are kept): name and values of a custom
@@ -467,6 +501,8 @@ export interface Commands {
   "net.diagnose": { args: { consoleId?: string; host?: string }; result: void };
 
   "captures.list": { args: void; result: Capture[] };
+  /** The address of a small version of a screenshot (640 x 360 at most), made the first time. */
+  "captures.small": { args: { file: string }; result: { url: string } };
   "captures.reveal": { args: { file: string }; result: void };
   "captures.delete": { args: { file: string }; result: void };
 
@@ -481,6 +517,19 @@ export interface Capture {
   createdAt: number;
   /** Small preview as a URL the page can load, or null. */
   thumbnail: string | null;
+}
+
+/** Shades over the picture behind the page, from each edge of the window: how dark it is at the
+ *  edge, how dark at a first distance, that distance, and the distance where it ends (0 to 1). */
+export interface SceneLook {
+  left: [number, number, number, number];
+  right: [number, number, number, number];
+  top: [number, number, number, number];
+  bottom: [number, number, number, number];
+  /** Dark all over (0 to 1), soft (0 to 1), its colours (1: all of them). */
+  veil?: number;
+  blur?: number;
+  colour?: number;
 }
 
 export interface LogLine { time: number; level: "error" | "warning" | "info" | "debug"; source: string; message: string }
@@ -500,6 +549,17 @@ export interface Events {
   "toast": { level: "info" | "success" | "warning" | "error"; message: string; action?: { label: string; cmd: keyof Commands; args?: object } };
   /** A keyboard shortcut handled by the host that concerns the interface. */
   "hotkey": { action: "quickMenu" | "hud" | "escape" };
+  /** What a controller asks of the interface. again: the button is still held (directions repeat
+   *  faster and faster, "back" once). "scroll" is the right stick, from -1 to 1. */
+  "pad":
+    | { action: "up" | "down" | "left" | "right" | "accept" | "back" | "extra" | "more" | "previous" | "next" | "pageUp" | "pageDown" | "menu"; again: boolean }
+    | { action: "scroll"; amount: number };
+  /** The pointer moved over the picture while the page was hidden: the host has just shown it. */
+  "pointer": Record<string, never>;
+  /** The cost of the enlargement chosen, on the picture of `preview.start`. */
+  "preview":
+    | { measuring: true }
+    | { measuring: false; upscaler: string; upscaleMs: number; sourceWidth: number; sourceHeight: number; outWidth: number; outHeight: number };
   "controllers.state": ControllerSnapshot;
   "regist.state": { state: "running" | "success" | "failed" | "canceled"; message?: string; consoleId?: string };
   "net.diag": NetDiagnostic;
