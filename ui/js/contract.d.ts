@@ -615,6 +615,8 @@ export interface Events {
    *  it changes while there is a reason to show it (the setting, and with "auto" no controller
    *  in the player's hands rendering it). { left: 0, right: 0 } ends them. */
   "stream.rumble": { left: number; right: number };
+  /** A capture card was plugged in or taken away: "cards.list" has changed. */
+  "cards": Record<string, never>;
   /** Short message to show to the user. `message` is already translated. */
   "toast": { level: "info" | "success" | "warning" | "error"; message: string; action?: { label: string; cmd: keyof Commands; args?: object } };
   /** A keyboard shortcut handled by the host that concerns the interface. */

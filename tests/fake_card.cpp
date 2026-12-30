@@ -9,10 +9,13 @@
 //   hush=N:M       after N pictures, nothing for M milliseconds (the console changes its picture)
 //   skip=N         one picture in N never comes
 //   busy=1         another program has it
+//   room=N         its USB port has no room for a picture of more than N lines (Windows says it
+//                  the way it says that another program has the card)
 //   range=1        it says it can be set to any rate from 24, and to sizes it does not have
 //   slow=N         whatever rate it is asked for, it gives N pictures per second (and says so)
 //   refuse=X       it does not start in these pixels ("NV12")
 //   once=1         one picture, then nothing
+//   hang=1         its driver never answers once it is opened
 //
 // Its pictures: BT.709 bars (white, yellow, cyan, green, magenta, red, blue, black), and under
 // them a white bar that goes 8 points to the right at each picture.
@@ -62,10 +65,12 @@ struct Plan
 	int hushAt = 0, hushMs = 0;
 	int skip = 0;
 	bool busy = false;
+	int room = 0;
 	bool range = false;
 	int slow = 0;
 	std::string refuse;
 	bool once = false;
+	bool hang = false;
 };
 
 Plan ReadPlan()
@@ -110,6 +115,8 @@ Plan ReadPlan()
 			plan.skip = std::atoi(value.c_str());
 		else if(key == "busy")
 			plan.busy = value == "1";
+		else if(key == "room")
+			plan.room = std::atoi(value.c_str());
 		else if(key == "range")
 			plan.range = value == "1";
 		else if(key == "slow")
@@ -118,6 +125,8 @@ Plan ReadPlan()
 			plan.refuse = value;
 		else if(key == "once")
 			plan.once = value == "1";
+		else if(key == "hang")
+			plan.hang = value == "1";
 	}
 	return plan;
 }
@@ -515,6 +524,7 @@ public:
 
 	bool Take(const AM_MEDIA_TYPE *type);
 	const std::string &Pixels() const { return chosen_.pixels; }
+	int Lines() const { return chosen_.height; }
 	void Begin();
 	void End();
 
@@ -566,7 +576,7 @@ public:
 	}
 	STDMETHODIMP Run(REFERENCE_TIME) override
 	{
-		if(plan.busy)
+		if(plan.busy || (plan.room > 0 && video.Lines() > plan.room))
 			return HRESULT_FROM_WIN32(ERROR_NO_SYSTEM_RESOURCES);
 		if(!plan.refuse.empty() && video.Pixels() == plan.refuse)
 			return E_FAIL;
@@ -661,6 +671,8 @@ private:
 
 STDMETHODIMP Card::EnumPins(IEnumPins **out)
 {
+	if(plan.hang)
+		Sleep(INFINITE);
 	*out = new Pins(this, 0);
 	return S_OK;
 }

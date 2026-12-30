@@ -36,12 +36,13 @@ DWORD CALLBACK OnCardNotice(HCMNOTIFICATION, PVOID context, CM_NOTIFY_ACTION act
 
 /// Work that goes through the cards' drivers: one at a time, away from the window, and never
 /// waited for when the application closes (a driver may not answer). What it finds goes back
-/// through MainThread::Post, which drops it by then.
-void OnCardThread(std::function<void()> task)
+/// through MainThread::Post, which drops it by then. opens: it opens a card, which can take for
+/// ever with a driver in trouble: looking at what is plugged in does not wait for it.
+void OnCardThread(bool opens, std::function<void()> task)
 {
-	std::thread([task = std::move(task)] {
-		static std::mutex *turn = new std::mutex; // (outlives everything)
-		std::lock_guard lock(*turn);
+	std::thread([opens, task = std::move(task)] {
+		static std::mutex *turns = new std::mutex[2]; // (outlive everything)
+		std::lock_guard lock(turns[opens ? 1 : 0]);
 		SetThreadDescription(GetCurrentThread(), L"Distalink cards");
 		const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
 		task();
@@ -97,14 +98,14 @@ void App::OnCardTick(int64_t now)
 	if(cardsDueMs_ == 0 || now < cardsDueMs_)
 		return;
 	cardsDueMs_ = 0;
-	RefreshCards();
+	RefreshCards([this] { Emit("cards", json::object()); });
 }
 
 /// Looks at what is plugged in (nothing is opened), then calls `then`.
 void App::RefreshCards(std::function<void()> then)
 {
 	WatchCards();
-	OnCardThread([this, then = std::move(then)] {
+	OnCardThread(false, [this, then = std::move(then)] {
 		MainThread::Post([this, devices = ListCaptureDevices(), then] {
 			if(shuttingDown_)
 				return;
@@ -150,6 +151,18 @@ void App::ApplyCards()
 		ConsolesChanged();
 }
 
+/// The other cards the user added: one of the same model must not be taken for this one.
+std::vector<std::string> App::OtherCards(const std::string &consoleId)
+{
+	std::vector<std::string> others;
+	for(const auto &console : consoles_.All())
+	{
+		if(console.capture && console.id != consoleId)
+			others.push_back(console.card.device);
+	}
+	return others;
+}
+
 bool App::StartCard(const ConsoleEntry &console, std::string &errorCode, std::string &errorMessage)
 {
 	if(AnotherSession(cardSession_.get()))
@@ -162,6 +175,7 @@ bool App::StartCard(const ConsoleEntry &console, std::string &errorCode, std::st
 	request.console = console;
 	request.isCapture = true;
 	request.capture = console.card;
+	request.otherCards = OtherCards(console.id);
 	request.autoReconnect = settings_.GetBool("net.autoReconnect");
 	request.reconnectAttempts = settings_.GetInt("net.reconnectAttempts");
 	resumeConsoleId_.clear();
@@ -232,9 +246,9 @@ void App::CmdCardsOffer(int64_t id, const json &args)
 	const bool playing = stream_ && stream_->Active() && stream_->Request().console.id == consoleId;
 	// (its session is on the way to it, or lets go of it: both would want it at once)
 	const bool opened = playing || (cardSession_ && cardSession_->Active());
-	OnCardThread([this, id, consoleId, opened, options = console->card] {
+	OnCardThread(true, [this, id, consoleId, opened, options = console->card, others = OtherCards(consoleId)] {
 		const std::vector<CaptureDevice> devices = ListCaptureDevices();
-		const CaptureDevice *device = FindCaptureDevice(devices, options.device, options.deviceName);
+		const CaptureDevice *device = FindCaptureDevice(devices, options.device, options.deviceName, others);
 		std::vector<CaptureFormat> formats;
 		std::vector<CaptureSoundInput> sounds;
 		bool withPictures = false;
@@ -278,6 +292,10 @@ void App::CmdCardsOffer(int64_t id, const json &args)
 							  { "sounds", std::move(inputs) }, { "ownSound", own }, { "soundWithPictures", card && offer.soundWithPictures },
 							  { "problem", problem == CaptureProblem::Gone ? json("missing") : problem == CaptureProblem::InUse ? json("inUse")
 											  : problem == CaptureProblem::Refused ? json("refused") : problem == CaptureProblem::None ? json(nullptr) : json("failed") } });
+			// (it came or went without a word from Windows: the list of consoles is told)
+			const ConsoleEntry *now = consoles_.Find(consoleId);
+			if(now && (now->status == ConsoleStatus::Ready) == (problem == CaptureProblem::Gone))
+				RefreshCards();
 		});
 	});
 }

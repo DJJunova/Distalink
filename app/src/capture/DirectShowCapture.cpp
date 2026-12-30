@@ -1170,7 +1170,8 @@ std::unique_ptr<CaptureVideo> OpenCaptureCard(const CaptureDevice &device, bool 
 		problem = second;
 		return capture;
 	}
-	problem = first == CaptureProblem::None || first == CaptureProblem::NoFormat ? second : first;
+	// (what DirectShow says is what happened to a card Media Foundation knows nothing of)
+	problem = first == CaptureProblem::None || (second != CaptureProblem::Gone && first != CaptureProblem::NoSystem) ? second : first;
 	return nullptr;
 }
 

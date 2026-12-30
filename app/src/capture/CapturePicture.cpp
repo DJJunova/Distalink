@@ -255,7 +255,12 @@ AVFrame *CapturePicture::Unpack(const uint8_t *data, size_t size, ptrdiff_t stri
 				std::memcpy(rgb_.data() + static_cast<size_t>(y) * roomy, data + y * stride, least);
 			const uint8_t *planes[4] = { rgb_.data(), nullptr, nullptr, nullptr };
 			const int strides[4] = { static_cast<int>(roomy), 0, 0, 0 };
-			if(!Scale(planes, strides, pixels == CapturePixels::Rgb24 ? AV_PIX_FMT_BGR24 : AV_PIX_FMT_BGR0, true, frame))
+			bool limited; // (its levels are 16 to 235 already, the user says: they are kept as they are)
+			{
+				std::lock_guard lock(wordMutex_);
+				limited = word_.range == CaptureColours::Range::Limited;
+			}
+			if(!Scale(planes, strides, pixels == CapturePixels::Rgb24 ? AV_PIX_FMT_BGR24 : AV_PIX_FMT_BGR0, !limited, frame))
 				av_frame_free(&frame);
 			return frame;
 		}
@@ -297,7 +302,8 @@ AVFrame *CapturePicture::Decompress(const uint8_t *data, size_t size)
 	return frame;
 }
 
-bool CapturePicture::Scale(const uint8_t *const *planes, const int *strides, int from, bool rgb, AVFrame *to)
+/// narrow: the levels, all of them so far, become 16 to 235.
+bool CapturePicture::Scale(const uint8_t *const *planes, const int *strides, int from, bool narrow, AVFrame *to)
 {
 	scaler_ = sws_getCachedContext(scaler_, to->width, to->height, static_cast<AVPixelFormat>(from), to->width, to->height, AV_PIX_FMT_NV12, SWS_BILINEAR,
 			nullptr, nullptr, nullptr);
@@ -308,7 +314,7 @@ bool CapturePicture::Scale(const uint8_t *const *planes, const int *strides, int
 	}
 	// RGB becomes what an HD picture is as a rule (BT.709, 16 to 235); anything else keeps its levels.
 	const int *table = sws_getCoefficients(SWS_CS_ITU709);
-	sws_setColorspaceDetails(scaler_, table, 1, table, rgb ? 0 : 1, 0, 1 << 16, 1 << 16);
+	sws_setColorspaceDetails(scaler_, table, 1, table, narrow ? 0 : 1, 0, 1 << 16, 1 << 16);
 	return sws_scale(scaler_, planes, strides, 0, to->height, to->data, to->linesize) == to->height;
 }
 

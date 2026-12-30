@@ -406,6 +406,7 @@ private:
 	void OnCardTick(int64_t now);
 	void RefreshCards(std::function<void()> then = {});
 	void ApplyCards();
+	std::vector<std::string> OtherCards(const std::string &consoleId);
 	bool StartCard(const ConsoleEntry &console, std::string &errorCode, std::string &errorMessage);
 	void OnCardOpened(const std::string &consoleId, const std::vector<CaptureFormat> &offered, bool soundWithPictures, const CaptureFormat &chosen);
 	bool PatchCard(int64_t id, ConsoleEntry &console, const json &patch);

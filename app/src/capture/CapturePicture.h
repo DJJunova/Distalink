@@ -60,7 +60,7 @@ private:
 	AVFrame *Unpack(const uint8_t *data, size_t size, ptrdiff_t stride);
 	AVFrame *Decompress(const uint8_t *data, size_t size);
 	/// Anything else, by the general converter (slower).
-	bool Scale(const uint8_t *const *planes, const int *strides, int from, bool rgb, AVFrame *to);
+	bool Scale(const uint8_t *const *planes, const int *strides, int from, bool narrow, AVFrame *to);
 	void Describe(AVFrame *frame, bool compressed) const;
 
 	CaptureFormat format_;

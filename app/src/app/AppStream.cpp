@@ -1068,7 +1068,11 @@ void App::CmdStreamStop(int64_t id, const json &args)
 		PushState({ "stream" });
 		return;
 	}
-	stream_->Stop(sleep);
+	// (an error that is on screen is left the same way: there is nothing to stop any more)
+	if(stream_->Phase() == StreamPhase::Error)
+		stream_->ClearError();
+	else
+		stream_->Stop(sleep);
 	Reply(id);
 }
 

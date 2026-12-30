@@ -143,7 +143,7 @@ struct CaptureSession::Card
 {
 	Card(CaptureSession *owner, uint64_t number, const StreamRequest &request)
 		: session(owner), generation(number), renderer(owner->renderer_), audio(owner->audio_), autoReconnect(request.autoReconnect),
-		  attempts(std::max(1, request.reconnectAttempts)), options(request.capture)
+		  attempts(std::max(1, request.reconnectAttempts)), others(request.otherCards), options(request.capture)
 	{
 	}
 	~Card() { CloseHandle(wake); }
@@ -154,6 +154,7 @@ struct CaptureSession::Card
 	AudioOutput *const audio;
 	const bool autoReconnect;
 	const int attempts;
+	const std::vector<std::string> others;
 
 	const HANDLE wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 	std::atomic<bool> stop{ false };
@@ -191,6 +192,12 @@ struct CaptureSession::Card
 	{
 		std::lock_guard lock(optionsMutex);
 		return options;
+	}
+	/// (held while the picture is told: of two changes, the last one stays)
+	void Colours()
+	{
+		std::lock_guard lock(optionsMutex);
+		picture.SetColours(options.range, options.matrix);
 	}
 
 	template <typename Function>
@@ -439,7 +446,7 @@ void CaptureSession::SetOptions(const CaptureOptions &options)
 		std::lock_guard lock(card_->optionsMutex);
 		card_->options = options;
 	}
-	card_->picture.SetColours(options.range, options.matrix);
+	card_->Colours();
 	if(again)
 	{
 		card_->renew = true;
@@ -616,7 +623,8 @@ void CaptureSession::EmitStats(int64_t now)
 
 	double health = 100.0 - std::min(45.0, lossPct * 4.0);
 	if(request_.fps > 0 && render.fps > 0.0 && now - streamingSinceMs_ > 3000)
-		health -= std::min(40.0, std::max(0.0, 1.0 - render.fps / request_.fps - 0.04) * 100.0);
+		// (never the whole of it: a card at 120 on a 60 Hz display is no trouble)
+		health -= std::min(30.0, std::max(0.0, 1.0 - render.fps / request_.fps - 0.04) * 100.0);
 	health = std::clamp(health, 0.0, 100.0);
 	const char *label = health >= 85.0 ? "excellent" : health >= 65.0 ? "good" : health >= 40.0 ? "unstable" : "poor";
 
@@ -659,13 +667,14 @@ void CaptureSession::Run(const std::shared_ptr<Card> &card)
 	bool everLive = false;
 	bool older = false;
 	int attempt = 0;
+	std::vector<std::string> refused;
 	CaptureProblem problem = CaptureProblem::None;
 	while(!card->stop.load())
 	{
 		card->renew = false;
 		card->lost = CaptureProblem::None;
 		Held held;
-		problem = Hold(card, older, held);
+		problem = Hold(card, older, refused, held);
 		everLive = everLive || held.live;
 		if(held.steady)
 			attempt = 0;
@@ -679,6 +688,13 @@ void CaptureSession::Run(const std::shared_ptr<Card> &card)
 			if(problem == CaptureProblem::InUse && SteadyMs() - began < kLetGoMs)
 			{
 				WaitAwhile(card->wake, 700);
+				continue;
+			}
+			// (nobody lets go of it. Or nobody has it: Windows answers the same when the USB port has
+			// no room for so much, and the next format may pass)
+			if(problem == CaptureProblem::InUse && !held.format.empty() && card->Options().format.empty() && refused.size() + 1 < kFormatsTried)
+			{
+				refused.push_back(held.format);
 				continue;
 			}
 			// (Media Foundation opened it and got nothing out of it: the other way may. Not for a USB
@@ -712,13 +728,13 @@ void CaptureSession::Run(const std::shared_ptr<Card> &card)
 
 /// From the opening of the card to its closing. None: it was asked to let go of it.
 /// older: DirectShow was the way that worked, or is the one to try.
-CaptureProblem CaptureSession::Hold(const std::shared_ptr<Card> &card, bool &older, Held &held)
+CaptureProblem CaptureSession::Hold(const std::shared_ptr<Card> &card, bool &older, const std::vector<std::string> &refused, Held &held)
 {
 	bool &live = held.live;
 	const uint64_t generation = card->generation;
 	const CaptureOptions options = card->Options();
 	const std::vector<CaptureDevice> devices = ListCaptureDevices();
-	const CaptureDevice *device = FindCaptureDevice(devices, options.device, options.deviceName);
+	const CaptureDevice *device = FindCaptureDevice(devices, options.device, options.deviceName, card->others);
 	if(!device)
 		return CaptureProblem::Gone;
 
@@ -728,7 +744,7 @@ CaptureProblem CaptureSession::Hold(const std::shared_ptr<Card> &card, bool &old
 		return problem;
 	older = older || (!device->path.empty() && std::string_view(video->Way()) == "DirectShow");
 	const std::vector<CaptureFormat> offered = OfferedCaptureFormats(video->Formats());
-	card->picture.SetColours(options.range, options.matrix);
+	card->Colours(); // (perhaps changed while the card was being opened)
 
 	// The sound: the input of Windows that is part of the card, or what the card gives with its
 	// pictures. (Not by itself for a webcam: that would be its microphone, played back in the room.)
@@ -769,11 +785,13 @@ CaptureProblem CaptureSession::Hold(const std::shared_ptr<Card> &card, bool &old
 	// The format the user chose; left to the application, the best one, then the next when the card
 	// refuses it (a driver can list what its USB port or its chip cannot do).
 	std::vector<CaptureFormat> left = video->Formats();
+	std::erase_if(left, [&](const CaptureFormat &one) { return std::find(refused.begin(), refused.end(), one.Id()) != refused.end(); });
 	for(size_t tried = 1;; tried++)
 	{
 		const std::optional<CaptureFormat> format = ChooseCaptureFormat(left, options.format);
 		if(!format)
-			return CaptureProblem::NoFormat;
+			return refused.empty() ? CaptureProblem::NoFormat : CaptureProblem::InUse;
+		held.format = format->Id();
 		LogInfo("capture", "Taking {}", format->Id());
 		card->Post([generation, offered, with = video->HasSound(), chosen = *format](CaptureSession &self) { self.OnOpened(generation, offered, with, chosen); });
 		problem = video->Start(*format, together, taker);

@@ -100,6 +100,7 @@ struct StreamRequest
 	// A capture card of this PC: whatever is plugged into it (see CaptureSession).
 	bool isCapture = false;
 	CaptureOptions capture;
+	std::vector<std::string> otherCards; // (those the user added besides this one)
 };
 
 /// What the interface shows about the stream (see StreamState in contract.d.ts).

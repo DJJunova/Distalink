@@ -81,8 +81,10 @@ private:
 	{
 		bool live = false;   // a picture came
 		bool steady = false; // and they kept coming
+		std::string format;  // what was asked of the card
 	};
-	CaptureProblem Hold(const std::shared_ptr<Card> &card, bool &older, Held &held);
+	/// refused: formats the card gave nothing in (when it is left to choose).
+	CaptureProblem Hold(const std::shared_ptr<Card> &card, bool &older, const std::vector<std::string> &refused, Held &held);
 
 	Renderer *renderer_;
 	AudioOutput *audio_;

@@ -39,6 +39,7 @@ extern "C" {
 #include <cstdio>
 #include <deque>
 #include <format>
+#include <tuple>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -206,6 +207,19 @@ void CheckRgb()
 		Check(frame != nullptr, "no picture from RGB");
 		CheckBars(frame, CapturePixelsName(pixels), 0.02);
 		Check(Sample(frame, w - 8, 2).y > 200 && Sample(frame, w - 8, h - 3).y < 30, "an RGB picture is upside down");
+		// Its levels: all of them become 16 to 235, unless the user says that it is what they are.
+		for(const auto &[word, black, white] : { std::tuple{ "auto", 30, 218 }, std::tuple{ "limited", 16, 235 }, std::tuple{ "full", 30, 218 } })
+		{
+			std::vector<uint8_t> greys(static_cast<size_t>(w) * h * each, 16);
+			std::fill(greys.begin() + static_cast<std::ptrdiff_t>(greys.size() / 2), greys.end(), static_cast<uint8_t>(235));
+			CapturePicture levels;
+			Check(levels.Open({ w, h, 60, 1, pixels }, {}), "RGB is refused");
+			levels.SetColours(word, "auto");
+			AVFrame *seen = levels.Convert(greys.data(), greys.size(), w * each);
+			Check(seen && std::abs(Sample(seen, 8, 2).y - black) <= 2 && std::abs(Sample(seen, 8, h - 3).y - white) <= 2 && seen->color_range == AVCOL_RANGE_MPEG,
+					std::format("the levels of an RGB picture ({}): {} and {}", word, seen ? Sample(seen, 8, 2).y : -1, seen ? Sample(seen, 8, h - 3).y : -1));
+			av_frame_free(&seen);
+		}
 		av_frame_free(&frame);
 	}
 }
