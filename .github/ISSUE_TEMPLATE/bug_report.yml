@@ -6,12 +6,12 @@ body:
     attributes:
       value: |
         Thanks for the report! You can write in English or French.
-        **Never attach `consoles.json`, `psn.json` or `xbox.json`**: they hold your pairing keys and your PlayStation Network and Microsoft sign-ins.
+        **Never attach `consoles.json`, `psn.json`, `xbox.json` or `games.json`**: they hold your pairing keys and your PlayStation Network and Microsoft sign-ins.
   - type: input
     id: version
     attributes:
       label: Distalink version
-      description: Shown in About.
+      description: Shown in Settings > Application.
       placeholder: "1.0.0"
     validations:
       required: true
@@ -19,18 +19,30 @@ body:
     id: nvidia-module
     attributes:
       label: Technologies of NVIDIA, AMD and Intel (DLSS, RTX Video, FSR, XeSS)
-      description: Components of the installer. "Settings > Picture" says when a copy lacks them.
+      description: Components of the installer. "Settings > Picture" says when a copy lacks them. If the problem is with DLSS 5 or NVIDIA VFG, say so below.
       options:
         - All installed
         - Some or none installed
         - I do not know
     validations:
       required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: What you play
+      options:
+        - PlayStation 5
+        - PlayStation 4
+        - Xbox (One, Series X|S)
+        - A console through a capture card
+        - The problem is not about a console
+    validations:
+      required: true
   - type: input
     id: system
     attributes:
-      label: Windows, graphics card, console
-      placeholder: "Windows 11 24H2, RTX 4070, PS5 or Xbox Series X (Ethernet)"
+      label: Windows, graphics card, and how the console is linked
+      placeholder: "Windows 11 24H2, RTX 4070, Ethernet (or Wi-Fi, or the model of the capture card)"
     validations:
       required: true
   - type: textarea
@@ -51,5 +63,5 @@ body:
     attributes:
       label: Log
       description: |
-        Attach `%LOCALAPPDATA%\Distalink\logs\distalink.log` (About > Log folder). With "Remove sensitive information from the log" on (the default), addresses and identifiers are already replaced.
+        Attach `%LOCALAPPDATA%\Distalink\logs\distalink.log` (Settings > Application > Log and hardware > Log folder). With "Remove sensitive information from the log" on (the default), addresses and identifiers are already replaced.
       placeholder: Drag the file here.

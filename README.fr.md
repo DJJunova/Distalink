@@ -1,54 +1,67 @@
-# Distalink
+<p align="center">
+  <img src="docs/images/logo.png" width="104" alt="Distalink">
+</p>
 
-**[English](README.md)** · **[Télécharger la dernière version](https://github.com/DJJunova/Distalink/releases/latest)**
+<h1 align="center">Distalink</h1>
 
-Application Windows pour jouer à distance sur une PS5, une PS4 ou une Xbox (One, Series X|S), dans l'esprit de chiaki et de PXPlay : découverte et réveil des consoles, flux vidéo et audio, manette DualSense, et mise à l'échelle 4K par RTX Video Super Resolution, DLSS, FSR ou XeSS. Une PlayStation passe par le réseau local avec le protocole de chiaki-ng ; une Xbox, chez toi comme ailleurs, par les serveurs de Microsoft ; toute autre console, par une carte de capture.
+<p align="center">
+  <b>Joue à ta PS5, ta PS4 ou ta Xbox sur ton PC Windows, en 4K.</b><br>
+  Un client de lecture à distance libre et gratuit : décodage par la carte graphique, RTX Video Super Resolution, DLSS 5, DLSS 4.5, FSR et XeSS, génération d'images, et une interface qui s'utilise à la manette.
+</p>
 
-![L'accueil de Distalink : la dernière image du jeu, et un bouton pour y retourner](docs/images/home.jpg)
+<p align="center">
+  <a href="https://github.com/DJJunova/Distalink/releases/latest"><img alt="Dernière version" src="https://img.shields.io/github/v/release/DJJunova/Distalink?label=version&color=4b3fe4"></a>
+  <a href="https://github.com/DJJunova/Distalink/releases"><img alt="Téléchargements" src="https://img.shields.io/github/downloads/DJJunova/Distalink/total?label=t%C3%A9l%C3%A9chargements&color=4b3fe4"></a>
+  <a href="LICENSE"><img alt="Licence : AGPL-3.0" src="https://img.shields.io/github/license/DJJunova/Distalink?label=licence&color=4b3fe4"></a>
+  <img alt="Windows 10 et 11, 64 bits" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-4b3fe4">
+  <a href="https://github.com/DJJunova/Distalink/stargazers"><img alt="Étoiles" src="https://img.shields.io/github/stars/DJJunova/Distalink?label=%C3%A9toiles&style=flat&color=4b3fe4"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/DJJunova/Distalink/releases/latest"><b>Télécharger</b></a> ·
+  <a href="#ce-que-fait-distalink">Fonctions</a> ·
+  <a href="#en-images">En images</a> ·
+  <a href="#utilisation">Utilisation</a> ·
+  <a href="#compiler">Compiler</a> ·
+  <a href="README.md">English</a>
+</p>
+
+![L'accueil de Distalink : la dernière image du jeu, et un bouton pour y retourner](docs/images/fr/home.jpg)
+
+Distalink affiche ta PlayStation 5, ta PlayStation 4 ou ta Xbox (One, Series X|S) sur un PC Windows : une PlayStation par ton réseau local, avec le protocole de lecture à distance de [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) ; une Xbox, chez toi comme ailleurs, par les serveurs de Microsoft, en WebRTC. Il joue aussi ce qui arrive dans une carte de capture du PC. Il est fait pour les grands écrans à haute fréquence : l'image est décodée par la carte graphique, agrandie en 4K par la meilleure méthode que ton PC propose, et affichée avec le moins de retard possible.
 
 Distalink n'est affilié ni à Sony Interactive Entertainment ni à Microsoft, ni approuvé par eux. « PlayStation », « PS5 », « PS4 » et « DualSense » sont des marques de Sony Interactive Entertainment ; « Xbox » est une marque de Microsoft.
 
-Distalink s’appelait PSRemote jusqu’à la version 0.2. La mise à jour depuis PSRemote garde tes réglages, tes consoles appairées et ta connexion PlayStation Network.
+Distalink s'appelait PSRemote jusqu'à la version 0.2. La mise à jour depuis PSRemote garde tes réglages, tes consoles appairées et ta connexion PlayStation Network.
 
-## État du projet
+## Ce que fait Distalink
 
-Version 1.0.
+- **Trouve et réveille ta PlayStation** sur le réseau local, ou l'ajoute par son adresse. Jouer hors de chez toi par le PSN est là aussi, mais PlayStation Network a refusé certaines sessions (erreur HTTP 403 de sa connexion de notifications), pour une raison pas encore trouvée ; l'application dit quelle étape a échoué.
+- **La Xbox aussi** (One, Series X|S), chez toi comme ailleurs, par les serveurs de Microsoft : tu te connectes avec un code sur microsoft.com/link, tes consoles sont listées et réveillées d'ici, et l'image (H.264, 1080p ou 720p à 60 i/s) passe par le même agrandissement et la même génération d'images que celle d'une PS5, avec le son, la manette et les vibrations. Vérifié de bout en bout contre une Xbox simulée.
+- **Cartes de capture** : une console branchée à une carte de capture du PC s'affiche ici avec son son, jusqu'en 4K native à 60 i/s, 1080p à 120 i/s ou HDR selon la carte. Les cartes USB passent par Media Foundation, les cartes internes et les anciennes par DirectShow. L'image suit ensuite le même chemin que celle d'un flux : agrandissement, génération d'images, HUD, Vigie, captures d'écran.
+- **Jusqu'à 1080p à 60 images par seconde**, H.264 ou HEVC, HDR 10 bits compris, débit jusqu'à 100 Mb/s, décodage par la carte graphique (D3D11VA), avec une réception renforcée pour les hauts débits.
+- **Agrandissement en 4K**, dans un seul sélecteur : RTX Video Super Resolution (piloté par Distalink sur quatre niveaux, ou par le pilote), **DLSS 4.5 / 4**, **AMD FSR** (FSR 4 sur les Radeon qui l'ont, FSR 3.1 ailleurs), **Intel XeSS**, Lanczos, bicubique. DLSS, FSR et XeSS sont faits pour les jeux : sur un flux vidéo, Distalink agrandit d'abord l'image, puis la leur confie pour la stabiliser d'une image à l'autre (mesures dans [À propos de la 4K](#à-propos-de-la-4k)).
+- **DLSS 5** sur les GeForce RTX série 50 : le réseau de NVIDIA refait la lumière, les ombres et les matières de l'image de ton jeu avant l'agrandissement, avec une intensité et trois styles au choix. Sa bibliothèque vient toute seule de chez NVIDIA.
+- **Génération d'images**, de x2 jusqu'à une nouvelle image à chaque rafraîchissement de ton écran, calculée par Distalink sur la carte graphique à partir du mouvement du flux : chaque rafraîchissement reçoit l'image de son instant précis. Un jeu à 30 ou irrégulier est reconnu. NVIDIA Video Frame Generation peut servir de moteur sur les GeForce RTX série 40 et plus récentes (voir [Génération d'images](#génération-dimages)).
+- **Vigie** : une file d'attente, un chargement, un téléchargement ? Fais autre chose sur ton PC, Windows te prévient quand la manette vibre, quand l'écran change ou quand le son reprend (voir [La vigie](#la-vigie)).
+- **Flux 10 bits sans HDR** : l'image HDR10 d'une PS5 ramenée en SDR avec le blanc de la console, sans marches dans les dégradés (voir [10 bits et HDR](#10-bits-et-hdr)). **Sortie HDR10** pour un flux HDR, **RTX Video HDR** pour un flux SDR.
+- **Manettes, clavier et souris** : DualSense (pavé tactile, gyroscope, vibrations, gâchettes adaptatives), DualShock 4 et les autres, touches et boutons réaffectables, raccourcis à la manette. Sans manette qui vibre, les **vibrations du jeu se dessinent à l'écran** ; et la souris peut viser **par le gyroscope** (expérimental) dans les jeux PlayStation qui l'acceptent.
+- **Un mouvement régulier** : chaque image est affichée au rafraîchissement choisi pour elle, même sur un réseau irrégulier (voir [Un rythme régulier à l'écran](#un-rythme-régulier-à-lécran)).
+- **Peu de retard** : fils prioritaires, images retenues seulement le temps que demande le mouvement, **NVIDIA Reflex** au choix (0,5 à 1,4 ms de moins jusqu'à l'écran), un HUD avec la latence, le temps mesuré entre l'arrivée d'une image et son affichage, le débit et les pertes, et un diagnostic du réseau.
+- **L'image à ton goût** : des styles prêts à l'emploi, ombres, hautes lumières, vibrance, clarté, grain, tables de couleurs `.cube`, nettoyage de la compression ; et quatre **réglages express** qui changent l'image et son mouvement d'un coup.
+- **Une interface qui s'ouvre sur ton jeu**, en français et en anglais : la dernière image de chaque console remplit l'accueil, avec **tes derniers jeux joués** et leur image officielle. Les réglages de l'image se voient sur cette même image, et tout se fait aussi **à la manette**, menu en jeu compris (voir [L'interface](#linterface)).
+- **Mises à jour automatiques** depuis les versions publiées ici, vérifiées par leur empreinte SHA-256, jamais pendant un flux ; et les **patch notes dans l'application**.
+- **À venir** : enregistrement vidéo, rediffusion, micro, haptique DualSense native, réduction dans la zone de notification. Rien dans l'interface ne les propose tant qu'ils n'existent pas.
 
-| Fonction | État |
-| --- | --- |
-| Découverte des consoles sur le réseau local, ajout par adresse | fait, vérifié avec une console simulée et avec une vraie PS5 présente sur le réseau (non appairée) |
-| Connexion au compte PlayStation Network (page de Sony), appairage, réveil | fait, utilisé avec une vraie PS5 (réveil depuis le mode repos compris) |
-| Session : sonde, réveil, tentatives, reconnexion automatique, chien de garde | Cas d’échec testés. Flux HEVC 1080p reçu et décodé depuis une PS5 appairée sur le réseau local. |
-| Réglages du flux dans l'interface : résolution, images par seconde, codec, débit jusqu'à 100 Mb/s, robustesse, décodeur ; profils fournis modifiables | fait ; le débit est une demande : une PS5 à qui l'on demande 30 Mb/s en envoie en moyenne 10 à 13 |
-| Réception renforcée pour les hauts débits (tampon réseau, très grandes images) | fait, vérifié par un programme de contrôle (`scripts\build-core.ps1 -Check`) |
-| Décodage H.264 / HEVC / HEVC 10 bits sur la carte graphique, repli processeur | fait, vérifié sur flux de test jusqu'à 110 Mb/s |
-| Mise à l'échelle : RTX Video Super Resolution (SDK), super résolution du pilote, Lanczos, bicubique… | fait, vérifié (1080p → 4K à 60 i/s) |
-| Technologies de NVIDIA (DLSS, RTX VSR piloté par l'application, RTX Video HDR), d'AMD (FSR) et d'Intel (XeSS) dans des modules à part (dossiers `nvidia` et `upscalers`), chargés par Distalink quand ils sont là ; un seul installeur, où chacune est un composant | fait, vérifié : chaque fonction passe par son module, et sans lui l'application le signale dans « Réglages > Image » ; installeur essayé avec chaque choix de composants (`scripts\test-installer.ps1`) |
-| DLSS 4.5 (modèles M et L) et DLSS 4 (modèle K), AMD FSR (FSR 4 sur les Radeon qui l'ont, FSR 3.1 ailleurs), Intel XeSS, au choix dans un sélecteur : l'image est agrandie d'abord (RTX VSR, sinon Lanczos), puis la technologie la stabilise d'une image à l'autre, avec le mouvement estimé par l'application, et reste tenue à l'image du moment | fait, mesuré avec DLSS 4.5, FSR 3.1.6 et XeSS 2.0.2 sur une scène d'essai dont chaque image exacte est connue (voir « À propos de la 4K ») |
-| DLSS 5 (GeForce RTX série 50) sur l'image reçue, avant l'agrandissement : intensité, trois styles ; sa bibliothèque vient toute seule de chez NVIDIA | fait, vérifié sur flux de test : 8 et 10 bits, 360p à 1440p, avec et sans génération d'images ; quand il ne peut pas tourner, l'agrandissement continue sans lui et l'application le dit |
-| Génération d'images, de x2 jusqu'à une nouvelle image à chaque rafraîchissement de l'écran : images calculées par l'application à partir du mouvement | son principe a été refait en 0.8 (chaque rafraîchissement reçoit l'image de son instant précis) ; mesurée sur l'écran lui-même, et sur une scène d'essai façon jeu dont chaque instant est connu exactement (voir « Génération d'images ») |
-| Génération d'images calée sur le jeu : un jeu à 30 (ou 20) images par seconde dans un flux à 60 est reconnu, un jeu irrégulier (45, 50) aussi, et le mouvement est calculé d'une vraie image du jeu à la suivante | fait ; cadence d'un jeu à 30 images par seconde reconnue sur une vraie PS5 (copies strictement identiques) |
-| NVIDIA Video Frame Generation comme moteur de la génération d'images (au choix, GeForce RTX série 40 et plus récentes) ; ses fichiers viennent du serveur de NVIDIA, à ta demande | fait en 0.8 : téléchargement, vérification et suppression essayés |
-| Rythme régulier à l'écran : chaque image est remise pour un rafraîchissement de l'écran choisi d'après le rythme du flux, au lieu de partir à l'un ou au suivant selon sa chance | fait en 0.7.1, étendu en 0.8 aux flux irréguliers et activé par défaut ; mesuré sur l'écran lui-même avec chaque agrandissement (voir « Un rythme régulier à l'écran ») |
-| NVIDIA Reflex (au choix, cartes NVIDIA) : la carte graphique gardée à sa fréquence maximale tant que le flux est affiché, et le mode faible latence du pilote | fait en 0.7.3 ; mesuré sur l'écran lui-même avec chaque agrandissement : 0,5 à 1,4 ms de moins (voir « NVIDIA Reflex ») |
-| Vigie : pendant que tu fais autre chose, une alerte Windows quand la manette vibre, quand l'écran change ou quand le son reprend | fait ; vibration et son vérifiés contre une Xbox simulée, écran sur une séquence de test (fenêtre réduite comprise) |
-| Vibrations à l'écran : la vibration demandée par le jeu dessinée en halo sur les bords de l'image, pour jouer au clavier ou avec une manette sans moteurs | fait, vérifié avec une vibration simulée |
-| Visée à la souris par le gyroscope (expérimental) : la souris envoyée comme le mouvement de la manette | fait, l'angle transmis est vérifié par un programme de contrôle |
-| Interface : la dernière image du jeu en accueil, réglages de l'image vus sur elle, tout à la manette comme au clavier et à la souris ; quatre réglages express | fait, vérifié dans le programme avec une manette virtuelle ; mémoire et temps mesurés (voir [L'interface](#linterface)) |
-| Réglages d'image : styles prêts à l'emploi, netteté, zoom, luminosité, contraste, saturation, gamma, teinte, température de couleur, ombres, hautes lumières, vibrance, clarté, grain, tables de couleurs `.cube`, lissage des dégradés, nettoyage de la compression | fait, vérifié sur flux de test |
-| Image en 10 bits par couleur de la conversion à l'écran (au choix), sortie HDR10 pour un flux HDR, RTX Video HDR pour un flux SDR | fait ; les valeurs envoyées à l'écran sont vérifiées sur une mire |
-| Flux 10 bits sans HDR : l'image HDR10 de la PS5 ramenée exactement en SDR, ses reflets plus clairs que le blanc adoucis | fait en 0.7.2 ; ce qu'envoie une PS5 pour chaque demande et le niveau de son blanc SDR mesurés sur une vraie PS5, conversion vérifiée sur ses propres images (voir « 10 bits et HDR ») |
-| Derniers jeux joués sur l'accueil, avec leur image officielle (comptes PlayStation et Xbox) | fait, vérifié dans le programme avec de faux services (`tools\mock_games.py`) : liaison, liste, images, redémarrage sans réseau, session refusée |
-| Manettes (DualSense : gâchettes adaptatives, pavé tactile, gyroscope, vibration), clavier, souris | Appuis brefs, relâchements et rebranchement vérifiés avec une manette virtuelle. Navigation à la croix directionnelle vérifiée sur l’accueil d’une PS5 en streaming. Les effets DualSense en jeu restent à vérifier. |
-| Touches du clavier et boutons de la manette réaffectables, raccourcis à la manette, glissements tactiles avec les flèches | fait |
-| Captures d'écran, profils, raccourcis | fait |
-| Xbox (One, Series X et S) : connexion au compte Microsoft avec un code (microsoft.com/link), liste et réveil des consoles par Xbox Live, lecture à distance en WebRTC (H.264 1080p ou 720p à 60 i/s, son Opus, manette et vibrations, clavier de la console), image passée par la même chaîne que la PS5 (RTX VSR, DLSS, génération d'images, HUD, captures) | fait, vérifié de bout en bout contre une Xbox simulée (`tests/xbox_fake_console.cpp` : session, connexion chiffrée, 60 i/s affichées en 4K, paquets perdus redemandés et récupérés, bouton et vibration) |
-| Cartes de capture (USB par Media Foundation, internes et anciennes par DirectShow) : image jusqu'en 4K à 60 i/s, 1080p à 120 i/s ou HDR selon la carte, son, choix automatique du format, reprise après un débranchement ou une coupure, même chaîne d'image que la PS5 | fait, vérifié dans le programme avec une fausse carte que Windows liste comme une vraie (`tests/fake_card.cpp`) : 4K à 60 i/s sans image perdue, 1080p à 120 i/s, tous les formats de pixels, carte occupée, débranchée, muette ; et par Media Foundation avec une fausse source (`tests/capture_check.cpp`) |
-| Mises à jour automatiques depuis les versions publiées sur GitHub, bouton « Rechercher les mises à jour » | fait ; recherche, téléchargement et vérification SHA-256 essayés contre la version 0.3.0 publiée, **l'installation silencieuse elle-même sera vue à la première mise à jour réelle** |
-| Diagnostic réseau (latence, gigue et pertes par ping, vérification que la Lecture à distance répond) | fait, vérifié face à une vraie PS5 : 2,8 ms mesurés en Ethernet |
-| Flux sans image ou sans son, action à la mise en veille du PC, consoles masquées, mode diffusion, journal nettoyé | fait |
-| Jeu hors domicile par PSN (profil à part, aide pour les réseaux mobiles) | écrit ; PlayStation Network a refusé certaines sessions (erreur HTTP 403 de sa connexion de notifications), cause pas encore trouvée. Depuis la 0.6.1, l’application dit quelle étape a échoué au lieu d’« erreur réseau » |
-| Enregistrement vidéo, rediffusion, micro, haptique DualSense natif, réduction dans la zone de notification | à venir : rien dans l'interface ne les propose tant qu'ils n'existent pas |
+## En images
+
+| Pendant le jeu | Image | DLSS 5 |
+| --- | --- | --- |
+| ![Le menu par-dessus le jeu](docs/images/fr/game.jpg) | ![Les réglages de l'image, vus sur la dernière image du jeu](docs/images/fr/picture.jpg) | ![DLSS 5 : son intensité et ses styles](docs/images/fr/dlss5.jpg) |
+| **Fluidité** | **Carte de capture** | **Commandes** |
+| ![Génération d'images et régularité du mouvement](docs/images/fr/smoothness.jpg) | ![Une console jouée par une carte de capture, et les réglages de la carte](docs/images/fr/card.jpg) | ![Les commandes](docs/images/fr/controls.jpg) |
+
+Prises dans le programme lui-même ; les consoles et les jeux sont inventés.
 
 ## Utilisation
 
@@ -87,7 +100,7 @@ Distalink suit ce que les projets publics Greenlight, xbox-xcloud-player et xal-
 
 ### Carte de capture
 
-Une carte de capture amène dans Distalink l'image HDMI de n'importe quelle console (PS5, Switch, console rétro) : la vraie image, en 4K si la carte sait la transmettre au PC, sans la limite de 1080p de la lecture à distance.
+Une carte de capture amène dans Distalink l'image HDMI de la console qui y est branchée : la vraie image, en 4K si la carte sait la transmettre au PC, sans la limite de 1080p de la lecture à distance.
 
 1. Branche la sortie HDMI de la console à l'entrée (IN) de la carte, et la carte au PC. Sur une PS5, désactive **Paramètres > Système > HDMI > Activer HDCP** : sinon l'image est noire.
 2. Dans Distalink, **Ajouter une console** : la carte est dans la liste, clique sur **Ajouter**. Si elle n'y est pas, « Ma carte n'est pas dans la liste » montre toutes les sources vidéo de Windows, webcams comprises. Lister n'allume aucune caméra.

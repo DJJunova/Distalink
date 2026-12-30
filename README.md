@@ -5,8 +5,8 @@
 <h1 align="center">Distalink</h1>
 
 <p align="center">
-  <b>Play your PS5, PS4 or Xbox on your Windows PC, enlarged to 4K.</b><br>
-  A free and open-source remote play client with GPU decoding, RTX Video Super Resolution, DLSS, FSR and XeSS, frame generation and a modern interface.
+  <b>Play your PS5, PS4 or Xbox on your Windows PC, in 4K.</b><br>
+  A free and open-source remote play client with GPU decoding, RTX Video Super Resolution, DLSS 5, DLSS 4.5, FSR and XeSS, frame generation, and an interface you can use with your controller.
 </p>
 
 <p align="center">
@@ -28,7 +28,7 @@
 
 ![The Distalink home screen: the last picture of the game, and one button to be back in it](docs/images/home.jpg)
 
-Distalink streams your PlayStation 5, PlayStation 4 or Xbox (One, Series X|S) to a Windows PC: a PlayStation over your local network with the Remote Play protocol of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng), an Xbox at home or away through Microsoft's servers, over WebRTC. Any other console, or these in their native picture, comes in by HDMI through a capture card. It is built for large, high-refresh-rate displays: the picture is decoded on the graphics card, enlarged to 4K with the best method your PC offers, and shown with as little delay as possible.
+Distalink streams your PlayStation 5, PlayStation 4 or Xbox (One, Series X|S) to a Windows PC: a PlayStation over your local network with the Remote Play protocol of [chiaki-ng](https://github.com/chiaki-ng/chiaki-ng), an Xbox at home or away through Microsoft's servers, over WebRTC. It also plays what comes into a capture card of the PC. It is built for large, high-refresh-rate displays: the picture is decoded on the graphics card, enlarged to 4K with the best method your PC offers, and shown with as little delay as possible.
 
 Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps your settings, paired consoles and PlayStation Network sign-in.
 
@@ -36,9 +36,10 @@ Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps yo
 
 - **Finds and wakes your PlayStation** on the local network, or adds it by address; playing away from home through PSN is in too, but PlayStation Network has refused some sessions (HTTP 403 on its notification connection), for a reason not found yet.
 - **Xbox too** (One, Series X|S), at home or away, through Microsoft's servers: sign in with a code on microsoft.com/link, your consoles are listed and woken from here, the picture (H.264, 1080p or 720p at 60 fps) goes through the same 4K upscaling and frame generation as a PS5's, with sound, controller and rumble. Checked end to end against a pretend console.
-- **Capture cards**: whatever is plugged into one (PS5, Switch, a retro console, a camera's HDMI output) is shown with its sound, up to native 4K at 60 fps, 1080p at 120 fps or HDR, depending on the card. USB cards and adapters go through Media Foundation, internal and older ones through DirectShow. The picture then takes the same way as a stream's: upscaling, frame generation, HUD, lookout, screenshots. Measured with a pretend 4K60 card on an RTX 5080 PC: 0.5 ms to read a picture, about 6 ms from its arrival to the display at 240 Hz, none lost.
+- **Capture cards**: a console plugged into a capture card of the PC is shown here with its sound, up to native 4K at 60 fps, 1080p at 120 fps or HDR, depending on the card. USB cards and adapters go through Media Foundation, internal and older ones through DirectShow. The picture then takes the same way as a stream's: upscaling, frame generation, HUD, lookout, screenshots. Measured with a pretend 4K60 card on an RTX 5080 PC: 0.5 ms to read a picture, about 6 ms from its arrival to the display at 240 Hz, none lost.
 - **Up to 1080p at 60 frames per second**, H.264 or HEVC, HDR 10-bit included, bitrate up to 100 Mb/s, decoded on the GPU (D3D11VA), with a receive path hardened for high bitrates.
-- **4K upscaling**, one selector: RTX Video Super Resolution (driven by Distalink with four quality levels, or by the driver), **DLSS 4.5 / 4**, **AMD FSR** (FSR 4 on the Radeon cards that have it, FSR 3.1 elsewhere), **Intel XeSS**, Lanczos, bicubic, and **DLSS 5** on the GeForce RTX 50 series (see [below](#dlss-5)). DLSS, FSR and XeSS are made for games; on a video stream Distalink enlarges the picture first, then hands it to them to steady it from one picture to the next (see [About 4K](#about-4k) for what that measures).
+- **4K upscaling**, one selector: RTX Video Super Resolution (driven by Distalink with four quality levels, or by the driver), **DLSS 4.5 / 4**, **AMD FSR** (FSR 4 on the Radeon cards that have it, FSR 3.1 elsewhere), **Intel XeSS**, Lanczos, bicubic. DLSS, FSR and XeSS are made for games; on a video stream Distalink enlarges the picture first, then hands it to them to steady it from one picture to the next (see [About 4K](#about-4k) for what that measures).
+- **DLSS 5** on the GeForce RTX 50 series: NVIDIA's network draws the light, the shadows and the materials of your game's picture again before it is enlarged, with a strength and three styles to choose from. Its library comes from NVIDIA by itself (see [DLSS 5](#dlss-5)).
 - **Frame generation**, from x2 up to a new picture at every refresh of your display, computed by Distalink on the GPU from the stream's motion. Rebuilt in 0.8 the other way round: every refresh has its own instant of the game, and the picture of that instant is made for it. The motion is just as even with a game at 60, at 30 or irregular, with late or lost pictures, and on a 144 or 165 Hz display. Part of the usual delay is spared by carrying the motion of the last picture on for a few milliseconds; you choose how far (see [Frame generation](#frame-generation)). On GeForce RTX 40 series cards and later, NVIDIA Video Frame Generation can be the engine.
 - **Lookout**: stuck in a queue, on a loading screen or waiting for a download? Set the lookout from the quick menu and do something else on your PC: Windows notifies you when the controller rumbles, when the screen changes or when sound comes back.
 - **10-bit streams without HDR**: a PS5 only sends 10 bits inside its HDR10 picture (measured on a PS5 for every request), so Distalink asks for that picture and brings it back to SDR with the console's own SDR white (247 nits, measured): identical as long as nothing is brighter than white; when something is (HDR games, some artwork), it is softened rather than clipped, and the tones near white a little with it to make room. On a PS5's home screen received both ways, a dark gradient of the background has 39 levels instead of 12.
@@ -53,9 +54,13 @@ Distalink was called PSRemote up to version 0.2. Updating from PSRemote keeps yo
 
 ## Screenshots
 
-| In the game | Picture settings | Controls |
+| In the game | Picture | DLSS 5 |
 | --- | --- | --- |
-| ![The menu over the game](docs/images/game.jpg) | ![The settings of the picture, seen on the last picture of the game](docs/images/picture.jpg) | ![The controls](docs/images/controls.jpg) |
+| ![The menu over the game](docs/images/game.jpg) | ![The settings of the picture, seen on the last picture of the game](docs/images/picture.jpg) | ![DLSS 5: its strength and its styles](docs/images/dlss5.jpg) |
+| **Smoothness** | **Capture card** | **Controls** |
+| ![Frame generation and evenness of motion](docs/images/smoothness.jpg) | ![A console played through a capture card, and the settings of the card](docs/images/card.jpg) | ![The controls](docs/images/controls.jpg) |
+
+Taken in the program itself; the consoles and the games are invented.
 
 ## Install
 
@@ -73,7 +78,7 @@ Download **`Distalink-…-Setup.exe`** from the [latest release](https://github.
 2. In Distalink, **Add a console > Link my Microsoft account** shows a code to enter on microsoft.com/link. The sign-in happens on Microsoft's own page: Distalink never sees your password.
 3. Your consoles appear in the list, with their state: click **Play**, or **Wake and play** for one in Sleep mode. Away from home, if the connection fails, forward ports 9002 and 3074 to the console on your router.
 
-**Any console, through a capture card**
+**With a capture card**
 
 1. Plug the console's HDMI output into the card's input, and the card into the PC. On a PS5, turn off **Settings > System > HDMI > Enable HDCP**: the picture is black otherwise.
 2. In Distalink, **Add a console**: the card is listed, click **Add**. Close the programs that use it (OBS, the maker's application): a card serves one at a time.
@@ -81,7 +86,7 @@ Download **`Distalink-…-Setup.exe`** from the [latest release](https://github.
 
 Later versions install themselves (see **Settings > Application**), with the components you chose.
 
-Requirements: 64-bit Windows 10 (1809 or later) or Windows 11, the Microsoft Edge WebView2 component (part of Windows 11), and a PS5 or PS4 with Remote Play enabled, or an Xbox One or Series X|S with remote features enabled and its Microsoft account, or any console with an HDMI output and a capture card. A graphics card that decodes HEVC is recommended; RTX Video Super Resolution and DLSS need an NVIDIA RTX card, FSR and XeSS a graphics card with Direct3D 12 (any make).
+Requirements: 64-bit Windows 10 (1809 or later) or Windows 11, the Microsoft Edge WebView2 component (part of Windows 11), and a PS5 or PS4 with Remote Play enabled, or an Xbox One or Series X|S with remote features enabled and its Microsoft account, or a console plugged into a capture card. A graphics card that decodes HEVC is recommended; RTX Video Super Resolution and DLSS need an NVIDIA RTX card, FSR and XeSS a graphics card with Direct3D 12 (any make).
 
 ## The interface
 

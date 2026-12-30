@@ -14,6 +14,7 @@ Areas where a vulnerability matters most:
 - the handling of the Microsoft (Xbox) sign-in and of its tokens (the renewal token kept encrypted with DPAPI in `%APPDATA%\Distalink\xbox.json`);
 - the session that opens the list of games of the PlayStation account (kept encrypted with DPAPI in `%APPDATA%\Distalink\games.json`);
 - the pairing keys of the consoles (`%APPDATA%\Distalink\consoles.json`);
-- what Distalink accepts from the network (console discovery, stream, the protocol library, the Xbox WebRTC session).
+- what Distalink accepts from the network (console discovery, stream, the protocol library, the Xbox WebRTC session);
+- what it downloads and then runs: its own updates (checked against the SHA-256 GitHub publishes), and NVIDIA's libraries for DLSS 5 and NVIDIA VFG (checked against the SHA-256 written in the source code).
 
 *En français : ne publie pas de faille dans une issue ; signale-la en privé par l'onglet **Security > Report a vulnerability** du dépôt.*
