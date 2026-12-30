@@ -550,6 +550,7 @@ private:
 	uint64_t gamesLinkEpoch_ = 0;
 	PicturePreview preview_{ &renderer_ };
 	bool previewWanted_ = false;
+	bool probeAfterPreview_ = false; // (see CmdProbeGraphics)
 	float previewSplit_ = 0.5f;
 	std::string previewMethod_;
 	std::string graphicsKept_; // what local\graphics.json holds

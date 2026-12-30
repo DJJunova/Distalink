@@ -320,10 +320,13 @@ void App::CmdPreviewStart(int64_t id, const json &args)
 			if(!picture)
 				picture = LoadPicture(given, 1920, 1080);
 			MainThread::Post([this, picture] {
-				if(shuttingDown_ || !previewWanted_ || preview_.Running() || !picture || (stream_ && stream_->Active()) || devPlayback_)
+				if(shuttingDown_)
 					return;
-				if(preview_.Start(*picture))
+				const bool probe = std::exchange(probeAfterPreview_, false);
+				if(previewWanted_ && !preview_.Running() && picture && !(stream_ && stream_->Active()) && !devPlayback_ && preview_.Start(*picture))
 					ApplyRenderConfig();
+				if(probe)
+					renderer_.RequestRtxCapabilities();
 			});
 		});
 	}

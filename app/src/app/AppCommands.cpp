@@ -319,7 +319,12 @@ void App::CmdAppReady(int64_t id, const json &)
 
 void App::CmdProbeGraphics(int64_t id, const json &)
 {
-	renderer_.RequestRtxCapabilities();
+	// (it takes the graphics card two seconds the first time: the picture the settings are seen
+	// on, when it is on its way, is shown before)
+	if(previewWanted_ && !preview_.Running())
+		probeAfterPreview_ = true;
+	else
+		renderer_.RequestRtxCapabilities();
 	Reply(id);
 }
 
