@@ -179,7 +179,8 @@ elif unused:
 # ------------------------------------------------------------------ settings
 schema = json.loads(read(UI / "data" / "settings.schema.json"))
 items = {item["key"]: item for section in schema["sections"] for group in section["groups"] for item in group["items"]}
-places = re.findall(r"'([a-z]+\.\w+)'", modules["js/lib/settings-map.js"])
+# (what is not a setting of the schema is apart: OWN_PLACES)
+places = re.findall(r"'([a-z]+\.\w+)'", re.sub(r"export const OWN_PLACES = \[.*?\n\];", "", modules["js/lib/settings-map.js"], flags=re.S))
 for key, item in items.items():
     count = places.count(key)
     if item.get("scope") == "profile":

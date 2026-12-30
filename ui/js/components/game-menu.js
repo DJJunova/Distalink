@@ -16,6 +16,7 @@ import { isOn, shownFps, frameGenStats, fmtDelay } from '../lib/framegen.js';
 import { latestStats } from '../lib/stats.js';
 import { Icon } from './icon.js';
 import { Slider } from './form.js';
+import { changeSetting } from '../lib/smoothness.js';
 import { Pick, choices } from './row.js';
 import { HealthChip } from './hud.js';
 import { Hints, WindowButtons, useWinbar } from './top.js';
@@ -48,14 +49,18 @@ async function switchProfile(profile) {
 }
 
 // ------------------------------------------------------------------ the lines
-const Line = ({ label, sub, children }) => html`<div class="ln"><span class="ln-text">${label}${sub ? html`<small>${sub}</small>` : null}</span>${children}</div>`;
+/** keys: the setting that holds the shortcut which does the same. */
+function Line({ label, sub, keys, children }) {
+  const combo = useApp((s) => (keys && s.settings[`hotkey.${keys}`]) || '');
+  return html`<div class="ln"><span class="ln-text">${label}${sub || combo ? html`<small>${sub}${combo ? html`<span class="ln-keys">${combo.replace(/\+/g, ' + ')}</span>` : null}</small>` : null}</span>${children}</div>`;
+}
 
 /** A choice of the settings. */
-function Choice({ name, label, sub }) {
+function Choice({ name, label, sub, keys }) {
   const [value, settings, system] = useApp((s) => [s.settings[name], s.settings, s.system]);
   const item = getItem(name);
   const text = label || pick(item.label);
-  return html`<${Line} label=${text} sub=${sub}><${Pick} label=${text} value=${value} options=${choices(item, value, system, (key) => settings[key])} onChange=${(v) => setSetting(name, v)} place="top-start" /><//>`;
+  return html`<${Line} label=${text} sub=${sub} keys=${keys}><${Pick} label=${text} value=${value} options=${choices(item, value, system, (key) => settings[key])} onChange=${(v) => changeSetting(name, v)} place="top-start" /><//>`;
 }
 
 /** An amount, followed while it is dragged. */
@@ -94,8 +99,8 @@ function Amount({ name, label, before }) {
   <//>`;
 }
 
-const Press = ({ label, sub, action, pressed, disabled, onClick }) =>
-  html`<${Line} label=${label} sub=${sub}><button type="button" class="btn" aria-pressed=${pressed === undefined ? null : pressed ? 'true' : 'false'} disabled=${disabled === true} aria-label=${`${label} : ${action}`} onClick=${onClick}>${action}</button><//>`;
+const Press = ({ label, sub, keys, action, pressed, disabled, onClick }) =>
+  html`<${Line} label=${label} sub=${sub} keys=${keys}><button type="button" class="btn" aria-pressed=${pressed === undefined ? null : pressed ? 'true' : 'false'} disabled=${disabled === true} aria-label=${`${label} : ${action}`} onClick=${onClick}>${action}</button><//>`;
 
 // ------------------------------------------------------------------ what each thing holds
 function Motion() {
@@ -112,7 +117,7 @@ function Motion() {
     else if (live.fps > 0 && !live.active) sub = t('qm.frameGen.idle');
     else sub = t('motion.shown', { n: shownFps(asked, system.display.refreshHz, fps) });
   }
-  return html`<${Choice} name="image.frameGen" sub=${sub} />
+  return html`<${Choice} name="image.frameGen" sub=${sub} keys="frameGen" />
     ${isOn(asked) ? html`<${Choice} name="image.frameGenPriority" label=${t('qm.priority')} />` : html`<${Choice} name="display.smoothness" label=${t('qm.smoothness')} />`}
     ${isOn(asked) && system.gpu.vfg ? html`<${Choice} name="image.frameGenEngine" label=${t('qm.engine')} />` : null}`;
 }
@@ -121,17 +126,18 @@ function Picture() {
   const stream = useApp((s) => s.stream);
   const comparing = !!(stream.compare && stream.compare.enabled);
   const up = stream.upscaler || {};
-  return html`<${Choice} name="image.upscaler" label=${t('qm.upscaler')} sub=${up.label ? (up.active === false && up.id && up.id !== 'lanczos' && /^(vsr|dlss|fsr|xess)/.test(up.id) ? `${up.label} (${t('hud.inactive')})` : up.label) : null} />
+  const idle = up.active === false && /^(vsr|dlss|fsr|xess)/.test(up.id || '');
+  return html`<${Choice} name="image.upscaler" label=${t('qm.upscaler')} sub=${idle ? t(up.id === 'vsr_driver' ? 'image.inactive.text' : 'hud.inactive') : up.label || null} />
     <${Amount} name="image.sharpen" label=${t('qm.sharpen')} />
-    <${Choice} name="image.look" label=${t('qm.look')} />
-    <${Press} label=${t('qm.compare')} action=${t(comparing ? 'qm.stop' : 'qm.compareGo')} pressed=${comparing} onClick=${() => run('stream.compare', { enabled: !comparing, split: 0.5 })} />`;
+    <${Choice} name="image.look" label=${t('qm.look')} keys="look" />
+    <${Press} label=${t('qm.compare')} keys="compare" action=${t(comparing ? 'qm.stop' : 'qm.compareGo')} pressed=${comparing} onClick=${() => run('stream.compare', { enabled: !comparing, split: 0.5 })} />`;
 }
 
 function Sound() {
   const muted = useApp((s) => s.stream.audio.muted);
   // (moving the volume brings a cut sound back)
   return html`<${Amount} name="audio.volume" label=${t('qm.volume')} before=${() => muted && run('stream.mute', { muted: false }, { silent: true })} />
-    <${Press} label=${t('qm.gameSound')} action=${t(muted ? 'qm.unmute' : 'qm.mute')} pressed=${muted} onClick=${() => run('stream.mute', { muted: !muted })} />`;
+    <${Press} label=${t('qm.gameSound')} keys="mute" action=${t(muted ? 'qm.unmute' : 'qm.mute')} pressed=${muted} onClick=${() => run('stream.mute', { muted: !muted })} />`;
 }
 
 function Display({ lower, onClose }) {
@@ -140,8 +146,8 @@ function Display({ lower, onClose }) {
   const profile = profiles.find((p) => p.id === stream.profileId) || (cons ? profileOf(cons, profiles) : null);
   const options = profiles.map((p) => ({ value: p.id, label: p.name, sub: p.summary, badge: p.experimental ? t('common.experimental') : null, badgeTone: 'warn' }));
   return html`${lower ? html`<${Press} label=${t('qm.lower', { profile: lower.name })} sub=${t('qm.lowerSub')} action=${t('qm.lowerGo')} onClick=${() => { onClose(); restartStream(lower.id); }} />` : null}
-    <${Choice} name="hud.mode" label="HUD" />
-    <${Press} label=${t('qm.fullscreen')} action=${t(stream.fullscreen ? 'qm.leaveIt' : 'qm.turnOn')} pressed=${stream.fullscreen} onClick=${() => windowAction('toggleFullscreen')} />
+    <${Choice} name="hud.mode" label="HUD" keys="hud" />
+    <${Press} label=${t('qm.fullscreen')} keys="fullscreen" action=${t(stream.fullscreen ? 'qm.leaveIt' : 'qm.turnOn')} pressed=${stream.fullscreen} onClick=${() => windowAction('toggleFullscreen')} />
     <${Choice} name="image.scaling" label=${t('qm.framing')} />
     <${Line} label=${t('qm.profile')} sub=${t('qm.profile.sub')}><${Pick} listed place="top-start" label=${t('qm.profile')} value=${profile ? profile.id : ''} options=${options} onChange=${(id) => switchProfile(profiles.find((p) => p.id === id))} /><//>`;
 }
@@ -156,9 +162,9 @@ function TheConsole({ onClose, onType }) {
   };
   return html`${xbox
       ? html`<${Press} label=${t('qm.pad.xbox')} action=${go} onClick=${tap('ps')} /><${Press} label=${t('qm.pad.view')} action=${go} onClick=${tap('share')} /><${Press} label=${t('qm.pad.menu')} action=${go} onClick=${tap('options')} />`
-      : html`<${Press} label=${t('qm.pad.home')} action=${t('qm.show')} onClick=${() => run('stream.goHome')} /><${Press} label=${t('qm.pad.ps')} action=${go} onClick=${tap('ps')} /><${Press} label=${t('qm.pad.create')} action=${go} onClick=${tap('share')} /><${Press} label=${t('qm.pad.touchpad')} action=${go} onClick=${tap('touchpad')} />`}
+      : html`<${Press} label=${t('qm.pad.home')} action=${t('qm.show')} onClick=${() => run('stream.goHome')} /><${Press} label=${t('qm.pad.ps')} keys="psButton" action=${go} onClick=${tap('ps')} /><${Press} label=${t('qm.pad.create')} action=${go} onClick=${tap('share')} /><${Press} label=${t('qm.pad.options')} action=${go} onClick=${tap('options')} /><${Press} label=${t('qm.pad.touchpad')} action=${go} onClick=${tap('touchpad')} />`}
     ${settings['input.consoleKeyboard'] === true ? html`<${Press} label=${t('qm.text')} action=${t('qm.type')} onClick=${() => (stream.keyboard.open ? onType() : pushToast({ level: 'info', message: t('qm.textNeedsField') }))} />` : null}
-    ${settings['mouse.mode'] !== 'off' ? html`<${Press} label=${t('qm.mouse')} action=${t('qm.give')} onClick=${take} />` : null}
+    ${settings['mouse.mode'] !== 'off' ? html`<${Press} label=${t('qm.mouse')} keys="captureMouse" action=${t('qm.give')} onClick=${take} />` : null}
     <${Press} label=${t('qm.sleep')} action=${t('qm.sleepGo')} onClick=${sleepFlow} />`;
 }
 
@@ -184,7 +190,8 @@ function Since({ at, via }) {
  * @param onType  the text the console waits for is wanted
  */
 export function GameMenu({ onClose, lower, onType }) {
-  const [name, startedAt, via, watching] = useApp((s) => [(s.consoles.find((c) => c.id === s.stream.consoleId) || {}).name, s.stream.startedAt, s.stream.via, !!s.stream.watch.armed]);
+  const [name, startedAt, via, watching, settings] = useApp((s) => [(s.consoles.find((c) => c.id === s.stream.consoleId) || {}).name, s.stream.startedAt, s.stream.via, !!s.stream.watch.armed, s.settings]);
+  const withKeys = (text, keys) => (settings[`hotkey.${keys}`] ? `${text} (${settings[`hotkey.${keys}`].replace(/\+/g, ' + ')})` : text);
   const [thing, setThing] = useState(lower ? 'display' : lastThing);
   const [left, setLeft] = useState(null);
   const ref = useRef(null);
@@ -276,9 +283,9 @@ export function GameMenu({ onClose, lower, onType }) {
         (x) => html`<button type="button" key=${x.id} class="dock-it" data-thing=${x.id} aria-expanded=${x.id === thing ? 'true' : 'false'} data-first=${x.id === thing ? 'true' : null} onFocus=${() => steered() && x.id !== thing && choose(x.id)} onClick=${() => choose(x.id, inputMode() !== 'mouse')}><${Icon} name=${x.icon} size=${27} /><span>${t(`qm.${x.id}`)}</span></button>`,
       )}
       <i class="dock-sep" />
-      <button type="button" class="dock-it" onClick=${capture}><${Icon} name="camera" size=${27} /><span>${t('qm.screenshot')}</span></button>
-      <button type="button" class="dock-it" aria-pressed=${watching ? 'true' : 'false'} title=${t('qm.watchSub')} onClick=${watch}><${Icon} name="eye" size=${27} /><span>${t('qm.watch')}</span></button>
-      <button type="button" class="dock-it dock-it--leave" onClick=${leaveFlow}><${Icon} name="logout" size=${27} /><span>${t('qm.leave')}</span></button>
+      <button type="button" class="dock-it" title=${withKeys(t('qm.screenshot'), 'screenshot')} onClick=${capture}><${Icon} name="camera" size=${27} /><span>${t('qm.screenshot')}</span></button>
+      <button type="button" class="dock-it" aria-pressed=${watching ? 'true' : 'false'} title=${withKeys(t('qm.watchSub'), 'watch')} onClick=${watch}><${Icon} name="eye" size=${27} /><span>${t('qm.watch')}</span></button>
+      <button type="button" class="dock-it dock-it--leave" title=${withKeys(t('qm.leave'), 'disconnect')} onClick=${leaveFlow}><${Icon} name="logout" size=${27} /><span>${t('qm.leave')}</span></button>
     </nav>
     <${Hints} list=${[['key:L1+R1', t('qm.hint.thing')], ['dpad', t('qm.hint.set')], ['pad-right', t('qm.hint.back')]]} />
   </dialog>`;

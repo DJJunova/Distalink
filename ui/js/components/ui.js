@@ -2,7 +2,7 @@
 import { html, cx, useEffect, useRef } from '../lib/preact.js';
 import { Icon } from './icon.js';
 
-export function Button({ variant = 'soft', size, icon, iconEnd, busy = false, block = false, class: cls, children, type = 'button', autofocus = false, ...rest }) {
+export function Button({ variant = 'soft', size, icon, iconEnd, busy = false, block = false, class: cls, children, type = 'button', autofocus = false, disabled = false, onClick, ...rest }) {
   const ref = useRef(null);
   // The attribute alone only works for the first element of the page that carries it, and
   // inside a dialog being opened (which takes care of it): elsewhere the focus is given here.
@@ -16,6 +16,9 @@ export function Button({ variant = 'soft', size, icon, iconEnd, busy = false, bl
     type=${type}
     class=${cx('btn', variant !== 'soft' && `btn--${variant}`, size && `btn--${size}`, block && 'btn--block', cls)}
     aria-busy=${busy ? 'true' : null}
+    disabled=${disabled && !busy /* (disabled while it works, it would lose the focus of the controller) */}
+    aria-disabled=${busy ? 'true' : null}
+    onClick=${busy ? (e) => e.preventDefault() : onClick}
     ...${rest}
   >
     ${busy ? html`<span class="spinner" />` : icon ? html`<${Icon} name=${icon} size=${19} />` : null}

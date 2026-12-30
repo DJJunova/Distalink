@@ -65,17 +65,19 @@
 .menu-who { position: absolute; left: 6.4rem; bottom: 8.6rem; width: 26rem; animation: fade 0.12s; }
 .menu-who strong { display: block; font-size: 2.6rem; line-height: 1.1; font-weight: 750; font-stretch: 112%; letter-spacing: -0.01em; }
 .menu-who > span { white-space: nowrap; display: flex; align-items: center; gap: 0.8rem; margin-top: 0.7rem; font-size: 1.6rem; color: rgb(255 255 255 / 0.9); }
-.dock { position: absolute; left: 34rem; bottom: 6.2rem; display: flex; align-items: flex-end; gap: 0.6rem; animation: rise 0.16s var(--ease); }
-.dock-it { position: relative; width: 11.2rem; height: 9.2rem; border-radius: calc(2.4rem * var(--round)); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.9rem; font-size: 1.5rem; font-weight: 600; color: rgb(255 255 255 / 0.94); transition: background-color var(--fast); }
+.dock { position: absolute; left: 34rem; right: 2rem; bottom: 6.2rem; display: flex; align-items: flex-end; gap: 0.6rem; animation: rise 0.16s var(--ease); }
+.dock-it { position: relative; flex: 0 1 11.2rem; min-width: 0; height: 9.2rem; border-radius: calc(2.4rem * var(--round)); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.9rem; font-size: 1.5rem; font-weight: 600; color: rgb(255 255 255 / 0.94); transition: background-color var(--fast); }
 .dock-it:hover { background: rgb(255 255 255 / 0.15); }
 .dock-it[aria-expanded="true"], .dock-it[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); }
 .dock-it--leave { color: var(--bad); }
 .dock-sep { width: 0.15rem; height: 5.2rem; margin: 0 1rem 2rem; background: rgb(255 255 255 / 0.3); }
-.panel { position: absolute; bottom: 17.4rem; width: 54rem; padding: 1rem; border-radius: calc(3rem * var(--round)); background: rgb(var(--panel-rgb) / 0.93); animation: rise 0.14s var(--ease); }
+.panel { position: absolute; bottom: 17.4rem; width: 54rem; max-height: calc(100vh - 23.4rem); overflow-y: auto; padding: 1rem; border-radius: calc(3rem * var(--round)); background: rgb(var(--panel-rgb) / 0.93); animation: rise 0.14s var(--ease); }
 .ln { display: flex; align-items: center; gap: 1.2rem; min-height: 6.2rem; padding: 0.8rem 1rem 0.8rem 2rem; border-radius: calc(2.1rem * var(--round)); }
 .ln:focus-within { background: rgb(255 255 255 / 0.12); }
 .ln-text { flex: 1; min-width: 0; font-size: 1.7rem; font-weight: 600; line-height: 1.25; }
 .ln-text small { display: block; margin-top: 0.2rem; font-size: 1.4rem; font-weight: 500; color: var(--text-2); }
+.ln-keys { display: block; opacity: 0.8; }
+[data-input="pad"] .ln-keys { display: none; }
 .ln .pick { background: none; min-height: 4.4rem; flex: none; }
 .ln .pick-step { width: 4.4rem; height: 4.4rem; }
 .ln .pick-value { width: 16.4rem; min-height: 4.4rem; padding: 0 0.6rem; font-size: 1.65rem; line-height: 1.15; }
@@ -84,16 +86,16 @@
 [data-input="pad"] .ln .pick-value:focus, [data-input="keys"] .ln .pick-value:focus-visible { outline-offset: -0.1rem; }
 .menu .hints { left: 6.4rem; bottom: 1.6rem; }
 
-@media (max-width: 1080px) {
+@container (max-width: 127rem) {
   .menu-who { left: 2.4rem; bottom: 17rem; width: auto; }
   .menu-who strong { font-size: 2rem; }
   .dock { left: 2rem; right: 2rem; justify-content: space-between; gap: 0.2rem; }
-  .dock-it { width: auto; flex: 1; min-width: 0; font-size: 1.3rem; }
+  .dock-it { flex: 1; font-size: 1.3rem; }
   .dock-sep { margin-inline: 0.2rem; }
-  .panel { left: 2rem !important; bottom: 23rem; width: min(54rem, calc(100% - 4rem)); }
+  .panel { left: 2rem !important; bottom: 23rem; width: min(54rem, calc(100% - 4rem)); max-height: calc(100vh - 24.6rem); }
   .menu .hints { left: 2.4rem; }
 }
-@media (max-width: 760px) {
+@container (max-width: 89.4rem) {
   .dock-it span { display: none; }
   .dock-it { height: 5.6rem; }
   .ln .slider { width: 14rem; }
@@ -103,3 +105,4 @@
 /* waiting for the console to come back, over the last picture */
 .back { position: absolute; left: 50%; top: 50%; translate: -50% -50%; display: flex; flex-direction: column; align-items: center; gap: 1.6rem; width: min(52rem, calc(100vw - 4rem)); padding: 3.4rem; border-radius: var(--r-panel); background: rgb(var(--panel-rgb) / 0.94); text-align: center; }
 .back h2 { font-size: 2.8rem; }
+.hold { display: flex; align-items: center; gap: 0.8rem; }

@@ -18,7 +18,7 @@ const root = document.getElementById('root');
 const languageOf = (state) => (state.settings && state.settings['system.language']) || (state.app && state.app.language) || 'fr';
 
 let lastFrame = '';
-let lastLook = null;
+let lastLook; // (nothing yet: a look never chosen is null, and is applied like another)
 /** Applies the look to the page, and tells the host how to paint the window around it ("host.frame"). */
 function syncLook() {
   const raw = getPref(LOOK_KEY, null);

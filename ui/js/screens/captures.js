@@ -8,8 +8,7 @@ import { t, tn } from '../lib/i18n.js';
 import { fmtBytes, fmtWhen } from '../lib/format.js';
 import { run, openPath, reportError } from '../lib/actions.js';
 import { confirmDialog } from '../lib/dialogs.js';
-import { mainConsole } from '../lib/domain.js';
-import { showScene } from '../lib/scene.js';
+import { showScene, shownConsole } from '../lib/scene.js';
 import { CAPTURE_KEYS } from '../lib/settings-map.js';
 import { modalOpened, modalClosing } from '../lib/top-layer.js';
 import { usePad, useFirstFocus } from '../lib/nav.js';
@@ -136,7 +135,7 @@ export function Captures({ route }) {
   const [setting, setSetting] = useState(!!focus);
   const consoles = useApp((s) => s.consoles);
   const selected = useSession((s) => s.selectedConsoleId);
-  const cons = mainConsole(consoles, selected);
+  const cons = shownConsole(consoles, selected);
   // The list is that of one folder: when the setting names another one (on this very page),
   // the files listed are no longer the host's captures.
   const folder = useApp((s) => s.settings['capture.folder']);

@@ -15,7 +15,7 @@ import { useEffect, useLatest } from './preact.js';
 import { topModal } from './top-layer.js';
 
 const root = document.documentElement;
-const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
+const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), summary, [tabindex="0"]';
 const DIRECTIONS = { up: 1, down: 1, left: 1, right: 1 };
 
 let mode = 'mouse';
@@ -55,53 +55,121 @@ let steering = false;
 /** During a focus event: the controller or the arrows led there (not the Tab key, not a click). */
 export const steered = () => steering;
 
+/** What scrolls up and down around an element (or is that element: itself), or null. */
+function scroller(el, itself = false) {
+  for (let box = itself ? el : el.parentElement; box && box !== document.body; box = box.parentElement) {
+    if (box.scrollHeight > box.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(box).overflowY)) return box;
+  }
+  return null;
+}
+
 function focus(el) {
   if (!el) return false;
   steering = true;
   el.focus({ preventScroll: true });
   steering = false;
-  // (whole rows come into view, not only their control)
+  // (its whole row comes into view with it, when that fits)
   const row = el.closest('.r, .cons, .shot, .look, .g') || el;
-  row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  const box = scroller(el);
+  (box && row.offsetHeight > box.clientHeight * 0.8 ? el : row).scrollIntoView({ block: 'nearest', inline: 'nearest' });
   return document.activeElement === el;
 }
 
-// Where the focus was last in each area.
+// Where the focus was last, in the whole page and in each area.
 const places = new Map();
+let lastPlace = null;
 document.addEventListener('focusin', (e) => {
+  lastPlace = new WeakRef(e.target);
   const region = e.target.closest && e.target.closest('[data-region]');
-  if (region) places.set(region.dataset.region, new WeakRef(e.target));
+  if (region) places.set(region.dataset.region, lastPlace);
 });
 
 function entryOf(region, list) {
   const last = places.get(region.dataset.region);
   const el = last && last.deref();
   if (el && el.isConnected && list.includes(el)) return el;
-  return list.find((x) => region.contains(x) && (x.hasAttribute('data-first') || x.getAttribute('aria-current') || x.getAttribute('aria-pressed') === 'true')) || null;
+  const inside = list.filter((x) => region.contains(x));
+  if (region.dataset.region === 'sheet') return inside.find((x) => x.closest('.sheet-body')) || null;
+  return inside.find((x) => x.hasAttribute('data-first') || x.getAttribute('aria-current') || x.getAttribute('aria-pressed') === 'true') || null;
 }
 
-/** Puts the focus where a view begins. */
+/** Puts the focus where a view begins; a list that opens, on what is chosen in it. */
 export function focusFirst(scope = layer()) {
   const list = controls(scope);
-  return focus(list.find((el) => el.hasAttribute('data-first')) || list.find((el) => el.matches(':checked, [aria-selected="true"], [aria-checked="true"]')) || list[0]);
+  const chosen = scope.matches('[popover]') && list.find((el) => el.matches('[aria-selected="true"], [aria-checked="true"]'));
+  return focus(list.find((el) => el.hasAttribute('data-first')) || chosen || list[0]);
 }
 
-function nearest(from, list, dir) {
+/** Back to where it was: the control may have gone since, or be out of use for now. */
+function resume(scope) {
+  const last = lastPlace && lastPlace.deref();
+  if (!last || !last.isConnected || !scope.contains(last)) return focusFirst(scope);
+  const list = controls(scope);
+  if (list.includes(last)) return focus(last);
+  const a = last.getBoundingClientRect();
+  if (!a.width) return focusFirst(scope);
+  const far = (el) => {
+    const b = el.getBoundingClientRect();
+    return Math.hypot(Math.max(0, b.left - a.right, a.left - b.right), Math.max(0, b.top - a.bottom, a.top - b.bottom) * 2);
+  };
+  return focus(list.reduce((best, el) => (best && far(best) <= far(el) ? best : el), null));
+}
+
+// ---- up and down go from line to line: what is set on one is reached from anywhere on the one before
+const lineOf = (el) => el.closest('.r, .ln') || el;
+const apart = (a, b) => Math.max(0, b.left - a.right, a.left - b.right);
+const offCentre = (a, b) => Math.abs((b.left + b.right) - (a.left + a.right)) / 2;
+
+/** Side by side, two areas are reached from one another with left and right only. */
+function beside(region, here) {
+  if (!region || !here || region === here) return false;
+  const a = here.getBoundingClientRect();
+  const b = region.getBoundingClientRect();
+  return Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 8 && Math.min(a.right, b.right) - Math.max(a.left, b.left) < 8;
+}
+
+function lineAhead(from, list, down) {
+  const line = lineOf(from);
+  const box = scroller(from);
+  const here = from.closest('[data-region]');
   const a = from.getBoundingClientRect();
-  const vertical = dir === 'up' || dir === 'down';
+  const la = line.getBoundingClientRect();
+  // Nearest kin first: the same line (a grid of keys), then what scrolls with it, its area, the rest.
+  const kin = [[], [], [], []];
+  for (const el of list) {
+    if (el === from) continue;
+    const own = lineOf(el) === line;
+    const b = (own ? el : lineOf(el)).getBoundingClientRect();
+    const c = own ? a : la;
+    const gap = down ? b.top - c.bottom : c.top - b.bottom;
+    const past = down ? (b.top + b.bottom) - (c.top + c.bottom) : (c.top + c.bottom) - (b.top + b.bottom);
+    if (past <= 2 || gap < -0.4 * Math.min(b.height, c.height)) continue;
+    const region = el.closest('[data-region]');
+    const rank = own ? 0 : box && scroller(el) === box ? 1 : region === here ? 2 : 3;
+    if (rank === 3 && beside(region, here)) continue;
+    kin[rank].push({ el, gap, height: b.height, box: el.getBoundingClientRect() });
+  }
+  const ahead = kin.find((k) => k.length);
+  if (!ahead) return null;
+  const next = ahead.reduce((best, x) => (x.gap < best.gap ? x : best));
+  const near = ahead.filter((x) => x.gap <= next.gap + Math.max(4, next.height * 0.5));
+  return near.reduce((best, x) => (apart(a, x.box) - apart(a, best.box) || offCentre(a, x.box) - offCentre(a, best.box)) < 0 ? x : best).el;
+}
+
+/** Left and right: straight ahead first; what is off to the side counts for four times its distance. */
+function sideways(from, list, right) {
+  const a = from.getBoundingClientRect();
   let best = null;
   let bestScore = Infinity;
   for (const el of list) {
     if (el === from) continue;
     const b = el.getBoundingClientRect();
-    const ahead = dir === 'down' ? b.top - a.bottom : dir === 'up' ? a.top - b.bottom : dir === 'right' ? b.left - a.right : a.left - b.right;
+    const ahead = right ? b.left - a.right : a.left - b.right;
     // (its middle must be past ours: what overlaps a little still counts as being on that side)
-    const middle = dir === 'down' ? (b.top + b.bottom) - (a.top + a.bottom) : dir === 'up' ? (a.top + a.bottom) - (b.top + b.bottom) : dir === 'right' ? (b.left + b.right) - (a.left + a.right) : (a.left + a.right) - (b.left + b.right);
-    if (middle <= 2 || ahead < -Math.min(vertical ? a.height : a.width, vertical ? b.height : b.width) * 0.6) continue;
-    const apart = vertical ? Math.max(b.left - a.right, a.left - b.right) : Math.max(b.top - a.bottom, a.top - b.bottom);
-    const centre = vertical ? Math.abs((b.left + b.right) - (a.left + a.right)) / 2 : Math.abs((b.top + b.bottom) - (a.top + a.bottom)) / 2;
-    // Straight ahead first; what is off to the side counts for four times its distance.
-    const score = Math.max(0, ahead) + (apart > 0 ? 40 + apart * 4 : 0) + centre * (vertical ? 0.06 : 0.3);
+    const past = right ? (b.left + b.right) - (a.left + a.right) : (a.left + a.right) - (b.left + b.right);
+    if (past <= 2 || ahead < -Math.min(a.width, b.width) * 0.6) continue;
+    const off = Math.max(b.top - a.bottom, a.top - b.bottom);
+    const score = Math.max(0, ahead) + (off > 0 ? 40 + off * 4 : 0) + Math.abs((b.top + b.bottom) - (a.top + a.bottom)) * 0.15;
     if (score < bestScore) {
       bestScore = score;
       best = el;
@@ -113,9 +181,9 @@ function nearest(from, list, dir) {
 function move(dir) {
   const scope = layer();
   const from = document.activeElement;
+  if (!from || from === document.body || !scope.contains(from) || !seen(from)) return resume(scope);
   const list = controls(scope);
-  if (!from || from === document.body || !scope.contains(from) || !seen(from)) return focusFirst(scope);
-  let next = nearest(from, list, dir);
+  let next = dir === 'up' || dir === 'down' ? lineAhead(from, list, dir === 'down') : sideways(from, list, dir === 'right');
   if (!next) return false;
   const here = from.closest('[data-region]');
   const there = next.closest('[data-region]');
@@ -163,8 +231,9 @@ function ask(action, again) {
 
 function scrollBox() {
   const scope = layer();
-  let el = document.activeElement;
-  for (; el && el !== document.body; el = el.parentElement) if (el.scrollHeight > el.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(el).overflowY)) return el;
+  const el = document.activeElement;
+  const box = el && scroller(el, true);
+  if (box) return box;
   return [...scope.querySelectorAll('.sheet-body, .cap-grid, .modal-body, .flow, .palette-list')].find((x) => x.scrollHeight > x.clientHeight + 4) || (scope.scrollHeight > scope.clientHeight + 4 ? scope : null);
 }
 
@@ -188,7 +257,7 @@ export function press(action, again = false) {
   if (action === 'accept') {
     if (askControl('accept', again)) return;
     const scope = layer();
-    if (!el || el === document.body || !scope.contains(el) || !seen(el)) focusFirst(scope); // (nothing is shown as chosen yet: first, what would be)
+    if (!el || el === document.body || !scope.contains(el) || !seen(el)) resume(scope); // (nothing is shown as chosen yet: first, what would be)
     else el.click();
     return;
   }
@@ -256,17 +325,21 @@ export function startNav() {
   window.addEventListener('keydown', (e) => {
     if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
     if (e.key === 'Tab') setMode('keys');
+    const el = e.target;
+    const typed = el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['range', 'radio', 'checkbox', 'button'].includes(el.type));
     const dir = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[e.key];
     if (!dir) {
       if (e.key === 'Enter' || e.key === ' ') setMode('keys');
       // (a menu and a dialog close by themselves)
-      if (e.key === 'Escape' && !e.repeat && layer().id === 'root' && ask('back', false)) e.preventDefault();
+      if (e.key !== 'Escape' || e.repeat || layer().id !== 'root') return;
+      // (a text being typed: the key leaves it, the page stays; a search is emptied first)
+      if (typed) {
+        if (el.type !== 'search' || !el.value) el.blur();
+      } else if (ask('back', false)) e.preventDefault();
       return;
     }
-    const el = e.target;
-    // (a text keeps its caret, a list of choices its own keys)
-    if (el.closest('[popover], [role="combobox"]')) return;
-    const typed = el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['range', 'radio', 'checkbox', 'button'].includes(el.type));
+    // (a text keeps its caret, a list that is open its own keys)
+    if (el.closest('[popover], input[role="combobox"]')) return;
     if (typed && (dir === 'left' || dir === 'right')) return;
     setMode('keys');
     e.preventDefault();
@@ -283,6 +356,9 @@ export function useStep(ref, fn, active = true) {
     const onNav = (e) => {
       const { action, again } = e.detail;
       if (action !== 'left' && action !== 'right') return;
+      // (from inside its own list, open over it: nothing changes behind)
+      const list = e.target.closest('[popover]');
+      if (list && el.contains(list)) return;
       e.preventDefault();
       latest.current(action === 'left' ? -1 : 1, again);
     };
@@ -291,10 +367,10 @@ export function useStep(ref, fn, active = true) {
   }, [active]);
 }
 
-/** With a controller or a keyboard in hand, a view that comes up has its first control ready. */
+/** With a controller or a keyboard in hand, a view that comes up has its first control ready (key null: not this one). */
 export function useFirstFocus(key, scope) {
   useEffect(() => {
-    if (mode === 'mouse') return undefined;
+    if (key === null || mode === 'mouse') return undefined;
     const id = requestAnimationFrame(() => {
       const el = scope && scope.current;
       if (el ? el.contains(document.activeElement) : document.activeElement !== document.body && document.activeElement.isConnected) return;

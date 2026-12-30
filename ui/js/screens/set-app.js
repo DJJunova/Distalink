@@ -4,7 +4,7 @@ import { html, cx, useState, useEffect, useRef } from '../lib/preact.js';
 import { call, on } from '../bridge.js';
 import { useApp } from '../store.js';
 import { t, has, typo } from '../lib/i18n.js';
-import { fmtTimeSec, fmtAgo, fmtBytes, fmtPct, fmtDateLong } from '../lib/format.js';
+import { fmtTimeSec, fmtAgo, fmtBytes, fmtPct, fmtNumber, fmtDateLong } from '../lib/format.js';
 import { openPath, copyText, reportError, resetSetting, run } from '../lib/actions.js';
 import { confirmDialog } from '../lib/dialogs.js';
 import { fold } from '../lib/schema.js';
@@ -17,7 +17,7 @@ import { Icon } from '../components/icon.js';
 import { LogoGlyph } from '../components/logo.js';
 import { ReleaseText } from '../components/release-text.js';
 import { Sheet } from '../components/sheet.js';
-import { SettingRows } from '../components/row.js';
+import { SettingRows, useFound } from '../components/row.js';
 import { PageRows, PageWays } from './settings.js';
 
 // Where Distalink's own sources are published (shown in the credits, as its licence asks).
@@ -254,20 +254,51 @@ function AboutPage() {
 
 const OWN = { notes: NotesPage, about: AboutPage };
 
+// ------------------------------------------------------------------ the lookout, and this PC
+function WatchWhat() {
+  const key = useApp((s) => s.settings['hotkey.watch']);
+  return html`<p class="sheet-note">${key ? t('watch.what', { key: key.replace(/\+/g, '\u00a0+\u00a0') }) : t('watch.what.menu')}</p>`;
+}
+
+// What the graphics card can do, by the name it has there when it has one.
+const DOES = [['vsrSdk'], ['vsrDriver'], ['rtxHdr'], ['dlss'], ['fsr', 'fsrName'], ['xess', 'xessName'], ['vfg'], ['reflex'], ['hevc'], ['hevc10']];
+
+function ThisPc() {
+  const { gpu, display } = useApp((s) => s.system);
+  const pending = gpu.rtxPending || gpu.upscalersPending;
+  useEffect(() => {
+    if (pending) run('system.probeGraphics');
+  }, [pending]);
+  const list = DOES.filter(([key]) => gpu[key]).map(([key, name]) => (name && gpu[name]) || t(`cap.gpu.${key}`)).join(', ');
+  const line = (icon, name, help) => html`<div class="r"><span class="r-icon"><${Icon} name=${icon} size=${24} /></span><div class="r-text"><span class="r-name selectable">${name}</span><span class="r-help">${help}</span></div></div>`;
+  return html`<section class="g"><h2 class="g-head">${t('pc.title')}</h2><div class="rows">
+    ${line('frames', gpu.name, pending ? t('settings.graphicsDetecting') : t('pc.gpu.does', { list }))}
+    ${line('monitor', t('pc.display', { w: display.width, h: display.height, hz: fmtNumber(display.refreshHz) }), t('pc.display.more', { scale: Math.round(display.scale * 100), bits: display.bits, hdr: display.hdr ? t('pc.display.hdr') : '' }))}
+  </div></section>`;
+}
+
+function ResetAll({ focus }) {
+  const ref = useRef(null);
+  const found = focus === 'settings.resetAll.title';
+  useFound(ref, found);
+  const ask = async () => {
+    if (await confirmDialog({ title: t('settings.resetAll.title'), text: t('settings.resetAll.text'), confirmLabel: t('settings.resetAll.confirm'), danger: true })) resetSetting();
+  };
+  return html`<div class=${cx('r', found && 'r--found')} ref=${ref}><div class="r-text"><span class="r-name">${t('settings.resetAll.title')}</span><span class="r-help">${t('settings.resetAll.help')}</span></div><div class="r-ctl"><${Button} size="sm" variant="danger" icon="reset" onClick=${ask}>${t('settings.resetAll.button')}<//></div></div>`;
+}
+
 export function Application({ page, focus }) {
   const section = sectionOf('app');
   if (page) {
     const Own = OWN[page.id];
     return html`<${Sheet} id=${`app/${page.id}`} title=${t(`set.app.${page.id}`)} back=${href('settings', 'app')} end=${page.id === 'notes' ? html`<${Button} size="sm" iconEnd="external" onClick=${open(RELEASES_URL)}>${t('notes.onGithub')}<//>` : null}>
+      ${page.id === 'watch' ? html`<${WatchWhat} />` : page.id === 'journal' ? html`<${ThisPc} />` : null}
       ${Own ? html`<${Own} />` : html`<${PageRows} section="app" page=${page} focus=${focus} />`}
       ${page.id === 'journal' ? html`<${LogViewer} />` : null}
     <//>`;
   }
-  const resetAll = async () => {
-    if (await confirmDialog({ title: t('settings.resetAll.title'), text: t('settings.resetAll.text'), confirmLabel: t('settings.resetAll.confirm'), danger: true })) resetSetting();
-  };
   return html`<${Sheet} id="app" title=${t('set.app')}>
-    <${SettingRows} keys=${section.main} focus=${focus} before=${html`<${UpdateStatus} />`} after=${html`<div class="r"><div class="r-text"><span class="r-name">${t('settings.resetAll.title')}</span><span class="r-help">${t('settings.resetAll.help')}</span></div><div class="r-ctl"><${Button} size="sm" variant="danger" icon="reset" onClick=${resetAll}>${t('settings.resetAll.button')}<//></div></div>`} />
+    <${SettingRows} keys=${section.main} focus=${focus} before=${html`<${UpdateStatus} />`} after=${html`<${ResetAll} focus=${focus} />`} />
     <${PageWays} section="app" pages=${section.pages.map((p) => p.id)} />
   <//>`;
 }

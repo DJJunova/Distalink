@@ -159,7 +159,8 @@
 .input-wrap > .icon { position: absolute; left: 1.5rem; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .input-wrap > .input { padding-left: 4.6rem; }
 .set-entry { display: flex; align-items: center; gap: 0.8rem; flex: none; }
-.set-entry-input { width: 13rem; min-height: 4.4rem; text-align: right; }
+.r--under .r-ctl:has(.set-entry) { width: 36rem; }
+.set-entry-input { width: 14.4rem; min-height: 4.4rem; text-align: right; }
 .set-entry-unit { min-width: 3.6rem; color: var(--text-2); }
 .set-path { display: flex; gap: 0.8rem; flex: 1; min-width: 0; }
 .set-path .field { flex: 1; }
@@ -375,7 +376,7 @@ form > .modal-foot { padding: 0.6rem 0 0; }
 .join-act { display: flex; flex-wrap: wrap; gap: 1.2rem; margin-top: 3.4rem; }
 
 /* ------------------------------------------------------------ small windows */
-@media (max-width: 1080px) {
+@container (max-width: 127rem) {
   .set-nav { left: 2rem; width: 21rem; }
   .set-nav a { font-size: 1.8rem; padding: 0 1.6rem; }
   .set { --sheet: calc(100vw - 27rem); }
@@ -383,7 +384,7 @@ form > .modal-foot { padding: 0.6rem 0 0; }
   .split, .split-drag { display: none; }
   .join { left: 3rem; width: calc(100% - 6rem); }
 }
-@media (max-width: 760px) {
+@container (max-width: 89.4rem) {
   .set-nav { position: absolute; inset: 8.6rem 0 auto 0; width: auto; flex-direction: row; padding: 0.6rem 1.6rem; margin: 0; overflow-x: auto; }
   .set-nav a { min-height: 4.4rem; }
   .sheet { left: 1.2rem; right: 1.2rem; top: 15rem; bottom: 1.2rem; width: auto; }

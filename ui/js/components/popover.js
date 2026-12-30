@@ -192,7 +192,8 @@ export function Select({ value, options, onChange, label, labelledBy, disabled =
       disabled=${disabled}
       style=${`anchor-name:--${id}`}
       onKeyDown=${(e) => {
-        if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && pop.current && !open) {
+        // (alone, the arrows go on from control to control and from value to value: lib/nav.js)
+        if (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp') && pop.current && !open) {
           e.preventDefault();
           pop.current.showPopover();
         }

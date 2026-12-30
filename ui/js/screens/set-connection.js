@@ -125,7 +125,7 @@ export function Connection({ page, focus }) {
   return html`<${Sheet} id="connection" title=${t('set.connection')}>
     <${Summary} />
     <${SettingRows} keys=${section.main} focus=${focus} />
-    <${Accounts} />
+    <${Accounts} focus=${focus} />
     <${PageWays} section="connection" pages=${section.pages.filter((p) => !p.own).map((p) => p.id)} />
   <//>`;
 }

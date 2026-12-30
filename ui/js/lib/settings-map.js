@@ -93,6 +93,16 @@ export function settingHref(key) {
   return href('settings');
 }
 
+/** What is set in the pages besides the settings of the schema: its name (a text), where it is,
+ *  and other texts it is looked for by. */
+export const OWN_PLACES = [
+  ...['accent', 'tone', 'veil', 'font', 'scale', 'round', 'motion'].map((id) => ({ id: `look.${id}`, at: ['look'] })),
+  { id: 'look.exchange', at: ['look'], words: ['look.export', 'look.import', 'look.reset'] },
+  ...['hudStyle', 'hudOpacity', 'hudScale'].map((id) => ({ id: `look.${id}`, at: ['look', 'hud'] })),
+  { id: 'account.title', at: ['connection'], words: ['account.link', 'account.unlink', 'psn.login', 'xbox.login'] },
+  { id: 'settings.resetAll.title', at: ['app'], words: ['settings.resetAll.button'] },
+];
+
 /** The addresses earlier versions used, and what they were for. */
 export const OLD_ROUTES = {
   consoles: ['settings', 'consoles'], profiles: ['settings', 'consoles'], controllers: ['settings', 'controls'], network: ['settings', 'connection', 'network'],

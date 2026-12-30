@@ -233,7 +233,16 @@ void App::CmdConsolesUpdate(int64_t id, const json &args)
 			console->name = TruncateUtf8(name, 64); // (whole characters: never half an accent)
 	}
 	if(patch.contains("pinned"))
-		console->pinned = JsonValue<bool>(patch, "pinned", false);
+	{
+		// (one at most: the one that comes first)
+		const bool pinned = JsonValue<bool>(patch, "pinned", false);
+		if(pinned)
+		{
+			for(auto &other : consoles_.All())
+				other.pinned = false;
+		}
+		console->pinned = pinned;
+	}
 	if(patch.contains("defaultProfileId"))
 	{
 		const std::string profileId = JsonString(patch, "defaultProfileId");

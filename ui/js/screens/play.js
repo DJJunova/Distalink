@@ -4,13 +4,12 @@ import { html, useState, useEffect, useRef } from '../lib/preact.js';
 import { useApp, useSession, setSession } from '../store.js';
 import { t } from '../lib/i18n.js';
 import { fmtWhen, fmtDuration, fmtNumber, fmtResName, fmtAgo } from '../lib/format.js';
-import { primaryAction, consoleState, mainConsole, profileOf, resolveUpscalerId, upscalerShort } from '../lib/domain.js';
+import { primaryAction, consoleState, profileOf, resolveUpscalerId, upscalerShort } from '../lib/domain.js';
 import { href, navigate } from '../lib/router.js';
 import { startStream, scanConsoles, wakeConsole } from '../lib/actions.js';
 import { QUICK_PRESETS, currentPreset, applyPreset } from '../lib/quick-presets.js';
 import { shownFps } from '../lib/framegen.js';
-import { getPref } from '../lib/prefs.js';
-import { showScene } from '../lib/scene.js';
+import { showScene, shownConsole } from '../lib/scene.js';
 import { usePad, useFirstFocus, steered } from '../lib/nav.js';
 import { lazy } from '../lib/lazy.js';
 import { Icon } from '../components/icon.js';
@@ -22,7 +21,7 @@ const RecentGames = lazy(() => import('../components/recent-games.js'), 'RecentG
 
 /** "Tu t'es arrêté là hier à 23 h 12, après 1 h 42 de jeu." */
 function lastLine(cons) {
-  if (!cons.registered) return t('play.needsPairing');
+  if (!cons.registered) return t(['ready', 'standby'].includes(cons.status) ? 'play.needsPairing' : 'play.pairOnce');
   const s = cons.lastSession;
   if (cons.status === 'offline' && cons.lastSeen > 0) return t('play.lastSeen', { when: fmtAgo(cons.lastSeen) });
   if (!s) return t('play.never');
@@ -84,8 +83,7 @@ export function Play() {
   const [consoles, profiles, psn] = useApp((s) => [s.consoles, s.profiles, s.psn]);
   const [selected, scanning] = useSession((s) => [s.selectedConsoleId, s.scanning]);
   const [busy, setBusy] = useState(false);
-  const shown = getPref('host.scene', null);
-  const cons = mainConsole(consoles, selected || (shown && shown.console));
+  const cons = shownConsole(consoles, selected);
   const view = useRef(null);
   useFirstFocus('play', view);
 

@@ -9,17 +9,17 @@ import { t, pick } from '../lib/i18n.js';
 import { href, navigate } from '../lib/router.js';
 import { getItem } from '../lib/schema.js';
 import { fmtNumber, fmtResName } from '../lib/format.js';
-import { mainConsole, defaultProfile, resolveUpscalerId, upscalerShort } from '../lib/domain.js';
+import { defaultProfile, resolveUpscalerId, upscalerShort } from '../lib/domain.js';
 import { setSetting, run } from '../lib/actions.js';
 import { smoothnessExtras } from '../lib/smoothness.js';
+import { pushToast } from '../lib/toasts.js';
 import { isOn } from '../lib/framegen.js';
-import { getPref } from '../lib/prefs.js';
 import { useStoreValue } from '../lib/mini-store.js';
 import { lazy } from '../lib/lazy.js';
-import { showScene, usePreview, moveSplit, previewStore } from '../lib/scene.js';
+import { showScene, shownConsole, usePreview, moveSplit, previewStore } from '../lib/scene.js';
 import { LOOK_FILTERS } from '../lib/look.js';
 import { SECTIONS, sectionOf } from '../lib/settings-map.js';
-import { usePad, steered, focusFirst, inputMode, useFirstFocus } from '../lib/nav.js';
+import { usePad, useStep, steered, focusFirst, inputMode, useFirstFocus } from '../lib/nav.js';
 import { Icon } from '../components/icon.js';
 import { Hints } from '../components/top.js';
 import { Sheet, Ways } from '../components/sheet.js';
@@ -33,9 +33,11 @@ const Application = lazy(() => import('./set-app.js'), 'Application');
 
 // ------------------------------------------------------------------ the picture, received and shown
 const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 10;
-/** Where the line can be: between the list and the panel, as shares of the window. */
+/** Where the line can be: between the list and the panel, as shares of the window. In a small
+ *  window there is no line (css/panels.css): the picture is the one shown, everywhere. */
 function reach() {
   const width = window.innerWidth || 1;
+  if (width <= 127 * rem()) return { from: 0, to: 0 };
   const from = (32 * rem()) / width;
   const sheet = Math.min(72 * rem(), width - 36 * rem()); // (--sheet, css/panels.css)
   return { from, to: Math.max(from + 0.02, (width - sheet - 5.2 * rem()) / width) };
@@ -44,6 +46,7 @@ function reach() {
 /** The line between the two, held with the mouse (the arrows of the keyboard move it too). */
 function Split() {
   const display = useApp((s) => s.system.display);
+  const line = useRef(null);
   const [at, setAt] = useState(0.46);
   const [, resized] = useState(0);
   useEffect(() => {
@@ -64,10 +67,11 @@ function Split() {
     place(share);
   };
   usePreview(from + at * (to - from));
+  useStep(line, (dir, again) => move(Math.max(0, Math.min(1, at + dir * (again ? 0.05 : 0.02)))));
   // With a controller: all received, half of each, all shown.
   usePad('extra', () => move(at > 0.7 ? 0.46 : at > 0.2 ? 0 : 1));
   const received = getState().profiles.length ? defaultProfile(getState().profiles).values['video.resolution'] : 1080;
-  return html`<input class="split-drag" type="range" min="0" max="1" step="0.002" value=${at} aria-label=${t('image.split')} onInput=${(e) => move(Number(e.target.value))} data-skip />
+  return html`<input ref=${line} class="split-drag" type="range" min="0" max="1" step="0.002" value=${at} aria-label=${t('image.split')} onInput=${(e) => move(Number(e.target.value))} data-skip />
     <div class="split" style=${`left:${((from + at * (to - from)) * 100).toFixed(3)}%`} aria-hidden="true">
       <span class="split-grip"><${Icon} name="compare" size=${26} /></span>
       <span class="split-tag split-tag--in">${t('image.received', { p: `${received}p` })}</span>
@@ -80,7 +84,7 @@ function Looks({ focus }) {
   const [settings, consoles] = useApp((s) => [s.settings, s.consoles]);
   const selected = useSession((s) => s.selectedConsoleId);
   const item = getItem('image.look');
-  const cons = mainConsole(consoles, selected);
+  const cons = shownConsole(consoles, selected);
   const picture = (cons && cons.scene && cons.scene.small) || 'assets/scenes/valley-small.jpg';
   const touched = TOUCHES.some((key) => settings[key] !== getItem(key).default);
   const ref = useRef(null);
@@ -125,7 +129,7 @@ function ImageMain({ focus }) {
   useEffect(() => {
     if (pending) run('system.probeGraphics');
   }, [pending]);
-  return html`<${SettingBlock} name="image.upscaler" focus=${focus} text=${text} end=${measured.ms === null ? t('image.measuring') : t('image.cost', { ms: fmtNumber(measured.ms, 1) })} />
+  return html`<${SettingBlock} name="image.upscaler" focus=${focus} text=${text} end=${measured.failed ? null : measured.ms === null ? t('image.measuring') : t('image.cost', { ms: fmtNumber(measured.ms, 1) })} />
     ${lacking(system.gpu).map(
       (part) => html`<p class="g-text" key=${part.state}>${t(`image.parts.${part.state}.text`, { list: part.list })}
         ${' '}<button type="button" class="link" onClick=${() => run('app.openExternal', { url: RELEASES_URL })}>${t('image.parts.download')}</button></p>`,
@@ -164,7 +168,12 @@ export function PageRows({ page, focus, section }) {
 function TouchReset() {
   const settings = useApp((s) => s.settings);
   const changed = TOUCHES.filter((key) => settings[key] !== getItem(key).default);
-  return html`<button type="button" class="btn btn--sm" disabled=${!changed.length} onClick=${() => changed.forEach((key) => run('settings.reset', { key }))}>${t('image.touchReset')}</button>`;
+  const reset = () => {
+    const before = changed.map((key) => [key, settings[key]]);
+    changed.forEach((key) => run('settings.reset', { key }));
+    pushToast({ level: 'info', message: t('image.touchReset.done'), action: { label: t('common.undo'), run: () => before.forEach(([key, value]) => setSetting(key, value)) } });
+  };
+  return html`<button type="button" class="btn btn--sm" disabled=${!changed.length} onClick=${reset}>${t('image.touchReset')}</button>`;
 }
 
 const PICTURED = ['image', 'motion'];
@@ -175,8 +184,7 @@ export function Settings({ route }) {
   const [consoles, updateReady] = useApp((s) => [s.consoles, !!s.app.update && ['available', 'ready'].includes(s.app.update.state)]);
   const selected = useSession((s) => s.selectedConsoleId);
   const focus = route.query.focus || null;
-  const shown = getPref('host.scene', null);
-  const cons = mainConsole(consoles, selected || (shown && shown.console));
+  const cons = shownConsole(consoles, selected);
   const section = sectionOf(route.parts[1]) || SECTIONS[0];
   const deep = route.parts.slice(2);
   const page = section.pages.find((p) => p.id === deep[0]) || null;
@@ -191,7 +199,7 @@ export function Settings({ route }) {
 
   // Back: from a page to its section, from the panel to the list, from the list to the home.
   usePad('back', () => {
-    if (deep.length) navigate(href('settings', section.id, ...deep.slice(0, -1).filter((part) => part !== 'profile')));
+    if (deep.length) navigate(href('settings', section.id, ...deep.slice(0, -1).filter((part) => !['profile', 'test'].includes(part))));
     else if (inputMode() !== 'mouse' && nav.current && !nav.current.contains(document.activeElement)) focusFirst(nav.current);
     else navigate(href('home'));
   });

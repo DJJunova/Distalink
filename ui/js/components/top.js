@@ -83,7 +83,7 @@ export function Top({ route, bare = false }) {
       ? html`<span class="grow"></span>`
       : html`<nav class="tabs" aria-label=${t('nav.label')}>
           <span class="key" aria-hidden="true">L1</span>
-          ${TABS.map((tab) => html`<a key=${tab.id} class="tab" href=${href(tab.id)} aria-current=${current === tab.id ? 'page' : null}>${t(tab.label)}${tab.id === 'settings' && news ? html`<span class="sr-only"> · ${t('nav.updateReady')}</span>` : null}</a>`)}
+          ${TABS.map((tab) => html`<a key=${tab.id} class="tab" href=${href(tab.id)} aria-current=${current === tab.id ? 'page' : null}>${t(tab.label)}${tab.id === 'settings' && news ? html`<i class="top-dot" title=${t('nav.updateReady')} /><span class="sr-only"> · ${t('nav.updateReady')}</span>` : null}</a>`)}
           <span class="key" aria-hidden="true">R1</span>
         </nav>
         <${Info} />

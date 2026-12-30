@@ -212,7 +212,14 @@ void App::CmdSceneShow(int64_t id, const json &args)
 		preview_.Again(kPreviewTouch); // (its shades are the page's too)
 	if(JsonValue<bool>(args, "home", false))
 	{
-		const json shown = { { "console", sceneConsole_ }, { "look", look } };
+		// (the next start begins with the console that always comes first, whichever is looked at now)
+		std::string first = sceneConsole_;
+		for(const auto &known : consoles_.All())
+		{
+			if(known.pinned && !known.hidden)
+				first = known.id;
+		}
+		const json shown = { { "console", first }, { "look", look } };
 		if(JsonValue<json>(settings_.UiJson(), kSceneShown, nullptr) != shown)
 			settings_.SetUi(kSceneShown, shown);
 	}

@@ -197,6 +197,7 @@ export function fold(str) {
   return String(str || '')
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u2018\u2019]/g, "'")
     .toLowerCase();
 }
 

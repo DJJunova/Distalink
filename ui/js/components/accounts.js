@@ -1,11 +1,13 @@
 // The two accounts Distalink can be linked to: PlayStation Network (pairing, playing away from
 // home) and Microsoft (the Xbox consoles of the account).
-import { html } from '../lib/preact.js';
+import { html, cx, useRef } from '../lib/preact.js';
 import { useApp } from '../store.js';
 import { t } from '../lib/i18n.js';
 import { run } from '../lib/actions.js';
 import { pushToast } from '../lib/toasts.js';
+import { isXbox } from '../lib/domain.js';
 import { Button } from './ui.js';
+import { useFound } from './row.js';
 
 /** Opens Sony's own sign-in window. */
 export async function psnLogin() {
@@ -28,9 +30,12 @@ function Account({ name, state, linked, onLogin, onLogout }) {
   </div>`;
 }
 
-export function Accounts() {
-  const [psn, xbox] = useApp((s) => [s.psn, s.xbox]);
-  return html`<section class="g">
+export function Accounts({ focus }) {
+  const [psn, xbox, some] = useApp((s) => [s.psn, s.xbox, s.consoles.some(isXbox)]);
+  const ref = useRef(null);
+  const found = focus === 'account.title';
+  useFound(ref, found);
+  return html`<section class=${cx('g', found && 'g--found')} ref=${ref}>
     <h2 class="g-head">${t('account.title')}</h2>
     <div class="rows">
       <${Account}
@@ -43,7 +48,7 @@ export function Accounts() {
       <${Account}
         name="Microsoft (Xbox)"
         linked=${xbox.signedIn}
-        state=${xbox.signedIn ? t('account.xbox.on', { gamertag: xbox.gamertag || '–' }) : t('account.xbox.off')}
+        state=${xbox.signedIn ? t(some ? 'account.xbox.on' : 'consoles.xbox.none', { gamertag: xbox.gamertag || '–' }) : t('account.xbox.off')}
         onLogin=${xboxLogin}
         onLogout=${() => run('xbox.logout')}
       />

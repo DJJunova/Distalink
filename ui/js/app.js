@@ -91,7 +91,7 @@ export function App() {
   const view = viewFor(phase, track, restarting);
   const sessionActive = phase !== 'idle' || !!restarting;
   // Only the bare in-game layer hands the keyboard to the host; everything else needs it.
-  const interactive = view !== 'stream' || streamPanel || dialogs.length > 0;
+  const interactive = view !== 'stream' || streamPanel || dialogs.length > 0 || xboxLogin;
 
   useEffect(() => {
     document.documentElement.dataset.view = view;

@@ -16,6 +16,7 @@ import { Icon } from '../components/icon.js';
 import { LogoGlyph } from '../components/logo.js';
 import { Segmented } from '../components/form.js';
 import { xboxLogin } from '../components/accounts.js';
+import { FindTips } from '../components/find-tips.js';
 import { PairingFlow } from './pairing.js';
 
 function ByAddress() {
@@ -78,7 +79,7 @@ function FindBody({ onPick }) {
         )}</div>`
       : scanning
         ? html`<div class="row" role="status"><${Spinner} /><span>${t('firstrun.find.searching')}</span></div>`
-        : html`<${Notice} tone="warn" title=${t('firstrun.find.noneTitle')}><ul class="bullets"><li>${t('consoles.tips.enable')}</li><li>${t('consoles.tips.rest')}</li><li>${t('consoles.tips.network')}</li></ul><//>`}
+        : html`<${Notice} tone="warn" title=${t('firstrun.find.noneTitle')}><${FindTips} /><//>`}
     <div class="flow-end">
       <${Button} icon="refresh" busy=${scanning} onClick=${scanConsoles}>${scanning ? t('conn.scanning') : t('firstrun.find.again')}<//>
       ${xbox.signedIn ? html`<${Button} icon="refresh" onClick=${() => run('xbox.refresh')}>${t('consoles.xbox.refresh')}<//>` : html`<${Button} icon="globe" onClick=${xboxLogin}>${t('find.xbox')}<//>`}

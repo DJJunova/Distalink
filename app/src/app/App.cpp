@@ -1980,8 +1980,9 @@ void App::ApplyAudio()
 
 void App::ApplyFrame(const json &frame)
 {
-	// { background: "#RRGGBB", dark: bool }, sent by the interface for its theme.
-	const std::string background = JsonString(frame, "background", "#0B1622");
+	// { background: "#RRGGBB", dark: bool }, sent by the interface for its theme. (A light one was
+	// left by a version before 1.0: the interface writes in white now, and says so in a moment.)
+	const std::string background = JsonValue<bool>(frame, "dark", true) ? JsonString(frame, "background", "#0B1622") : "#0B1622";
 	unsigned red = 0x0B, green = 0x16, blue = 0x22;
 	if(background.size() == 7 && background[0] == '#')
 	{
@@ -1998,7 +1999,7 @@ void App::ApplyFrame(const json &frame)
 	}
 	renderer_.SetIdleColor(static_cast<float>(red) / 255.0f, static_cast<float>(green) / 255.0f, static_cast<float>(blue) / 255.0f);
 	if(window_.Handle())
-		window_.SetFrameAppearance(RGB(red, green, blue), JsonValue<bool>(frame, "dark", true));
+		window_.SetFrameAppearance(RGB(red, green, blue), true);
 }
 
 void App::OnSettingChanged(const std::string &key)

@@ -82,6 +82,7 @@ function useLossWarning(threshold) {
  */
 function RumbleGlow({ strength }) {
   const ref = useRef(null);
+  useEffect(() => () => keepShown('rumble', false), []);
   useEffect(() => {
     const el = ref.current;
     const gain = Math.max(0.25, Math.min(2, (Number(strength) || 100) / 100));
@@ -91,7 +92,9 @@ function RumbleGlow({ strength }) {
       return v > 0 ? Math.min(1, Math.sqrt(v) * gain).toFixed(3) : '0';
     };
     const apply = (data) => {
-      if (data && (data.left > 0 || data.right > 0)) showFor(1500);
+      const there = !!data && (data.left > 0 || data.right > 0);
+      if (!there) showFor(1500); // (the page is not taken away between two of them)
+      keepShown('rumble', there);
       el.style.setProperty('--rumble-l', shown(data && data.left));
       el.style.setProperty('--rumble-r', shown(data && data.right));
     };
@@ -222,14 +225,16 @@ function ConsoleKeyboard({ text, onHide }) {
   <//>`;
 }
 
-function Reconnecting({ stream, attempts, max }) {
+/** The game may come back at any moment, and its player goes on pressing: only a button held ends the session. */
+function Reconnecting({ stream, attempts, max, pads }) {
   const shown = stream.reconnect ? stream.reconnect.attempt : attempts;
   const total = stream.reconnect ? stream.reconnect.max : max;
   return html`<div class="back" role="alertdialog" aria-label=${t('phase.reconnecting')}>
     <${Spinner} large />
     <h2 class="display">${t('connect.reconnecting.title')}</h2>
     <p>${shown > 0 && total > 0 ? t('connect.reconnecting.attempt', { n: shown, max: total }) : t('connect.reconnecting.text')}</p>
-    <${Button} autofocus data-first="true" onClick=${() => stopStream(false)}>${t('stream.stopSession')}<//>
+    <${Button} data-skip onClick=${() => stopStream(false)}>${t('stream.stopSession')}<//>
+    ${pads ? html`<p class="hold muted small"><${Icon} name="pad-right" size=${20} />${t('stream.holdToStop')}</p>` : null}
   </div>`;
 }
 
@@ -275,7 +280,9 @@ export function Game() {
     const id = setTimeout(() => setHint(false), 6000);
     return () => clearTimeout(id);
   }, []);
-  usePad('back', () => stopStream(false), !streaming);
+  usePad('back', (again) => {
+    if (again) stopStream(false);
+  }, !streaming);
 
   const toggleMenu = () => {
     if (!streaming) return;
@@ -448,6 +455,6 @@ export function Game() {
         />`
       : null}
     ${kbOpen && !menuOpen ? html`<${ConsoleKeyboard} text=${stream.keyboard.text} onHide=${() => setKbHidden(true)} />` : null}
-    ${streaming ? null : html`<${Reconnecting} stream=${stream} attempts=${track.attempts} max=${Number(settings['net.reconnectAttempts']) || 0} />`}
+    ${streaming ? null : html`<${Reconnecting} stream=${stream} attempts=${track.attempts} max=${Number(settings['net.reconnectAttempts']) || 0} pads=${pads} />`}
   </div>`;
 }

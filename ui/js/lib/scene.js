@@ -4,6 +4,8 @@
 // distances are shares of the window). A plain browser draws the same with an image and
 // gradients (components/mock-scene.js).
 import { call, on, isMock } from '../bridge.js';
+import { getPref } from './prefs.js';
+import { mainConsole } from './domain.js';
 import { createStore } from './mini-store.js';
 import { useEffect } from './preact.js';
 
@@ -39,6 +41,12 @@ function send() {
   if (!isMock()) call('scene.show', { console: id || '', look, fade, home }).catch(() => {});
 }
 
+/** The console the interface shows: the one chosen, the one always first, or the last shown. */
+export function shownConsole(consoles, selectedId) {
+  const last = getPref('host.scene', null);
+  return mainConsole(consoles, selectedId || (last && !consoles.some((c) => c.pinned) ? last.console : null));
+}
+
 /** @param name one of LOOKS. home: shown again at once at the next start. */
 export function showScene(id, name, { home = false } = {}) {
   wanted = { console: id || '', name, home };
@@ -53,7 +61,8 @@ export function tuneScene(userVeil, moves) {
 }
 
 // ------------------------------------------------------------------ the settings seen on the picture
-/** What the last change of the picture's settings costs, as the host measured it (null: being measured). */
+/** What the last change of the picture's settings costs, as the host measured it (null: being
+ *  measured; failed: it cannot be shown here). */
 export const previewStore = createStore({ upscaler: '', ms: null });
 on('preview', (data) => previewStore.set(data && !data.measuring ? { upscaler: data.upscaler, ms: data.upscaleMs } : { upscaler: '', ms: null }));
 
@@ -77,7 +86,7 @@ export function moveSplit(split) {
 export function usePreview(split) {
   useEffect(() => {
     sceneStore.patch({ split });
-    call('preview.start', { split }).catch(() => {});
+    call('preview.start', { split }).catch(() => previewStore.set({ upscaler: '', ms: null, failed: true }));
     return () => {
       clearTimeout(splitTimer);
       sceneStore.patch({ split: null });

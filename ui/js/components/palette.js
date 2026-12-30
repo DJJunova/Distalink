@@ -9,7 +9,7 @@ import { href, navigate } from '../lib/router.js';
 import { getSections, missingCapability, fold } from '../lib/schema.js';
 import { primaryAction } from '../lib/domain.js';
 import { scanConsoles, startStream, openPath, runDiagnostic, run, wakeConsole } from '../lib/actions.js';
-import { SECTIONS, settingHref } from '../lib/settings-map.js';
+import { SECTIONS, OWN_PLACES, settingHref } from '../lib/settings-map.js';
 import { psnLogin, xboxLogin } from './accounts.js';
 
 function buildEntries(state) {
@@ -76,12 +76,17 @@ function buildEntries(state) {
       }
     }
   }
+  for (const { id, at, words = [] } of OWN_PLACES) {
+    const target = href('settings', ...at, { focus: id });
+    add('settings', { id: `o-${id}`, icon: 'settings', label: t(id), sub: placeAt(target), keywords: words.map((w) => t(w)).join(' '), run: go(target) });
+  }
   return entries;
 }
 
 /** "Image › Retouches": where a setting is. */
-function placeOf(key) {
-  const [, section, page] = settingHref(key).split('?')[0].slice(1).split('/').filter(Boolean);
+const placeOf = (key) => placeAt(settingHref(key));
+function placeAt(target) {
+  const [, section, page] = target.split('?')[0].slice(1).split('/').filter(Boolean);
   if (!section) return t('nav.captures');
   if (page === 'profile') return t('profiles.heading');
   return page ? `${t(`set.${section}`)} › ${t(`set.${section}.${page}`)}` : t(`set.${section}`);

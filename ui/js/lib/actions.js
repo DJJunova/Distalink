@@ -84,6 +84,7 @@ export function startStream(consoleId, { profileId, via, wake } = {}) {
   if (via) args.via = via;
   if (wake) args.wake = true;
   lastAsked = args;
+  setSession({ selectedConsoleId: consoleId }); // (the home is about this one afterwards)
   return run('stream.start', args);
 }
 

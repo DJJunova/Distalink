@@ -10,6 +10,7 @@ import { href, navigate } from '../lib/router.js';
 import { showScene } from '../lib/scene.js';
 import { usePad } from '../lib/nav.js';
 import { Button, Progress } from '../components/ui.js';
+import { Icon } from '../components/icon.js';
 import { Modal } from '../components/modal.js';
 import { CodeInput } from '../components/form.js';
 import { Digits } from '../components/digits.js';
@@ -34,6 +35,7 @@ function PinDialog({ incorrect, stamp, onCancel }) {
     const res = await run('stream.sendPin', { pin: code });
     if (!res.ok) setBusy(false);
   };
+  usePad('back', onCancel);
   const typed = (code) => {
     setPin(code);
     if (code.length === 4) send(code);
@@ -53,7 +55,7 @@ function PinDialog({ incorrect, stamp, onCancel }) {
 }
 
 export function Join() {
-  const [stream, consoles, profiles, settings] = useApp((s) => [s.stream, s.consoles, s.profiles, s.settings]);
+  const [stream, consoles, profiles, settings, pads] = useApp((s) => [s.stream, s.consoles, s.profiles, s.settings, s.controllers.length > 0]);
   const restarting = useSession((s) => s.restarting);
   const track = useTrack();
   const [, setTick] = useState(0);
@@ -73,7 +75,8 @@ export function Join() {
   let title;
   let text = '';
   let progress = null;
-  let actions = html`<${Button} variant="outline" size="lg" autofocus data-first="true" onClick=${cancel}>${t('connect.cancel')}<//>`;
+  // (with a controller, only its "back" button: a second press on "Jouer" must not call it off)
+  let actions = html`<${Button} variant="outline" size="lg" data-skip onClick=${cancel}>${pads ? html`<${Icon} name="pad-right" size=${23} />` : null}${t('connect.cancel')}<//>`;
   if (phase === 'error') {
     const err = stream.error || { code: 'error', message: '', canRetry: false };
     title = t('connect.error.title');

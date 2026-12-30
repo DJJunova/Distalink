@@ -2,6 +2,7 @@
 import { useEffect, useForceUpdate } from './preact.js';
 
 const subs = new Set();
+const again = new Set();
 
 export function parseHash(hash = window.location.hash) {
   const raw = hash.replace(/^#\/?/, '');
@@ -41,7 +42,11 @@ export function href(...segments) {
 
 export function navigate(target, { replace = false } = {}) {
   const hash = target.startsWith('#') ? target : `#/${target.replace(/^\//, '')}`;
-  if (hash === window.location.hash) return;
+  if (hash === window.location.hash) {
+    // (nothing changes, but what it leads to is wanted in view once more)
+    for (const fn of [...again]) fn();
+    return;
+  }
   if (replace) {
     window.history.replaceState(null, '', hash);
     notify();
@@ -53,6 +58,12 @@ export function navigate(target, { replace = false } = {}) {
 export function onRouteChange(fn) {
   subs.add(fn);
   return () => subs.delete(fn);
+}
+
+/** The address that is there already was asked for again. */
+export function onAskedAgain(fn) {
+  again.add(fn);
+  return () => again.delete(fn);
 }
 
 export function useRoute() {

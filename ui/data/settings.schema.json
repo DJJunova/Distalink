@@ -690,7 +690,7 @@
             { "key": "system.launchAtLogin", "type": "bool", "default": false, "label": { "fr": "Lancer Distalink au démarrage de Windows", "en": "Start Distalink with Windows" } },
             { "key": "system.streamerMode", "type": "bool", "default": false, "live": true, "advanced": true,
               "label": { "fr": "Mode diffusion : masquer les informations sensibles", "en": "Streamer mode: hide sensitive information" },
-              "help": { "fr": "Adresses IP, identifiants et nom du Wi-Fi deviennent des points, et aucune image de tes parties n'est montrée. À activer avant de partager ton écran.", "en": "IP addresses, identifiers and the Wi-Fi name become dots, and no picture of your games is shown. Turn it on before sharing your screen." } }
+              "help": { "fr": "Adresses IP, identifiants et nom du Wi-Fi deviennent des points, et l'accueil ne montre ni ta dernière partie ni tes derniers jeux. À activer avant de partager ton écran.", "en": "IP addresses, identifiers and the Wi-Fi name become dots, and the home screen shows neither your last session nor your last games. Turn it on before sharing your screen." } }
           ]
         },
         {

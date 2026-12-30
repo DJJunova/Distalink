@@ -20,13 +20,13 @@
 .shelf:has(+ .games:not(.games--none)) .card--add .card-name { height: calc((1.7rem + 1.5rem) * 1.4 + 0.3rem); font-size: 1.5rem; line-height: 1.4; white-space: normal; }
 .shelf:has(+ .games:not(.games--none)) .card--add .card-sub { display: none; }
 
-@media (max-width: 1080px) {
+@container (max-width: 127rem) {
   .games-row { padding-right: 3rem; scroll-padding-right: 3rem; }
 }
 /* low windows: as the consoles do (app.css) */
-@media (max-height: 760px) {
+@container (max-height: 89.4rem) {
   .games-head { display: none; }
 }
-@media (max-height: 620px) {
+@container (max-height: 73rem) {
   .card--game, .shelf:has(+ .games:not(.games--none)) .card--add { width: 9rem; }
 }

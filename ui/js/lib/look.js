@@ -79,8 +79,9 @@ export function applyLook(look) {
 /** The look of an earlier version of the interface: what still means something is kept. */
 export function lookFromBefore(old) {
   if (!old || typeof old !== 'object') return null;
-  const { motion, hudStyle, hudScale, scale } = old;
-  return sanitizeLook({ ...DEFAULT_LOOK, motion, hudStyle, hudScale, scale });
+  const { motion, hudStyle, hudScale, hudOpacity, scale } = old;
+  // (100 was where the opacity stood by itself: nobody chose it)
+  return sanitizeLook({ ...DEFAULT_LOOK, motion, hudStyle, hudScale, scale, ...(hudOpacity !== 100 && { hudOpacity }) });
 }
 
 export const exportLook = () => ({ kind: 'distalink.look', version: 1, look: getLook() });

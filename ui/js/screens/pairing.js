@@ -8,7 +8,7 @@ import { run, startStream } from '../lib/actions.js';
 import { href, navigate } from '../lib/router.js';
 import { mask } from '../lib/domain.js';
 import { showScene } from '../lib/scene.js';
-import { usePad, useFirstFocus } from '../lib/nav.js';
+import { usePad, useFirstFocus, inputMode } from '../lib/nav.js';
 import { Button, Notice, Spinner, EmptyState } from '../components/ui.js';
 import { Icon } from '../components/icon.js';
 import { CodeInput } from '../components/form.js';
@@ -79,7 +79,13 @@ function CodeStep({ cons, code, setCode, consolePin, setConsolePin, onSubmit, no
   const ps4 = cons.kind === 'PS4';
   const off = cons.status === 'standby' || cons.status === 'offline';
   const ready = code.length === 8 && (!consolePin || consolePin.length === 4);
+  const form = useRef(null);
+  // With a controller: once the code is complete, there is only one thing left to press.
+  useEffect(() => {
+    if (ready && inputMode() === 'pad') form.current.querySelector('[type="submit"]').focus();
+  }, [ready]);
   return html`<form
+    ref=${form}
     class="stack stack--loose"
     novalidate
     onSubmit=${(e) => {
@@ -105,6 +111,7 @@ function CodeStep({ cons, code, setCode, consolePin, setConsolePin, onSubmit, no
       ? html`<div class="field">
           <span class="field-label">${t('pair.code.consolePin')}</span>
           <${CodeInput} length=${4} value=${consolePin} onChange=${setConsolePin} label=${t('pair.code.consolePin')} />
+          <${Digits} length=${4} value=${consolePin} onChange=${setConsolePin} />
           <p class="field-help">${t('pair.code.consolePinHelp')}</p>
         </div>`
       : html`<div><button type="button" class="link" onClick=${() => setMore(true)}>${t('pair.code.consolePinToggle')}</button></div>`}

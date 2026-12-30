@@ -5,9 +5,10 @@ import { t, pick } from '../lib/i18n.js';
 import { getItem, getSections, itemState, optionBlock, missingCapability, capabilityPending, unmetRequires, formatValue, describeRequires } from '../lib/schema.js';
 import { comboFromEvent, isUsableCombo, sameCombo, splitCombo } from '../lib/hotkeys.js';
 import { run, resetSetting } from '../lib/actions.js';
-import { changeSetting } from '../lib/smoothness.js';
+import { changeSetting, asksFirst } from '../lib/smoothness.js';
 import { fmtNumber } from '../lib/format.js';
 import { useStep } from '../lib/nav.js';
+import { onAskedAgain } from '../lib/router.js';
 import { useApp, getState } from '../store.js';
 import { Badge, Button, IconButton, Kbd } from './ui.js';
 import { Icon } from './icon.js';
@@ -36,11 +37,12 @@ function capabilityName(path) {
 // ------------------------------------------------------------------ one choice among several
 /**
  * The value, the ones before and after it one press away, and all of them behind it.
- * listed: only from the list (a choice that has consequences is not made in passing).
+ * listed: only from the list (a choice that has consequences is not made in passing; an option
+ * that opens something, "asks", is passed over).
  */
 export function Pick({ value, options, onChange, disabled = false, label, labelledBy, id, listed = false, place }) {
   const ref = useRef(null);
-  const open = options.filter((o) => !o.disabled || o.value === value);
+  const open = options.filter((o) => (!o.disabled && !o.asks) || o.value === value);
   const step = (dir) => {
     if (disabled || open.length < 2) return;
     const at = open.findIndex((o) => o.value === value);
@@ -66,6 +68,7 @@ export function choices(item, value, system, getValue) {
       value: o.value,
       label: pick(o.label),
       disabled: block !== null && !pending && o.value !== value,
+      asks: asksFirst(item.key, o.value),
       badge: block === 'needs' && !pending ? t('settings.unavailable') : block === 'requires' ? t('settings.taken') : o.experimental ? t('common.experimental') : null,
       badgeTone: o.experimental && !block ? 'warn' : null,
       title: block === 'needs' && !pending ? t('settings.needs', { cap: capabilityName(missing) }) : block === 'requires' ? describeRequires(unmetRequires(o.requires, getValue)) : null,
@@ -324,7 +327,9 @@ function controlOf({ item, value, onChange, system, getValue, disabled, id, labe
 }
 
 /** Puts forward what a link or a search led to. */
-function useFound(ref, found) {
+export function useFound(ref, found) {
+  const [times, asked] = useState(0);
+  useEffect(() => (found ? onAskedAgain(() => asked((n) => n + 1)) : undefined), [found]);
   useEffect(() => {
     if (!found || !ref.current) return undefined;
     // (one frame later: the panel puts itself back at its top when it changes)
@@ -336,7 +341,7 @@ function useFound(ref, found) {
       if (control) control.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [found]);
+  }, [found, times]);
 }
 
 function ResetButton({ item, value, onReset }) {
