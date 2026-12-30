@@ -83,6 +83,7 @@
 .ln .pick-value { width: 16.4rem; min-height: 4.4rem; padding: 0 0.6rem; font-size: 1.65rem; line-height: 1.15; }
 .ln .slider { width: 24rem; flex: none; margin-right: 1rem; }
 .ln .btn { min-width: 11rem; }
+.ln-note { padding: 1rem 2rem 1.2rem; font-size: 1.4rem; line-height: 1.4; color: var(--text-2); text-wrap: pretty; }
 [data-input="pad"] .ln .pick-value:focus, [data-input="keys"] .ln .pick-value:focus-visible { outline-offset: -0.1rem; }
 .menu .hints { left: 6.4rem; bottom: 1.6rem; }
 

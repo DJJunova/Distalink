@@ -130,6 +130,32 @@ export function newcomerConsole() {
   };
 }
 
+/** What is plugged into the PC of the preview: a capture card, and a webcam (which is not one). */
+export const CARDS = [
+  { id: 'usb#preview-card', name: 'Capture HDMI 4K', card: true },
+  { id: 'usb#preview-camera', name: 'Webcam HD', card: false },
+];
+
+export function cardOffer(cons, playing) {
+  const camera = cons.model === CARDS[1].name;
+  const formats = (camera ? ['1920x1080@30:MJPEG', '1280x720@30:YUY2'] : ['3840x2160@60:NV12', '3840x2160@60:P010', '2560x1440@120:NV12', '1920x1080@120:NV12', '1920x1080@60:NV12', '1920x1080@60:YUY2', '1280x720@60:MJPEG']).map((id) => {
+    const [, width, height, fps, pixels] = /(\d+)x(\d+)@(\d+):(\w+)/.exec(id);
+    return { id, width: Number(width), height: Number(height), fps: Number(fps), pixels, hdr: pixels === 'P010', compressed: pixels === 'MJPEG' };
+  });
+  return {
+    formats,
+    best: formats[0].id,
+    running: playing ? cons.card.format || formats[0].id : null,
+    sounds: [
+      { id: 'card', name: 'Audio HDMI (Capture HDMI 4K)' },
+      { id: 'mic', name: 'Microphone (Webcam HD)' },
+    ],
+    ownSound: camera ? '' : 'Audio HDMI (Capture HDMI 4K)',
+    soundWithPictures: false,
+    problem: null,
+  };
+}
+
 export const RUNNING_APPS = [
   { name: 'Lumen Rally', titleId: 'PPSA09001' },
   { name: 'Orbital Drift', titleId: 'PPSA09002' },

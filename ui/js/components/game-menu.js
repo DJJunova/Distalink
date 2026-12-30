@@ -6,7 +6,7 @@ import { useApp, getState } from '../store.js';
 import { t, pick } from '../lib/i18n.js';
 import { fmtFps, fmtDuration } from '../lib/format.js';
 import { getItem, formatValue } from '../lib/schema.js';
-import { profileOf, isXbox } from '../lib/domain.js';
+import { profileOf, isXbox, isCapture } from '../lib/domain.js';
 import { run, setSetting, stopStream, restartStream, windowAction } from '../lib/actions.js';
 import { askDialog, confirmDialog } from '../lib/dialogs.js';
 import { pushToast } from '../lib/toasts.js';
@@ -19,9 +19,12 @@ import { Slider } from './form.js';
 import { changeSetting } from '../lib/smoothness.js';
 import { Pick, choices } from './row.js';
 import { HealthChip } from './hud.js';
+import { CardLines } from './cards.js';
 import { Hints, WindowButtons, useWinbar } from './top.js';
 
 export async function leaveFlow() {
+  // (nothing can be asked of a console behind a capture card)
+  if (getState().stream.via === 'card') return stopStream(false);
   const mode = getState().settings['session.onDisconnect'];
   if (mode === 'leaveOn') return stopStream(false);
   if (mode === 'sleep') return stopStream(true);
@@ -149,17 +152,19 @@ function Display({ lower, onClose }) {
     <${Choice} name="hud.mode" label="HUD" keys="hud" />
     <${Press} label=${t('qm.fullscreen')} keys="fullscreen" action=${t(stream.fullscreen ? 'qm.leaveIt' : 'qm.turnOn')} pressed=${stream.fullscreen} onClick=${() => windowAction('toggleFullscreen')} />
     <${Choice} name="image.scaling" label=${t('qm.framing')} />
-    <${Line} label=${t('qm.profile')} sub=${t('qm.profile.sub')}><${Pick} listed place="top-start" label=${t('qm.profile')} value=${profile ? profile.id : ''} options=${options} onChange=${(id) => switchProfile(profiles.find((p) => p.id === id))} /><//>`;
+    ${stream.via === 'card' ? null : html`<${Line} label=${t('qm.profile')} sub=${t('qm.profile.sub')}><${Pick} listed place="top-start" label=${t('qm.profile')} value=${profile ? profile.id : ''} options=${options} onChange=${(id) => switchProfile(profiles.find((p) => p.id === id))} /><//>`}`;
 }
 
 function TheConsole({ onClose, onType }) {
   const [stream, settings, consoles] = useApp((s) => [s.stream, s.settings, s.consoles]);
-  const xbox = isXbox(consoles.find((c) => c.id === stream.consoleId));
+  const cons = consoles.find((c) => c.id === stream.consoleId);
+  const xbox = isXbox(cons);
   const tap = (button) => () => run('stream.button', { button, action: 'tap' });
   const go = t('qm.pressIt');
   const take = async () => {
     if ((await run('stream.captureMouse', { enabled: true })).ok) onClose();
   };
+  if (isCapture(cons)) return html`<${CardLines} cons=${cons} Line=${Line} Pick=${Pick} />`;
   return html`${xbox
       ? html`<${Press} label=${t('qm.pad.xbox')} action=${go} onClick=${tap('ps')} /><${Press} label=${t('qm.pad.view')} action=${go} onClick=${tap('share')} /><${Press} label=${t('qm.pad.menu')} action=${go} onClick=${tap('options')} />`
       : html`<${Press} label=${t('qm.pad.home')} action=${t('qm.show')} onClick=${() => run('stream.goHome')} /><${Press} label=${t('qm.pad.ps')} keys="psButton" action=${go} onClick=${tap('ps')} /><${Press} label=${t('qm.pad.create')} action=${go} onClick=${tap('share')} /><${Press} label=${t('qm.pad.options')} action=${go} onClick=${tap('options')} /><${Press} label=${t('qm.pad.touchpad')} action=${go} onClick=${tap('touchpad')} />`}
@@ -275,12 +280,12 @@ export function GameMenu({ onClose, lower, onType }) {
     <div class="menu-shade" />
     <div class="winbar" data-shown="true"><div class="winbar-in"><${WindowButtons} onClose=${leaveFlow} closeLabel=${t('stream.win.leave')} /></div></div>
     <div class="menu-who"><strong class="truncate">${name || t('qm.title')}</strong><${Since} at=${startedAt} via=${via} /></div>
-    <section class="panel" ref=${panel} key=${thing} aria-label=${t(`qm.${thing}`)} style=${left === null ? 'visibility:hidden' : `left:${left}px`} data-region="lines">
+    <section class="panel" ref=${panel} key=${thing} aria-label=${t(thing === 'console' && via === 'card' ? 'qm.card' : `qm.${thing}`)} style=${left === null ? 'visibility:hidden' : `left:${left}px`} data-region="lines">
       <${Panel} lower=${lower} onClose=${onClose} onType=${onType} />
     </section>
     <nav class="dock" aria-label=${t('qm.title')} data-region="dock">
       ${THINGS.map(
-        (x) => html`<button type="button" key=${x.id} class="dock-it" data-thing=${x.id} aria-expanded=${x.id === thing ? 'true' : 'false'} data-first=${x.id === thing ? 'true' : null} onFocus=${() => steered() && x.id !== thing && choose(x.id)} onClick=${() => choose(x.id, inputMode() !== 'mouse')}><${Icon} name=${x.icon} size=${27} /><span>${t(`qm.${x.id}`)}</span></button>`,
+        (x) => html`<button type="button" key=${x.id} class="dock-it" data-thing=${x.id} aria-expanded=${x.id === thing ? 'true' : 'false'} data-first=${x.id === thing ? 'true' : null} onFocus=${() => steered() && x.id !== thing && choose(x.id)} onClick=${() => choose(x.id, inputMode() !== 'mouse')}><${Icon} name=${x.id === 'console' && via === 'card' ? 'usb' : x.icon} size=${27} /><span>${t(x.id === 'console' && via === 'card' ? 'qm.card' : `qm.${x.id}`)}</span></button>`,
       )}
       <i class="dock-sep" />
       <button type="button" class="dock-it" title=${withKeys(t('qm.screenshot'), 'screenshot')} onClick=${capture}><${Icon} name="camera" size=${27} /><span>${t('qm.screenshot')}</span></button>

@@ -370,7 +370,7 @@ bool App::StartXboxStream(const ConsoleEntry &console, const StreamProfile &prof
 				"\"Enable remote features\".");
 		return false;
 	}
-	if(psSession_->Active())
+	if(AnotherSession(xboxSession_.get()))
 	{
 		errorCode = "busy";
 		errorMessage = Tr("Quitte d'abord le flux en cours.", "Leave the current stream first.");

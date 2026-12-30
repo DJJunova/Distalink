@@ -1,0 +1,4 @@
+LIBRARY distalink_fake_card
+EXPORTS
+	DllGetClassObject PRIVATE
+	DllCanUnloadNow PRIVATE

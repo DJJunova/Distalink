@@ -6,7 +6,7 @@ import { t, typo, getLang } from '../lib/i18n.js';
 import { setPref } from '../lib/prefs.js';
 import { run, scanConsoles, setSetting } from '../lib/actions.js';
 import { navigate, href } from '../lib/router.js';
-import { consoleState, mask, isXbox } from '../lib/domain.js';
+import { consoleState, mask, isXbox, isCapture } from '../lib/domain.js';
 import { isValidHost } from '../lib/hosts.js';
 import { pushToast } from '../lib/toasts.js';
 import { showScene } from '../lib/scene.js';
@@ -17,6 +17,7 @@ import { LogoGlyph } from '../components/logo.js';
 import { Segmented } from '../components/form.js';
 import { xboxLogin } from '../components/accounts.js';
 import { FindTips } from '../components/find-tips.js';
+import { PluggedCards } from '../components/cards.js';
 import { PairingFlow } from './pairing.js';
 
 function ByAddress() {
@@ -62,7 +63,8 @@ function FindBody({ onPick }) {
   useEffect(() => {
     scanConsoles();
   }, []);
-  const list = [...consoles].sort((a, b) => Number(a.registered) - Number(b.registered));
+  // (the capture cards have their own place below)
+  const list = consoles.filter((c) => !isCapture(c)).sort((a, b) => Number(a.registered) - Number(b.registered));
   return html`<div>
       <h1 class="display">${t('firstrun.find.title')}</h1>
       <p class="flow-text">${t('find.text')}</p>
@@ -84,6 +86,7 @@ function FindBody({ onPick }) {
       <${Button} icon="refresh" busy=${scanning} onClick=${scanConsoles}>${scanning ? t('conn.scanning') : t('firstrun.find.again')}<//>
       ${xbox.signedIn ? html`<${Button} icon="refresh" onClick=${() => run('xbox.refresh')}>${t('consoles.xbox.refresh')}<//>` : html`<${Button} icon="globe" onClick=${xboxLogin}>${t('find.xbox')}<//>`}
     </div>
+    <${PluggedCards} onPick=${(id) => onPick({ id, registered: true })} />
     <${ByAddress} />`;
 }
 

@@ -6,7 +6,7 @@ import { pushToast, notifySoon } from './toasts.js';
 import { t, has, typo } from './i18n.js';
 import { getItem } from './schema.js';
 import { getPref, setPref } from './prefs.js';
-import { mainConsole, isXbox } from './domain.js';
+import { mainConsole, isPlayStation } from './domain.js';
 
 /** Shows the right message for a rejected command. */
 export function reportError(err) {
@@ -154,8 +154,8 @@ export const windowAction = (action) => run('app.window', { action });
 export function runDiagnostic(asked = {}) {
   let target = asked || {};
   // The diagnostic measures the path to a PlayStation of the home network: an Xbox is reached
-  // through Microsoft's servers, and the host has no address to test for it.
-  const consoles = (getState().consoles || []).filter((c) => !isXbox(c));
+  // through Microsoft's servers, a capture card by its cable.
+  const consoles = (getState().consoles || []).filter(isPlayStation);
   if (target.consoleId && !consoles.some((c) => c.id === target.consoleId)) target = {};
   if (!target.consoleId && !target.host) {
     // Asked without saying which console (home, command palette): the one measured last

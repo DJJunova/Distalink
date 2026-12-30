@@ -178,6 +178,7 @@ void App::CmdConsolesScan(int64_t id, const json &)
 	lastNetworkRefreshMs_ = SteadyMs();
 	// (the Xbox consoles' states come from Xbox Live: asked again too)
 	RefreshXboxConsoles();
+	InitCards();
 	Reply(id);
 	PushState({ "system" });
 }
@@ -218,6 +219,8 @@ void App::CmdConsolesUpdate(int64_t id, const json &args)
 		ReplyError(id, "busy", Tr("Cette console est en cours d'utilisation.", "This console is in use."));
 		return;
 	}
+	if(patch.contains("card") && !PatchCard(id, *console, patch["card"]))
+		return;
 	if(patch.contains("hidden"))
 	{
 		const bool hidden = JsonValue<bool>(patch, "hidden", false);
@@ -287,6 +290,7 @@ void App::CmdConsolesRemove(int64_t id, const json &args)
 	}
 	consoles_.Flush();
 	scenes_.Remove(consoleId); // (its last picture goes with it)
+	cardOffers_.erase(consoleId);
 	Reply(id);
 	ConsolesChanged();
 }
@@ -305,7 +309,7 @@ void App::CmdConsolesWake(int64_t id, const json &args)
 		Reply(id);
 		return;
 	}
-	if(!console->registered || console->host.empty())
+	if(!console->registered || console->host.empty() || console->capture)
 	{
 		ReplyError(id, "not_registered", Tr("Seule une console appairée peut être réveillée.", "Only a paired console can be woken up."));
 		return;
@@ -636,7 +640,7 @@ void App::LinkPsnDevices()
 			bool changed = false;
 			for(auto &console : consoles_.All())
 			{
-				if(!console.registered)
+				if(!console.registered || !console.OnNetwork())
 					continue;
 				// PlayStation Network knows the console by the name it gives itself, not
 				// by the one it may have been given here.

@@ -53,6 +53,11 @@ const wchar_t kBridgeTestScript[] = LR"JS(
   await step('cancel a sign-in that is not running', 'xbox.loginCancel', undefined, 'ok');
   await step('sign out without an account', 'xbox.logout', undefined, 'ok');
   await step('refresh the Xbox list without an account', 'xbox.refresh', undefined, 'ok');
+  // Capture cards: listed without opening anything; what is not one is refused.
+  await step('list the capture cards', 'cards.list', undefined, 'ok', (v) =>
+    must(Array.isArray(v) && v.every((d) => d.id && d.name && typeof d.card === 'boolean' && d.consoleId === null), 'a list, none added'));
+  await step('refuse an unknown card', 'cards.add', { id: 'no such card' }, 'not_found');
+  await step('refuse the offer of an unknown card', 'cards.offer', { consoleId: 'aabbccddeeff' }, 'not_found');
   await step('automatic updates setting', 'settings.set', { key: 'system.updates', value: 'notify' }, 'ok');
   await step('automatic updates back', 'settings.reset', { key: 'system.updates' }, 'ok');
   await step('set a setting', 'settings.set', { key: 'image.sharpen', value: 25 }, 'ok');

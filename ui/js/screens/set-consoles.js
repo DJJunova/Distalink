@@ -4,7 +4,7 @@ import { html, useEffect, useLatest, useRef, useState } from '../lib/preact.js';
 import { useApp, useSession, setSession, useStreamerMode } from '../store.js';
 import { t, tn } from '../lib/i18n.js';
 import { fmtAgo, fmtWhen, fmtDuration, fmtMs } from '../lib/format.js';
-import { consoleState, mask, isXbox, defaultProfile, hasOwnProfile, profileOf } from '../lib/domain.js';
+import { consoleState, mask, isXbox, isCapture, isPlayStation, defaultProfile, hasOwnProfile, profileOf } from '../lib/domain.js';
 import { href, navigate } from '../lib/router.js';
 import { run, scanConsoles, updateConsole, removeConsole } from '../lib/actions.js';
 import { confirmDialog } from '../lib/dialogs.js';
@@ -18,6 +18,7 @@ import { Icon } from '../components/icon.js';
 import { Sheet } from '../components/sheet.js';
 import { SettingRow, SettingRows, ProfilePick, relevant } from '../components/row.js';
 import { Switch, TextField } from '../components/form.js';
+import { CardSettings } from '../components/cards.js';
 
 const CONSOLES = () => href('settings', 'consoles');
 const profileHref = (id, query) => href('settings', 'consoles', 'profile', id, query);
@@ -86,12 +87,14 @@ function ConsolePage({ cons }) {
   const profiles = useApp((s) => s.profiles);
   const hide = useStreamerMode();
   const xbox = isXbox(cons);
+  const card = isCapture(cons);
   const usual = defaultProfile(profiles);
   const own = hasOwnProfile(cons, profiles);
+  const removal = card ? 'cards.remove.text' : cons.registered ? 'consoles.remove.textPaired' : 'consoles.remove.text';
   const remove = async () => {
     const ok = await confirmDialog({
       title: t('consoles.remove.title', { name: cons.name }),
-      text: cons.registered ? t('consoles.remove.textPaired') : t('consoles.remove.text'),
+      text: t(removal),
       confirmLabel: t('consoles.remove.confirm'),
       danger: true,
     });
@@ -105,7 +108,7 @@ function ConsolePage({ cons }) {
     pushToast({ level: 'info', message: t('consoles.hide.done', { name: cons.name }) });
     navigate(CONSOLES(), { replace: true });
   };
-  const facts = [cons.model || cons.kind, cons.firmware ? t('consoles.firmware', { v: cons.firmware }) : null, cons.manual ? t('consoles.manual') : null, xbox ? t('consoles.viaXbox') : null, cons.registered && cons.internetPlay ? t('consoles.internetPlay') : null].filter(Boolean);
+  const facts = [card && cons.model === cons.name ? t('cards.kind') : cons.model || cons.kind, cons.firmware ? t('consoles.firmware', { v: cons.firmware }) : null, cons.manual ? t('consoles.manual') : null, xbox ? t('consoles.viaXbox') : null, cons.registered && cons.internetPlay ? t('consoles.internetPlay') : null].filter(Boolean);
   return html`<${Sheet} id=${`c/${cons.id}`} title=${cons.name} back=${CONSOLES()} end=${html`<${Button} variant="primary" icon="play" onClick=${() => { setSession({ selectedConsoleId: cons.id }); navigate(href('home')); }}>${t('consoles.show')}<//>`}>
     <p class="sheet-note"><span class="cons-sub"><i class="dot" data-s=${cons.status} />${consoleState(cons)} · ${facts.join(' · ')}</span>
       ${cons.lastSession
@@ -113,19 +116,23 @@ function ConsolePage({ cons }) {
             when: fmtWhen(cons.lastSession.startedAt), duration: fmtDuration(cons.lastSession.durationSec), profile: cons.lastSession.profileName,
             latency: cons.lastSession.avgLatencyMs > 0 ? t('consoles.lastSession.latency', { latency: fmtMs(cons.lastSession.avgLatencyMs) }) : '',
           })
-        : cons.lastSeen ? t('consoles.lastSeen', { when: fmtAgo(cons.lastSeen) }) : t('consoles.neverSeen')}</p>
+        : card ? '' : cons.lastSeen ? t('consoles.lastSeen', { when: fmtAgo(cons.lastSeen) }) : t('consoles.neverSeen')}</p>
     ${xbox && cons.streamingOff ? html`<${Notice} tone="warn">${t('consoles.xbox.off')}<//>` : null}
-    ${!xbox && cons.status === 'offline' ? html`<${Notice} title=${t('consoles.lost.title')}><${FindTips} /><//>` : null}
+    ${isPlayStation(cons) && cons.status === 'offline' ? html`<${Notice} title=${t('consoles.lost.title')}><${FindTips} /><//>` : null}
+    ${card ? html`<p class="sheet-note">${t('cards.black')}</p>` : null}
     <div class="rows">
       <div class="r r--under"><div class="r-text"><span class="r-name" id="c-name">${t('consoles.rename.label')}</span></div><div class="r-ctl"><${TextField} value=${cons.name} maxLength=${40} labelledBy="c-name" validate=${(v) => (v.trim() ? '' : t('consoles.rename.empty'))} onCommit=${(name) => updateConsole(cons.id, { name: name.trim() })} /></div></div>
-      ${cons.registered
-        ? html`<div class="r r--under"><div class="r-text"><span class="r-name" id="c-profile">${t('consoles.profile')}</span><span class="r-help">${own ? profileOf(cons, profiles).summary : t('consoles.profile.usual', { name: usual ? usual.name : '' })}</span></div><div class="r-ctl"><${ProfilePick} value=${own ? cons.defaultProfileId : ''} none=${t('home.hero.profileDefault')} labelledBy="c-profile" onChange=${(id) => updateConsole(cons.id, { defaultProfileId: id || null })} /></div></div>
-            <${Line} name=${t('consoles.pinned')} help=${t('consoles.pinned.help')} label id="c-pin"><${Switch} id="c-pin" checked=${cons.pinned} label=${t('consoles.pinned')} onChange=${(on) => updateConsole(cons.id, { pinned: on })} /><//>`
+      ${card ? html`<${CardSettings} cons=${cons} />` : null}
+      ${cons.registered && !card
+        ? html`<div class="r r--under"><div class="r-text"><span class="r-name" id="c-profile">${t('consoles.profile')}</span><span class="r-help">${own ? profileOf(cons, profiles).summary : t('consoles.profile.usual', { name: usual ? usual.name : '' })}</span></div><div class="r-ctl"><${ProfilePick} value=${own ? cons.defaultProfileId : ''} none=${t('home.hero.profileDefault')} labelledBy="c-profile" onChange=${(id) => updateConsole(cons.id, { defaultProfileId: id || null })} /></div></div>`
         : null}
-      ${xbox ? null : html`<div class="r r--under"><div class="r-text"><span class="r-name" id="c-host">${t('consoles.addDialog.label')}</span><span class="r-help">${t('consoles.address.help')}</span></div><div class="r-ctl">${hide ? html`<span class="mono">${mask(cons.host, true)}</span>` : html`<${TextField} value=${cons.host} mono placeholder="192.168.1.20" labelledBy="c-host" validate=${(v) => (isValidHost(v.trim()) ? '' : t('consoles.addDialog.invalid'))} onCommit=${(host) => updateConsole(cons.id, { host: host.trim() })} />`}</div></div>`}
-      ${xbox ? null : html`<${Line} name=${cons.registered ? t('consoles.pairAgain') : t('action.pair')} help=${t(cons.registered ? 'consoles.pairAgain.help' : 'play.pairOnce')}><${ButtonLink} size="sm" icon="link" variant=${cons.registered ? 'soft' : 'solid'} href=${href('pair', cons.id)}>${cons.registered ? t('consoles.pairAgain') : t('action.pair')}<//><//>`}
-      <${Line} name=${t('consoles.hide.action')} help=${t('consoles.hide.help')}><${Button} size="sm" icon="eye-off" onClick=${setAside}>${t('consoles.hide.action')}<//><//>
-      ${(cons.registered || cons.manual) && !xbox ? html`<${Line} name=${t('consoles.remove.action')} help=${t(cons.registered ? 'consoles.remove.textPaired' : 'consoles.remove.text')}><${Button} size="sm" variant="danger" icon="trash" onClick=${remove}>${t('consoles.remove.action')}<//><//>` : null}
+      ${cons.registered
+        ? html`<${Line} name=${t('consoles.pinned')} help=${t('consoles.pinned.help')} label id="c-pin"><${Switch} id="c-pin" checked=${cons.pinned} label=${t('consoles.pinned')} onChange=${(on) => updateConsole(cons.id, { pinned: on })} /><//>`
+        : null}
+      ${!isPlayStation(cons) ? null : html`<div class="r r--under"><div class="r-text"><span class="r-name" id="c-host">${t('consoles.addDialog.label')}</span><span class="r-help">${t('consoles.address.help')}</span></div><div class="r-ctl">${hide ? html`<span class="mono">${mask(cons.host, true)}</span>` : html`<${TextField} value=${cons.host} mono placeholder="192.168.1.20" labelledBy="c-host" validate=${(v) => (isValidHost(v.trim()) ? '' : t('consoles.addDialog.invalid'))} onCommit=${(host) => updateConsole(cons.id, { host: host.trim() })} />`}</div></div>`}
+      ${!isPlayStation(cons) ? null : html`<${Line} name=${cons.registered ? t('consoles.pairAgain') : t('action.pair')} help=${t(cons.registered ? 'consoles.pairAgain.help' : 'play.pairOnce')}><${ButtonLink} size="sm" icon="link" variant=${cons.registered ? 'soft' : 'solid'} href=${href('pair', cons.id)}>${cons.registered ? t('consoles.pairAgain') : t('action.pair')}<//><//>`}
+      ${card ? null : html`<${Line} name=${t('consoles.hide.action')} help=${t('consoles.hide.help')}><${Button} size="sm" icon="eye-off" onClick=${setAside}>${t('consoles.hide.action')}<//><//>`}
+      ${(cons.registered || cons.manual) && !xbox ? html`<${Line} name=${t(card ? 'cards.remove' : 'consoles.remove.action')} help=${t(removal)}><${Button} size="sm" variant="danger" icon="trash" onClick=${remove}>${t(card ? 'cards.remove' : 'consoles.remove.action')}<//><//>` : null}
     </div>
   <//>`;
 }

@@ -10,12 +10,15 @@
 //  - the colour tables read from .cube files (render/ColorTable);
 //  - the watch kept on NVIDIA Reflex's wait, which must never hold the stream back (render/ReflexWatch);
 //  - the picture behind the interface: which are worth keeping, how dark the shades must be for
-//    words to be read on them (render/Backdrop), and their files (app/Scenes, util/Picture).
+//    words to be read on them (render/Backdrop), and their files (app/Scenes, util/Picture);
+//  - what is chosen among the formats of a capture card, what makes one, what becomes of its
+//    pixels and how its missing pictures are counted (capture/CaptureFormats).
 // Built on demand: cmake --build <build folder> --target psr_logic_check
 #include "pacing_rig.h"
 
 #include "app/Scenes.h"
 #include "app/StreamWatch.h"
+#include "capture/CaptureFormats.h"
 #include "render/Backdrop.h"
 #include "render/Cadence.h"
 #include "render/ColorTable.h"
@@ -3382,6 +3385,148 @@ void CheckPictureFiles()
 	std::filesystem::remove_all(folder);
 }
 
+// ------------------------------------------------------------------- capture cards
+
+using namespace psr;
+
+std::vector<CaptureFormat> CardFormats(std::initializer_list<const char *> ids)
+{
+	std::vector<CaptureFormat> formats;
+	for(const char *id : ids)
+	{
+		const std::optional<CaptureFormat> format = ParseCaptureFormat(id);
+		Check(format.has_value() && format->Id() == id, std::string("the format ") + id + " does not survive being written down");
+		formats.push_back(*format);
+	}
+	return formats;
+}
+
+void CheckCaptureChoice()
+{
+	const auto best = [](std::initializer_list<const char *> ids) {
+		const auto chosen = BestCaptureFormat(CardFormats(ids));
+		return chosen ? chosen->Id() : std::string("none");
+	};
+	const auto is = [&](const std::string &seen, const char *wanted, const char *card) { Check(seen == wanted, std::string(card) + ": " + seen + " chosen instead of " + wanted); };
+	is(best({ "1920x1080@30:YUY2", "1920x1080@60:MJPEG", "1280x720@60:MJPEG", "1280x720@30:YUY2", "720x480@60:YUY2" }), "1920x1080@60:MJPEG", "a small USB 2 adapter");
+	is(best({ "3840x2160@30:NV12", "2560x1440@60:NV12", "1920x1080@120:NV12", "1920x1080@60:NV12", "1920x1080@60:YUY2", "1920x1080@60:P010" }), "2560x1440@60:NV12", "a USB 3 card with 1440p");
+	is(best({ "3840x2160@60:NV12", "3840x2160@60:P010", "3840x2160@144:MJPEG", "2560x1440@144:NV12", "1920x1080@240:NV12" }), "3840x2160@60:NV12", "a card with 4K at 60");
+	is(best({ "3840x2160@30:NV12", "3840x2160@60:MJPEG", "1920x1080@60:NV12" }), "1920x1080@60:NV12", "4K at 60 only when compressed");
+	is(best({ "3840x2160@30:NV12", "1920x1080@30:NV12" }), "3840x2160@30:NV12", "a card without 60");
+	is(best({ "1920x1200@60:YUY2", "1920x1080@60:YUY2", "2560x1080@60:YUY2" }), "1920x1080@60:YUY2", "other shapes than a television's");
+	is(best({ "1920x1080@120:NV12", "1920x1080@60:NV12", "1920x1080@240:NV12" }), "1920x1080@60:NV12", "several rates");
+	is(best({ "1920x1080@60:P010" }), "1920x1080@60:P010", "HDR only");
+	is(best({ "3840x2160@15:MJPEG", "320x240@60:YUY2" }), "none", "nothing to play with");
+	Check(!BestCaptureFormat({}), "something chosen among nothing");
+
+	const auto formats = CardFormats({ "1920x1080@60:NV12", "1920x1080@60:P010", "3840x2160@60:NV12", "1280x720@60:YUY2" });
+	const auto chosen = [&](const char *id) { return ChooseCaptureFormat(formats, id)->Id(); };
+	Check(chosen("1920x1080@60:P010") == "1920x1080@60:P010" && chosen("") == "3840x2160@60:NV12", "the user's choice is not kept");
+	Check(chosen("1280x720@60:MJPEG") == "1280x720@60:YUY2", "the same picture in other pixels");
+	Check(chosen("3840x2160@60:P010") == "3840x2160@60:NV12" && chosen("1280x720@60:P010") == "3840x2160@60:NV12", "HDR taken for the same picture");
+	Check(chosen("not a format") == "3840x2160@60:NV12" && !ParseCaptureFormat("1920x1080@60:H264") && !ParseCaptureFormat("0x1080@60:NV12")
+					&& !ParseCaptureFormat("1920x1080@:NV12") && !ParseCaptureFormat("1920x1080:NV12@60") && !ParseCaptureFormat("-1920x1080@60:NV12"),
+			"a text taken for a format");
+
+	// 59.94 and 60 are one choice, the faster of the two.
+	std::vector<CaptureFormat> twice = CardFormats({ "1920x1080@60:NV12", "1920x1080@60:NV12" });
+	twice[0].rate = 60000;
+	twice[0].per = 1001;
+	const auto offered = OfferedCaptureFormats(twice);
+	Check(offered.size() == 1 && offered[0].per == 1 && twice[0].Id() == "1920x1080@60:NV12", "59.94 offered beside 60");
+	const auto listed = OfferedCaptureFormats(CardFormats({ "1920x1080@60:YUY2", "3840x2160@30:NV12", "1920x1080@120:YUY2", "1920x1080@60:NV12" }));
+	Check(listed.size() == 4 && listed[0].width == 3840 && listed[1].rate == 120 && listed[2].pixels == CapturePixels::Nv12, "the formats are not in order");
+}
+
+void CheckCaptureNames()
+{
+	for(const char *name : { "Game Capture HD60 X", "Elgato 4K X", "Cam Link 4K", "Live Gamer Ultra 2.1", "USB Video", "AVerMedia HD Capture GC573 1", "Decklink Video Capture", "Razer Ripsaw HD HDMI", "ShadowCast 2" })
+		Check(LooksLikeCaptureCard(name, ""), std::string(name) + " is not taken for a card");
+	for(const char *name : { "Insta360 Link 2", "OBS Virtual Camera", "HD Pro Webcam C920", "Elgato Facecam", "Integrated Camera", "Live Streamer CAM 313", "Razer Kiyo Pro", "Logitech BRIO", "USB Video Device" })
+		Check(!LooksLikeCaptureCard(name, "\\\\?\\usb#vid_2e1a&pid_4c04&mi_00#9&3a2f&0&0000#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\\global"), std::string(name) + " is taken for a card");
+	const char *plain = "\\\\?\\usb#vid_534d&pid_2109&mi_00#7&2d1ab2&0&0000#{65e8773d-8f56-11d0-a3b9-00a0c9223196}\\global";
+	Check(LooksLikeCaptureCard("HD Video", plain) && CaptureModel(plain) == "vid_534d&pid_2109&mi_00", "a card is not known by its maker");
+	Check(CaptureModel("usb#vid_534d&pid_2109&mi_00#7&2d1ab2&0&0000") == "vid_534d&pid_2109&mi_00" && CaptureModel("").empty() && CaptureModel("nothing").empty(), "the model of a card");
+	Check(SameCaptureName("Game Capture 4K60 Pro MK.2", "Game Capture 4K60 Pro MK.2 Audio") && SameCaptureName("AVerMedia HD Capture GC573 1", "HDMI (Live Gamer 4K GC573)"),
+			"the sound of a card is not known by its name");
+	Check(!SameCaptureName("Game Capture HD60 Pro", "Microphone (Sound Blaster AE-7)") && !SameCaptureName("Game Capture HD60 Pro", "What U Hear (Sound Blaster AE-7)")
+					&& !SameCaptureName("USB Video", "Microphone (USB Audio Device)") && !SameCaptureName("Elgato Video Capture", "Elgato Wave:3"),
+			"any sound input is taken for a card's");
+}
+
+void CheckCapturePlaces()
+{
+	CapturePlaces places;
+	places.Start(60.0);
+	Random random;
+	int64_t place = 0;
+	// (ten minutes of a console at 59.94 through a card said to be at 60, its times off by up to 3 ms)
+	for(int i = 0; i < 36000; i++)
+		place = places.Next(static_cast<int64_t>(i * 1.0e6 / 59.94 + random.Next() * 3000.0));
+	Check(place == 35999 && places.Missing() == 0, "pictures missing from a card that sends them all");
+	places.Start(60.0);
+	int64_t lost = 0;
+	for(int i = 0; i < 6000; i++)
+	{
+		if(i % 100 == 50 || i % 100 == 51 || i % 100 == 80)
+			lost++;
+		else
+			place = places.Next(static_cast<int64_t>(i * 1.0e6 / 60.0 + random.Next() * 3000.0));
+	}
+	Check(place == 5999 && static_cast<int64_t>(places.Missing()) == lost, "the missing pictures are not the ones that are missing");
+	places.Start(60.0);
+	Check(places.Next(-1) == 0 && places.Next(-1) == 1 && places.Next(5) == 2 && places.Next(4) == 3 && places.Next(0) == 4, "a card without times");
+	const uint64_t before = places.Missing();
+	Check(places.Next(3600ll * 1000000) <= 700 && places.Missing() == before, "an hour of silence is not an hour of lost pictures");
+}
+
+void CheckCapturePixels()
+{
+	Random random;
+	const auto any = [&] { return static_cast<uint8_t>(random.Next() * 255.9); };
+	for(const int width : { 2, 16, 34, 642, 1920 })
+	{
+		const int height = 6;
+		const ptrdiff_t inStride = width * 2 + 6, lumaStride = width + 5, chromaStride = width + 9;
+		std::vector<uint8_t> in(static_cast<size_t>(inStride * height)), luma(static_cast<size_t>(lumaStride * height), 7), chroma(static_cast<size_t>(chromaStride * height / 2), 7);
+		for(uint8_t &value : in)
+			value = any();
+		for(const bool colourFirst : { false, true })
+		{
+			PackedToNv12(in.data(), inStride, luma.data(), lumaStride, chroma.data(), chromaStride, width, height, colourFirst);
+			for(int y = 0; y < height; y++)
+				for(int x = 0; x < width; x++)
+				{
+					Check(luma[static_cast<size_t>(y * lumaStride + x)] == in[static_cast<size_t>(y * inStride + x * 2 + (colourFirst ? 1 : 0))], "a point of a 4:2:2 picture is not its own");
+					const auto colour = [&](int line) { return in[static_cast<size_t>(line * inStride + x * 2 + (colourFirst ? 0 : 1))]; };
+					Check(chroma[static_cast<size_t>(y / 2 * chromaStride + x)] == (colour(y & ~1) + colour(y | 1) + 1) / 2, "a colour of a 4:2:2 picture is not its own");
+				}
+			for(int y = 0; y < height; y++)
+				Check(luma[static_cast<size_t>(y * lumaStride + width)] == 7, "written past the end of a line");
+		}
+		const int half = width / 2;
+		std::vector<uint8_t> u(static_cast<size_t>((half + 3) * height)), v(u.size());
+		for(size_t i = 0; i < u.size(); i++)
+		{
+			u[i] = any();
+			v[i] = any();
+		}
+		for(const int lines : { 1, 2 })
+		{
+			WeaveChroma(u.data(), v.data(), half + 3, chroma.data(), chromaStride, width, height, lines);
+			for(int y = 0; y < height / 2; y++)
+				for(int x = 0; x < half; x++)
+				{
+					const auto of = [&](const std::vector<uint8_t> &plane) {
+						const size_t a = static_cast<size_t>(y * lines * (half + 3) + x), b = lines == 2 ? a + static_cast<size_t>(half + 3) : a;
+						return (plane[a] + plane[b] + 1) / 2;
+					};
+					Check(chroma[static_cast<size_t>(y * chromaStride + x * 2)] == of(u) && chroma[static_cast<size_t>(y * chromaStride + x * 2 + 1)] == of(v), "two planes of colour are not woven as they should");
+				}
+		}
+	}
+}
+
 } // namespace
 
 int main()
@@ -3419,6 +3564,11 @@ int main()
 		CheckSceneNames();
 		CheckPictureFiles();
 		std::printf("Pictures behind the interface checks passed\n");
+		CheckCaptureChoice();
+		CheckCaptureNames();
+		CheckCapturePlaces();
+		CheckCapturePixels();
+		std::printf("Capture card checks passed\n");
 		return 0;
 	}
 	catch(const std::exception &e)

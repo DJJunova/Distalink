@@ -203,6 +203,10 @@ bool App::StartStream(const std::string &consoleId, const std::string &profileId
 		return false;
 	}
 
+	// A capture card: what is plugged into it, as it comes.
+	if(console->capture)
+		return StartCard(*console, errorCode, errorMessage);
+
 	// An Xbox: through Microsoft's streaming servers, with the profile chosen as below.
 	if(console->xbox)
 	{
@@ -213,7 +217,7 @@ bool App::StartStream(const std::string &consoleId, const std::string &profileId
 			chosen = &settings_.DefaultProfile();
 		return StartXboxStream(*console, *chosen, errorCode, errorMessage);
 	}
-	if(xboxSession_->Active())
+	if(AnotherSession(psSession_.get()))
 	{
 		errorCode = "busy";
 		errorMessage = Tr("Quitte d'abord le flux en cours.", "Leave the current stream first.");
@@ -459,6 +463,12 @@ std::string App::PsnTokenForStream()
 	return {};
 }
 
+bool App::AnotherSession(const RemoteSession *wanted) const
+{
+	const RemoteSession *const all[] = { psSession_.get(), xboxSession_.get(), cardSession_.get() };
+	return std::any_of(std::begin(all), std::end(all), [&](const RemoteSession *session) { return session && session != wanted && session->Active(); });
+}
+
 void App::LaunchStream(StreamRequest request)
 {
 	compare_ = false;
@@ -492,7 +502,7 @@ void App::OnStreamChanged()
 		streamEndAsked_ = false;
 		if(!stream_->Request().disableVideo)
 			renderer_.RequestStreamGraphics();
-		boost_.Begin(settings_.GetBool("display.keepAwake"), settings_.GetBool("net.highPriority"), settings_.GetBool("net.wifiStreamingMode"));
+		boost_.Begin(settings_.GetBool("display.keepAwake"), settings_.GetBool("net.highPriority"), settings_.GetBool("net.wifiStreamingMode") && !stream_->Request().isCapture);
 	}
 	// (not for a session without picture: there is nothing to fill the screen with)
 	// (decided once per session: after a reconnection the window stays as the user left it)
@@ -549,6 +559,9 @@ void App::OnStreamChanged()
 	}
 	if(active != wasStreamActive_)
 		UpdateWindowCorners();
+	// (a capture card says how many pictures per second it sends once it is open)
+	if(active && stream_->Request().fps != streamFpsGiven_)
+		ApplyRenderConfig();
 	wasStreamActive_ = active;
 	wasStreaming_ = streaming;
 	if(!streaming || (stream_ && stream_->Snapshot().keyboardOpen))
@@ -673,7 +686,7 @@ void App::SetMouseCaptured(bool captured)
 {
 	const std::string mode = settings_.GetString("mouse.mode");
 	const bool streaming = (stream_ && stream_->Streaming()) || DevStreamShown();
-	const bool possible = streaming && windowActive_ && !overlayInteractive_ && mode != "off";
+	const bool possible = streaming && windowActive_ && !overlayInteractive_ && mode != "off" && !(stream_ && stream_->Request().isCapture);
 	if(captured && !possible)
 		captured = false;
 	if(captured == mouseCaptured_)

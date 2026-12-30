@@ -20,6 +20,7 @@ export function statusLabel(status) {
 /** How a console is, in words. long: a sentence of the home rather than a line of a list. */
 export function consoleState(console, long = false) {
   if (!console.registered) return t('consoles.notPaired');
+  if (isCapture(console) && console.status !== 'unknown') return t(console.status === 'ready' ? 'cards.plugged' : 'cards.unplugged');
   if (console.status === 'unknown') return t(long ? 'play.looking' : 'conn.scanning.short');
   return statusLabel(console.status);
 }
@@ -63,6 +64,10 @@ export function hasOwnProfile(console, profiles) {
  */
 /** An Xbox of the Microsoft account (reached through Xbox Live: no pairing, no address). */
 export const isXbox = (console) => !!console && console.platform === 'xbox';
+/** A capture card of this PC: whatever is plugged into it by HDMI, with no way back to it. */
+export const isCapture = (console) => !!console && console.platform === 'capture';
+/** On the network, with an address of its own. */
+export const isPlayStation = (console) => !!console && !isXbox(console) && !isCapture(console);
 
 export function primaryAction(console) {
   if (!console.registered) return { kind: 'pair', label: t('action.pair'), icon: 'link' };

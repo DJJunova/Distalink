@@ -148,6 +148,19 @@ void ConsoleStore::Load(const std::filesystem::path &file)
 			console.registered = true;
 			console.ps5 = false;
 		}
+		if(item.contains("capture") && item["capture"].is_object())
+		{
+			const json &card = item["capture"];
+			console.capture = true;
+			console.registered = true; // (nothing to pair)
+			console.ps5 = false;
+			console.card.device = JsonString(card, "device");
+			console.card.deviceName = JsonString(card, "deviceName");
+			console.card.format = JsonString(card, "format");
+			console.card.sound = JsonString(card, "sound");
+			console.card.range = JsonString(card, "range", "auto");
+			console.card.matrix = JsonString(card, "matrix", "auto");
+		}
 
 		const std::string auth = JsonString(item, "auth");
 		if(!auth.empty())
@@ -197,8 +210,8 @@ bool ConsoleStore::MarkUnseenOffline()
 	bool changed = false;
 	for(auto &console : consoles_)
 	{
-		// (an Xbox's state comes from Xbox Live, not from the local network)
-		if(console.status == ConsoleStatus::Unknown && !console.seenOnLan && !console.seenByHost && !console.Placeholder() && !console.xbox)
+		// (an Xbox's state comes from Xbox Live, a capture card's from Windows)
+		if(console.status == ConsoleStatus::Unknown && !console.seenOnLan && !console.seenByHost && !console.Placeholder() && console.OnNetwork())
 		{
 			console.status = ConsoleStatus::Offline;
 			changed = true;
@@ -229,6 +242,11 @@ void ConsoleStore::Flush(bool force)
 			item["xbox"] = true;
 			item["xboxServerId"] = console.xboxServerId;
 			item["xboxType"] = console.xboxType;
+		}
+		else if(console.capture)
+		{
+			item["capture"] = { { "device", console.card.device }, { "deviceName", console.card.deviceName }, { "format", console.card.format },
+				{ "sound", console.card.sound }, { "range", console.card.range }, { "matrix", console.card.matrix } };
 		}
 		else if(console.registered)
 		{
@@ -372,7 +390,7 @@ bool ConsoleStore::ApplyLanDiscovery(const std::vector<psr_host_info> &hosts)
 
 	for(auto &console : consoles_)
 	{
-		if(!console.seenOnLan && !console.seenByHost && console.status != ConsoleStatus::Offline && !console.Placeholder())
+		if(!console.seenOnLan && !console.seenByHost && console.status != ConsoleStatus::Offline && !console.Placeholder() && console.OnNetwork())
 		{
 			console.status = ConsoleStatus::Offline;
 			console.runningAppName.clear();
@@ -608,6 +626,36 @@ bool ConsoleStore::RemoveXboxConsoles()
 	return true;
 }
 
+ConsoleEntry &ConsoleStore::AddCapture(const std::string &device, const std::string &name)
+{
+	for(auto &console : consoles_)
+	{
+		if(console.capture && console.card.device == device)
+			return console;
+	}
+	ConsoleEntry entry;
+	// (the device's own name for itself is long, and says which USB port it was on: not an id to show)
+	uint64_t hash = 14695981039346656037ull;
+	for(unsigned char c : device)
+		hash = (hash ^ c) * 1099511628211ull;
+	entry.id = std::format("capture-{:012x}", hash & 0xFFFFFFFFFFFFull);
+	entry.name = name;
+	entry.hostName = name;
+	entry.capture = true;
+	entry.registered = true;
+	entry.ps5 = false;
+	entry.card.device = device;
+	entry.card.deviceName = name;
+	entry.status = ConsoleStatus::Ready;
+	entry.lastSeenMs = EpochMs();
+	// (one that was moved to another port can have left its number to another of the same model)
+	while(Find(entry.id))
+		entry.id += "b";
+	consoles_.push_back(std::move(entry));
+	dirty_ = true;
+	return consoles_.back();
+}
+
 void ConsoleStore::DropStale()
 {
 	// Consoles that were only seen on the network and are gone leave the list.
@@ -623,9 +671,9 @@ json ConsoleStore::ToJson() const
 	{
 		json item = { { "id", console.id },
 			{ "name", console.name },
-			{ "platform", console.xbox ? "xbox" : "playstation" },
-			{ "kind", console.xbox ? "Xbox" : console.ps5 ? "PS5" : "PS4" },
-			{ "model", console.xbox ? XboxApi::ModelName(console.xboxType) : console.ps5 ? "PlayStation 5" : "PlayStation 4" },
+			{ "platform", console.capture ? "capture" : console.xbox ? "xbox" : "playstation" },
+			{ "kind", console.capture ? "HDMI" : console.xbox ? "Xbox" : console.ps5 ? "PS5" : "PS4" },
+			{ "model", console.capture ? console.card.deviceName : console.xbox ? XboxApi::ModelName(console.xboxType) : console.ps5 ? "PlayStation 5" : "PlayStation 4" },
 			{ "registered", console.registered },
 			{ "status", ConsoleStatusName(console.status) },
 			{ "host", console.host },
@@ -637,6 +685,8 @@ json ConsoleStore::ToJson() const
 			{ "internetPlay", !console.psnDeviceUid.empty() } };
 		if(console.xbox)
 			item["streamingOff"] = console.xboxStreamingOff;
+		if(console.capture)
+			item["card"] = { { "format", console.card.format }, { "sound", console.card.sound }, { "range", console.card.range }, { "matrix", console.card.matrix } };
 		if(console.runningAppName.empty() && console.runningAppTitleId.empty())
 			item["runningApp"] = nullptr;
 		else
