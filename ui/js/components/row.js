@@ -354,9 +354,10 @@ function ResetButton({ item, value, onReset }) {
   return html`<${IconButton} icon="reset" class="r-reset" data-skip label=${t('settings.resetTo', { value: text })} onClick=${onReset} />`;
 }
 
-/** Why it cannot be changed here, in words. */
+/** Why it cannot be changed here, in words. (Nothing for the second or two the graphics card is
+ *  being asked: a line that comes and goes would move the page under the user's hand.) */
 function reasons(state, system) {
-  if (state.needsMissing) return [capabilityPending(system, state.needsMissing) ? t('settings.graphicsDetecting') : t('settings.needs', { cap: capabilityName(state.needsMissing) })];
+  if (state.needsMissing) return capabilityPending(system, state.needsMissing) ? [] : [t('settings.needs', { cap: capabilityName(state.needsMissing) })];
   return state.unmet.length ? [describeRequires(state.unmet)] : [];
 }
 
