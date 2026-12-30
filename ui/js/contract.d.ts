@@ -49,6 +49,8 @@ export interface AppState {
   psn: PsnState;
   /** The Microsoft account that reaches the user's Xbox consoles. */
   xbox: XboxState;
+  /** The games last played on each account, shown on the home. */
+  games: GamesState;
   controllers: Controller[];
   stream: StreamState;
 }
@@ -246,6 +248,31 @@ export interface SessionSummary {
   avgLatencyMs: number;
   lossPct: number;
   avgBitrateMbps: number;
+}
+
+export interface GamesState {
+  /** The user wants them ("home.games") and is not in streamer mode; both lists are empty otherwise. */
+  shown: boolean;
+  /** linked: PlayStation's list takes a sign-in of its own ("games.link"); Xbox's comes with the account. */
+  playstation: GameList;
+  xbox: GameList;
+}
+
+export interface GameList {
+  linked: boolean;
+  /** The service has answered at least once. */
+  told: boolean;
+  /** The last played first, twelve at most. */
+  list: PlayedGame[];
+}
+
+export interface PlayedGame {
+  id: string;
+  name: string;
+  lastPlayed: number;      // epoch ms, 0: not told
+  playedSec: number;       // 0: not told (Xbox)
+  /** The address of its official picture, kept on this PC; "": there is none. */
+  picture: string;
 }
 
 export interface PsnState {
@@ -463,6 +490,9 @@ export interface Commands {
    *  itself (toast); absent from hosts that do not tell the two apart. */
   "psn.login": { args: void; result: { signedIn: boolean; cancelled?: boolean } };
   "psn.logout": { args: void; result: void };
+  /** Opens the list of games of the PlayStation account, on Sony's page in a window of its own.
+   *  "psn.login" does it too when Sony has nothing left to ask. */
+  "games.link": { args: void; result: { linked: boolean; cancelled: boolean } };
   /** Manual alternative: the base64 account id (as shown by other Remote Play tools). */
   "psn.setAccountId": { args: { accountId: string }; result: void };
 

@@ -196,7 +196,7 @@ void App::OnSceneSetting(const std::string &key)
 	}
 	LoadScene(300);
 	if(key == "system.streamerMode")
-		PushState({ "consoles" });
+		PushState({ "consoles", "games" });
 }
 
 void App::CmdSceneShow(int64_t id, const json &args)

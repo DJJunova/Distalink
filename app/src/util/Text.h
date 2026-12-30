@@ -22,5 +22,7 @@ inline const char *Tr(const char *french, const char *english)
 int64_t SteadyMs();
 /// Milliseconds since the Unix epoch: for dates shown to the user.
 int64_t EpochMs();
+/// "2026-12-02T05:21:12.6017321Z" in milliseconds since the Unix epoch (0 when it does not read).
+int64_t ParseIsoTime(const std::string &text);
 
 } // namespace psr

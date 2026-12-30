@@ -488,7 +488,7 @@ void App::CmdPsnLogin(int64_t id, const json &)
 		return;
 	}
 	psnLoginCallId_ = id;
-	const bool opened = psnLogin_.Open(instance_, window_.Handle(), web_.Environment(), PsnAccount::LoginUrl(),
+	const bool opened = psnLogin_.Open(instance_, window_.Handle(), web_.Environment(), { PsnAccount::LoginUrl(), PsnAccount::ParseRedirect },
 			[this](bool completed, const std::string &code) {
 				const int64_t callId = psnLoginCallId_;
 				psnLoginCallId_ = 0;
@@ -512,11 +512,16 @@ void App::CmdPsnLogin(int64_t id, const json &)
 					MainThread::Post([this, callId, ok, tokens, error] {
 						if(ok)
 						{
+							// (the games of another account are not this one's)
+							if(psn_.HasAccountId() && tokens.haveAccountId && psn_.AccountId() != tokens.accountId)
+								UnlinkGames();
 							psn_.ApplyTokens(tokens);
 							LogInfo("psn", "Signed in to PlayStation Network");
 							Toast("success", Tr("Connecté à PlayStation Network.", "Signed in to PlayStation Network."));
-							PushState({ "psn" });
+							PushState({ "psn", "games" });
 							LinkPsnDevices();
+							if(GamesWanted() && !games_.Linked())
+								LinkGames(true, nullptr);
 						}
 						else
 						{
@@ -537,6 +542,7 @@ void App::CmdPsnLogin(int64_t id, const json &)
 void App::CmdPsnLogout(int64_t id, const json &)
 {
 	psn_.SignOut();
+	UnlinkGames();
 	++launchEpoch_; // no stream through PSN starts for an account that just left
 	// Forget Sony's cookies too, so the next sign-in asks for the account again.
 	web_.ClearCookies();
@@ -544,7 +550,7 @@ void App::CmdPsnLogout(int64_t id, const json &)
 		console.psnDeviceUid.clear();
 	consoles_.MarkDirty();
 	Reply(id);
-	PushState({ "psn", "consoles" });
+	PushState({ "psn", "consoles", "games" });
 }
 
 void App::CmdPsnSetAccountId(int64_t id, const json &args)

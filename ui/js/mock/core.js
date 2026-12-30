@@ -1,6 +1,6 @@
 // Core of the mock backend: state, persistence, command dispatch, shared helpers.
 import { hostText } from './strings.js';
-import { seedSystem, seedConsoles, seedControllers, seedCaptures, seedLogs, GPU_PRESETS } from './seed.js';
+import { seedSystem, seedConsoles, seedControllers, seedCaptures, seedGames, seedLogs, GPU_PRESETS } from './seed.js';
 
 const STORAGE_KEY = 'distalink.mock.v1';
 const LEVEL_RANK = { error: 0, warning: 1, info: 2, debug: 3 };
@@ -16,6 +16,13 @@ export class MockError extends Error {
 const clone = (value) => (value === undefined ? undefined : JSON.parse(JSON.stringify(value)));
 
 const SCENES = ['valley', 'city', 'dunes', 'sails'];
+/** The games last played, as the host tells them: nothing when they are not wanted, or not to be seen. */
+const gamesOf = (state, linked) => {
+  const shown = state.settings['home.games'] !== false && state.settings['system.streamerMode'] !== true;
+  const account = (on, first) => ({ linked: on, told: on, list: shown && on ? seedGames(first) : [] });
+  return { shown, playstation: account(linked, 0), xbox: account(state.xbox.signedIn, 5) };
+};
+
 /** The last picture of each console, as the host tells it ("scene"). */
 const withScenes = (consoles, settings) =>
   consoles.map((c, i) => ({ ...c, scene: { at: c.lastSession && settings['scene.keep'] !== false ? c.lastSession.startedAt : 0, small: `assets/scenes/${SCENES[i % SCENES.length]}-small.jpg` } }));
@@ -122,6 +129,7 @@ export function createCore({ schema, deliver, urlFlags }) {
     overlayInteractive: true,
     streamToken: 0,
     logs: [],
+    gamesLinked: !firstRun && !urlFlags.has('nogames') && !(saved && saved.psn && !saved.psn.signedIn), // the list of games of the PlayStation account
     captures: seedCaptures(),
     customProfiles: (saved && !urlFlags.has('firstrun') && saved.profiles) || [],
     // What was changed in the built-in profiles: { id: { key: value } }.
@@ -140,7 +148,8 @@ export function createCore({ schema, deliver, urlFlags }) {
 
     emitState(...keys) {
       const patch = {};
-      for (const key of keys) patch[key] = core.state[key];
+      core.state.games = gamesOf(core.state, core.gamesLinked);
+      for (const key of [...keys, 'games']) patch[key] = core.state[key];
       core.emit('state', patch);
       core.persist();
     },
@@ -319,6 +328,7 @@ export function createCore({ schema, deliver, urlFlags }) {
     xbox: { signedIn: false, gamertag: '', login: { phase: 'idle' }, error: '', ...((useSaved && saved.xbox) || {}) },
     stream: null,
   };
+  core.state.games = gamesOf(core.state, core.gamesLinked);
   core.state.stream = core.idleStream();
   core.buildProfiles();
   core.logs = seedLogs(core.state.app.version, system.gpu.name);

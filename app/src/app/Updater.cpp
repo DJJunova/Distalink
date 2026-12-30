@@ -14,8 +14,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <cstdio>
-#include <ctime>
 #include <format>
 #include <fstream>
 #include <thread>
@@ -67,19 +65,6 @@ std::string Sha256FromNotes(const std::string &notes, const std::string &name)
 		start = end + 1;
 	}
 	return {};
-}
-
-/// "2026-11-30T22:30:15Z" in milliseconds since 1970 (0 when it does not read).
-int64_t ParseIsoTime(const std::string &text)
-{
-	std::tm parts{};
-	if(sscanf_s(text.c_str(), "%d-%d-%dT%d:%d:%d", &parts.tm_year, &parts.tm_mon, &parts.tm_mday, &parts.tm_hour, &parts.tm_min,
-			   &parts.tm_sec) != 6)
-		return 0;
-	parts.tm_year -= 1900;
-	parts.tm_mon -= 1;
-	const time_t seconds = _mkgmtime(&parts);
-	return seconds < 0 ? 0 : static_cast<int64_t>(seconds) * 1000;
 }
 
 std::string VersionOfTag(std::string tag)

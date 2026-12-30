@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/ConsoleStore.h"
+#include "app/Games.h"
 #include "app/PicturePreview.h"
 #include "app/Psn.h"
 #include "app/Settings.h"
@@ -125,6 +126,9 @@ struct LaunchOptions
 	/// (http://127.0.0.1:port, tests/xbox_fake_console.cpp); with devConnect, a
 	/// stream to its console starts by itself.
 	std::string devXbox;
+	/// The lists of games, and the sign-in that opens Sony's, come from this test server
+	/// (http://127.0.0.1:port, tools/mock_games.py).
+	std::string devGames;
 	/// Presses this button once the stream is live ("cross"), to check the controls.
 	std::string devPress;
 	/// Sets the lookout this many seconds after the picture arrived (0: not used).
@@ -272,6 +276,7 @@ private:
 	void CmdXboxLoginCancel(int64_t id, const json &args);
 	void CmdXboxLogout(int64_t id, const json &args);
 	void CmdXboxRefresh(int64_t id, const json &args);
+	void CmdGamesLink(int64_t id, const json &args);
 	void CmdSceneShow(int64_t id, const json &args);
 	void CmdSceneChoose(int64_t id, const json &args);
 	/// A picture of the user's own, read by `read` on another thread, becomes the background.
@@ -397,6 +402,22 @@ private:
 	void MeasurePreview();
 	void TellPreview();
 
+	// ---- the games last played (AppGames.cpp)
+	void InitGames();
+	bool GamesWanted() const;
+	std::filesystem::path GamePictures() const;
+	json GamesJson() const;
+	void OnGamesTick(int64_t now);
+	void GamesMayHaveChanged();
+	void GamesAfterStream();
+	void RefreshGames();
+	void RefreshPlayStationGames();
+	void RefreshXboxGames();
+	void LinkGames(bool quiet, std::function<void(bool linked, bool cancelled)> done);
+	void UnlinkGames();
+	void SweepGamePictures();
+	void OnGamesSetting();
+
 	// ---- updates (AppUpdates.cpp)
 	void InitUpdates();
 	/// A run started by a script (checks, captures, the bridge test): no automatic
@@ -435,6 +456,7 @@ private:
 	WebHost web_;
 	InputShield shield_;
 	PsnLoginWindow psnLogin_;
+	PsnLoginWindow gamesLogin_;
 	InputHub input_;
 	AudioOutput audio_;
 	std::unique_ptr<StreamSession> psSession_;
@@ -475,6 +497,13 @@ private:
 	std::string sceneConsole_; // the console whose picture is wanted behind the interface
 	std::string sceneKey_;     // the picture there now, or on its way (see SceneFor)
 	std::atomic<uint64_t> sceneAsked_{ 0 };
+	GameLibrary games_;
+	GameServers gameServers_;
+	int64_t gamesDueMs_ = 0;   // SteadyMs of the next time they are asked for (0: none planned)
+	int64_t gamesAskedMs_ = 0; // ...and of the last
+	bool gamesAsking_ = false;
+	bool gamesAskingXbox_ = false;
+	uint64_t gamesLinkEpoch_ = 0;
 	PicturePreview preview_{ &renderer_ };
 	bool previewWanted_ = false;
 	float previewSplit_ = 0.5f;

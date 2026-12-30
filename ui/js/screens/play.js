@@ -12,9 +12,13 @@ import { shownFps } from '../lib/framegen.js';
 import { getPref } from '../lib/prefs.js';
 import { showScene } from '../lib/scene.js';
 import { usePad, useFirstFocus, steered } from '../lib/nav.js';
+import { lazy } from '../lib/lazy.js';
 import { Icon } from '../components/icon.js';
 import { Segmented } from '../components/form.js';
 import { Hints } from '../components/top.js';
+
+// (after the first screen is there: it does not wait for them)
+const RecentGames = lazy(() => import('../components/recent-games.js'), 'RecentGames', ['games']);
 
 /** "Tu t'es arrêté là hier à 23 h 12, après 1 h 42 de jeu." */
 function lastLine(cons) {
@@ -145,7 +149,10 @@ export function Play() {
       </div>
       <${Express} profile=${profileOf(cons, profiles)} />
     </div>
-    <${Shelf} consoles=${consoles} current=${cons.id} onPick=${(id) => setSession({ selectedConsoleId: id })} onGo=${go} />
+    <div class="shelves">
+      <${Shelf} consoles=${consoles} current=${cons.id} onPick=${(id) => setSession({ selectedConsoleId: id })} onGo=${go} />
+      <${RecentGames} cons=${cons} onGo=${go} />
+    </div>
     <${Hints} list=${[['pad-bottom', label], ['dpad', t('play.hint.choose')], ['pad-left', t('play.hint.options')], second && !second.disabled ? ['pad-top', second.label] : null]} />
   </main>`;
 }

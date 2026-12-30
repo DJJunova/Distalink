@@ -59,6 +59,7 @@ namespace {
 ///                           in place of the codec's
 ///   --bridge-test           run every interface command through the real bridge, log the results, exit
 ///   --ui-route <route>      open the interface on this screen ("settings/image", "about"...)
+///   --dev-games <uri>       take the lists of games last played from this test server (tools/mock_games.py)
 ///   --dev-watch <seconds>   set the lookout that long after the picture arrived
 ///   --dev-rumble <seconds>  pretend the console makes the controller vibrate, that long after the picture arrived
 ///   --dev-alerts            let the lookout call the user in such a run too (sound, taskbar, Windows notification)
@@ -156,6 +157,8 @@ psr::LaunchOptions ParseArguments()
 			options.fetchVfg = true;
 		else if(arg == L"--dev-xbox" && hasValue)
 			options.devXbox = psr::Narrow(args[++i]);
+		else if(arg == L"--dev-games" && hasValue)
+			options.devGames = psr::Narrow(args[++i]);
 		else if(arg == L"--dev-press" && hasValue)
 			options.devPress = psr::Narrow(args[++i]);
 		else if(arg == L"--dev-watch" && hasValue)

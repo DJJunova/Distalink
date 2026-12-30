@@ -6,8 +6,6 @@
 #include "util/Strings.h"
 #include "util/Text.h"
 
-#include <cstdio>
-#include <ctime>
 #include <format>
 
 namespace psr {
@@ -65,18 +63,6 @@ std::string NetworkError(const HttpsResponse &response)
 	return newline == std::string::npos ? detail : detail.substr(0, newline);
 }
 
-/// "2026-12-02T05:21:12.6017321Z" in milliseconds since 1970 (0 when it does not read).
-int64_t ParseIsoTime(const std::string &text)
-{
-	std::tm parts{};
-	if(sscanf_s(text.c_str(), "%d-%d-%dT%d:%d:%d", &parts.tm_year, &parts.tm_mon, &parts.tm_mday, &parts.tm_hour, &parts.tm_min, &parts.tm_sec) != 6)
-		return 0;
-	parts.tm_year -= 1900;
-	parts.tm_mon -= 1;
-	const time_t seconds = _mkgmtime(&parts);
-	return seconds < 0 ? 0 : static_cast<int64_t>(seconds) * 1000;
-}
-
 /// What Xbox Live says when an account cannot use it (XSTS "XErr"), for the user.
 std::string XstsRefusal(const HttpsResponse &response)
 {
@@ -106,6 +92,7 @@ struct XstsToken
 	std::string token;
 	std::string uhs;
 	std::string gamertag;
+	std::string xuid;
 	int64_t expiresAtMs = 0;
 };
 
@@ -129,6 +116,7 @@ bool Xsts(const std::string &userToken, const char *relyingParty, XstsToken &out
 		const json &claims = answer["DisplayClaims"]["xui"][0];
 		out.uhs = JsonString(claims, "uhs");
 		out.gamertag = JsonString(claims, "gtg");
+		out.xuid = JsonString(claims, "xid");
 	}
 	if(out.token.empty() || out.uhs.empty())
 	{
@@ -179,6 +167,7 @@ void XboxAccount::UseTestServer(const std::string &baseUri)
 	authorization.webExpiresAtMs = authorization.gsExpiresAtMs;
 	authorization.baseUris = { baseUri };
 	authorization.gamertag = gamertag_;
+	authorization.xuid = "2533274790395904";
 	current_ = authorization;
 }
 
@@ -344,6 +333,7 @@ bool XboxAccount::Authorize(const std::string &refreshToken, const std::string &
 	out.webToken = "XBL3.0 x=" + web.uhs + ";" + web.token;
 	out.webExpiresAtMs = web.expiresAtMs > 0 ? web.expiresAtMs : EpochMs() + 3600 * 1000;
 	out.gamertag = web.gamertag;
+	out.xuid = web.xuid;
 
 	// The remote play ("xhome") offering: its token and its regions.
 	const HttpsResponse login = PostJson(kXhomeLoginUrl, { { "token", gssv.token }, { "offeringId", "xhome" } }, { { "x-gssv-client", "XboxComBrowser" } });

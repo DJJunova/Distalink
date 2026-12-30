@@ -312,6 +312,16 @@ target_compile_definitions(psr_logic_check PRIVATE UNICODE _UNICODE NOMINMAX WIN
 target_compile_options(psr_logic_check PRIVATE /utf-8 /EHsc /W4)
 target_link_libraries(psr_logic_check PRIVATE WIL::WIL crypt32 windowscodecs ole32)
 
+# The lists of games last played: how the answers of PlayStation Network and of Xbox Live are
+# read, and what is kept of them. tests/games_check.cpp.
+add_executable(psr_games_check EXCLUDE_FROM_ALL
+	../tests/games_check.cpp src/app/Games.cpp src/render/Backdrop.cpp
+	src/util/Files.cpp src/util/Https.cpp src/util/Log.cpp src/util/Picture.cpp src/util/Strings.cpp src/util/Text.cpp src/util/WindowCapture.cpp)
+target_include_directories(psr_games_check PRIVATE src)
+target_compile_definitions(psr_games_check PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+target_compile_options(psr_games_check PRIVATE /utf-8 /EHsc /W4)
+target_link_libraries(psr_games_check PRIVATE WIL::WIL nlohmann_json::nlohmann_json crypt32 winhttp windowscodecs ole32)
+
 foreach(target Distalink psr_input_check)
 	add_custom_command(TARGET ${target} POST_BUILD
 		COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PSR_CORE_DIR}/distalink_core.dll" "$<TARGET_FILE_DIR:${target}>"
