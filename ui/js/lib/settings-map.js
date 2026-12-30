@@ -58,7 +58,7 @@ export const SECTIONS = [
   },
   {
     id: 'look',
-    main: ['scene.background', 'scene.keep'],
+    main: ['scene.background', 'scene.keep', 'home.games'],
     pages: [{ id: 'hud', parts: [{ keys: ['hud.mode', 'hud.position', 'hud.warnOnly', 'hud.lossWarnPct'] }] }],
   },
   {

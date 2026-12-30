@@ -272,6 +272,7 @@ bool App::Init(int showCommand)
 	}
 	psn_.Load(Paths::ConfigDir() / L"psn.json");
 	InitXbox();
+	InitGames();
 	StartTrace("accounts read");
 
 	// The protocol library is built by another compiler: check that both sides
@@ -669,6 +670,7 @@ void App::Shutdown()
 	uiReady_ = false;
 
 	psnLogin_.Close();
+	gamesLogin_.Close();
 	if(devPlayback_)
 		devPlayback_->Stop();
 	if(psSession_)
@@ -804,6 +806,7 @@ void App::OnSlowTick(int64_t now)
 {
 	OnUpdateTick(now);
 	OnXboxTick(now);
+	OnGamesTick(now);
 
 	// Settings forced from the command line are for that run only.
 	if(options_.overrides.empty())
@@ -1150,6 +1153,7 @@ void App::OnActivate(bool active)
 		UpdateInputRouting();
 		return;
 	}
+	GamesMayHaveChanged();
 	// The user is here: what the lookout had to say through Windows has been heard.
 	window_.ClearNotification();
 	window_.FlashTaskbar(false);
@@ -1394,6 +1398,8 @@ json App::SliceJson(std::string_view slice)
 		return psn_.ToJson();
 	if(slice == "xbox")
 		return XboxJson();
+	if(slice == "games")
+		return GamesJson();
 	if(slice == "controllers")
 		return ControllersJson();
 	if(slice == "stream")
@@ -2001,6 +2007,8 @@ void App::OnSettingChanged(const std::string &key)
 		ApplyRenderConfig();
 	else if(StartsWith(key, "scene.") || key == "system.streamerMode")
 		OnSceneSetting(key);
+	else if(key == "home.games")
+		OnGamesSetting();
 	else if(StartsWith(key, "audio."))
 		ApplyAudio();
 	else if(StartsWith(key, "input.") || StartsWith(key, "keyboard.") || StartsWith(key, "mouse.") || StartsWith(key, "haptics."))

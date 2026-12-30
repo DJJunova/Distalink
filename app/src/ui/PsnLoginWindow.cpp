@@ -1,7 +1,6 @@
 #include "ui/PsnLoginWindow.h"
 
 #include "app/MainThread.h"
-#include "app/Psn.h"
 #include "util/Log.h"
 #include "util/Strings.h"
 #include "util/Text.h"
@@ -17,6 +16,7 @@ namespace psr {
 namespace {
 
 constexpr wchar_t kClassName[] = L"DistalinkPsnLogin";
+constexpr UINT_PTR kQuietTimer = 1;
 
 /// "https://my.account.sony.com/..." -> "my.account.sony.com"
 std::wstring HostOf(const std::wstring &url)
@@ -39,9 +39,9 @@ PsnLoginWindow::~PsnLoginWindow()
 	Finish(false, {});
 }
 
-bool PsnLoginWindow::Open(HINSTANCE instance, HWND owner, ICoreWebView2Environment *environment, const std::wstring &url, Done done)
+bool PsnLoginWindow::Open(HINSTANCE instance, HWND owner, ICoreWebView2Environment *environment, const Page &page, Done done)
 {
-	if(hwnd_ || !environment)
+	if(hwnd_ || !environment || !page.parse)
 		return false;
 
 	WNDCLASSEXW windowClass{ sizeof(WNDCLASSEXW) };
@@ -76,12 +76,17 @@ bool PsnLoginWindow::Open(HINSTANCE instance, HWND owner, ICoreWebView2Environme
 		LogError("psn", "Cannot create the sign-in window: {}", GetLastError());
 		return false;
 	}
-	url_ = url;
+	page_ = page;
 	done_ = std::move(done);
 	failed_ = false;
 	const uint64_t epoch = ++epoch_;
-	UpdateTitle(url_);
-	ShowWindow(hwnd_, SW_SHOW);
+	UpdateTitle(page_.url);
+	if(page_.quietMs != 0)
+		SetTimer(hwnd_, kQuietTimer, page_.quietMs, nullptr);
+	else if(page_.behind)
+		SetWindowPos(hwnd_, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+	else
+		ShowWindow(hwnd_, SW_SHOW);
 
 	HRESULT hr = environment->CreateCoreWebView2Controller(hwnd_,
 			Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>(
@@ -150,7 +155,7 @@ void PsnLoginWindow::OnControllerCreated(HRESULT result, ICoreWebView2Controller
 						if(FAILED(args->get_Uri(&uri)) || !uri)
 							return S_OK;
 						std::string code;
-						if(PsnAccount::ParseRedirect(uri.get(), code))
+						if(page_.parse(uri.get(), code))
 						{
 							// The redirect page itself is never loaded: its address is all that matters.
 							args->put_Cancel(TRUE);
@@ -188,8 +193,9 @@ void PsnLoginWindow::OnControllerCreated(HRESULT result, ICoreWebView2Controller
 
 	Layout();
 	controller_->put_IsVisible(TRUE);
-	webview_->Navigate(url_.c_str());
-	controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+	webview_->Navigate(page_.url.c_str());
+	if(page_.quietMs == 0 && !page_.behind)
+		controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
 }
 
 void PsnLoginWindow::UpdateTitle(const std::wstring &url)
@@ -272,6 +278,10 @@ LRESULT CALLBACK PsnLoginWindow::WindowProc(HWND hwnd, UINT message, WPARAM wPar
 		case WM_SETFOCUS:
 			if(self->controller_)
 				self->controller_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+			return 0;
+		case WM_TIMER:
+			if(wParam == kQuietTimer)
+				self->Finish(false, {});
 			return 0;
 		case WM_CLOSE:
 			self->Finish(false, {});

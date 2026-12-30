@@ -179,6 +179,32 @@ export function thumbnail(index) {
   return `data:image/svg+xml,${encodeURIComponent(svg)}`;
 }
 
+/** The picture of a made-up game: its name on two colours. */
+function gamePicture(name, index) {
+  const lines = name.split(' ').reduce((out, word) => {
+    const last = out[out.length - 1];
+    if (last && (last + word).length < 10) out[out.length - 1] = `${last} ${word}`;
+    else out.push(word);
+    return out;
+  }, []);
+  const size = Math.min(54, 250 / (Math.max(...lines.map((l) => l.length)) * 0.62));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><defs><linearGradient id="g" x2="0.4" y2="1"><stop stop-color="${THUMB_SKIES[index % THUMB_SKIES.length]}"/><stop offset="1" stop-color="${THUMB_SUNS[(index * 5 + 2) % THUMB_SUNS.length]}"/></linearGradient></defs>`
+    + `<rect width="256" height="256" fill="url(#g)"/><circle cx="${60 + ((index * 53) % 140)}" cy="70" r="${26 + ((index * 17) % 30)}" fill="${THUMB_SUNS[index % THUMB_SUNS.length]}"/>`
+    + lines.map((l, i) => `<text x="128" y="${238 - (lines.length - 1 - i) * size}" font-family="Arial Black,Arial" font-weight="900" font-size="${size}" text-anchor="middle" fill="#fff">${l.replace('&', '&amp;')}</text>`).join('')
+    + '</svg>';
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
+
+const GAMES = ['Lumen Rally', 'Orbital Drift', 'The Last Lighthouse', 'Mossback', 'Paper Kingdoms II', 'Tide & Thunder', 'Neon Courier', 'Ashfall', 'Quiet Peaks', 'Gridlock 88', 'Hollow Garden', 'Starling'];
+
+export const seedGames = (first = 0) => GAMES.slice(first).map((name, i) => ({
+  id: `game${first + i}`,
+  name,
+  lastPlayed: Date.now() - (3 + i * i * 14) * HOUR,
+  playedSec: ((i * 37) % 90) * 3600 + 780,
+  picture: gamePicture(name, first + i),
+}));
+
 export function seedCaptures() {
   const folder = 'D:\\Captures\\Distalink\\';
   const items = [

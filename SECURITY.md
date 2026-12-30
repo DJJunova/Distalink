@@ -12,6 +12,7 @@ Areas where a vulnerability matters most:
 
 - the handling of the PlayStation Network sign-in and of its tokens (kept encrypted for the Windows account with DPAPI);
 - the handling of the Microsoft (Xbox) sign-in and of its tokens (the renewal token kept encrypted with DPAPI in `%APPDATA%\Distalink\xbox.json`);
+- the session that opens the list of games of the PlayStation account (kept encrypted with DPAPI in `%APPDATA%\Distalink\games.json`);
 - the pairing keys of the consoles (`%APPDATA%\Distalink\consoles.json`);
 - what Distalink accepts from the network (console discovery, stream, the protocol library, the Xbox WebRTC session).
 

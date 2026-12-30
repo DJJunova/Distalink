@@ -771,6 +771,15 @@
           ]
         },
         {
+          "id": "home",
+          "label": { "fr": "Accueil", "en": "Home" },
+          "items": [
+            { "key": "home.games", "type": "bool", "default": true, "scope": "global", "live": true, "status": "ready",
+              "label": { "fr": "Derniers jeux joués sur l'accueil", "en": "Last played games on the home screen" },
+              "help": { "fr": "La liste et les images officielles viennent de ton compte PlayStation ou Xbox, une fois relié. Elles sont gardées sur ce PC ; couper ce réglage les efface.", "en": "The list and the official pictures come from your PlayStation or Xbox account, once linked. They are kept on this PC; turning this off deletes them." } }
+          ]
+        },
+        {
           "id": "hud",
           "label": { "fr": "HUD : statistiques pendant le flux", "en": "HUD: statistics during the stream" },
           "items": [

@@ -18,6 +18,7 @@ const DEFAULTS = {
   },
   psn: { signedIn: false, hasAccountId: false, tokenExpiresAt: 0 },
   xbox: { signedIn: false, gamertag: '', login: { phase: 'idle' }, error: '' },
+  games: { shown: false, playstation: { linked: false, told: false, list: [] }, xbox: { linked: false, told: false, list: [] } },
   stream: {
     phase: 'idle',
     consoleId: null,
@@ -108,6 +109,7 @@ const EMPTY = Object.freeze({
   hiddenConsoles: [],
   psn: DEFAULTS.psn,
   xbox: DEFAULTS.xbox,
+  games: DEFAULTS.games,
   controllers: [],
   stream: DEFAULTS.stream,
 });

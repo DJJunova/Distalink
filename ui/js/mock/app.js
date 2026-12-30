@@ -444,6 +444,7 @@ export function registerAppCommands(core) {
     }
     core.state.psn = { signedIn: true, hasAccountId: true, tokenExpiresAt: Date.now() + 60 * 24 * 3600 * 1000 };
     core.state.consoles = core.state.consoles.map((cons) => (cons.registered && cons.kind === 'PS5' && cons.pinned ? { ...cons, internetPlay: true } : cons));
+    core.gamesLinked = true;
     core.emitState('psn', 'consoles');
     core.log('info', 'psn', 'signed in, account id stored');
     return { signedIn: true };
@@ -451,8 +452,16 @@ export function registerAppCommands(core) {
 
   c['psn.logout'] = () => {
     core.state.psn = { signedIn: false, hasAccountId: core.state.psn.hasAccountId, tokenExpiresAt: 0 };
+    core.gamesLinked = false;
     core.emitState('psn');
     core.log('info', 'psn', 'signed out');
+  };
+
+  c['games.link'] = async () => {
+    await core.sleep(1800);
+    core.gamesLinked = !core.flags.psnLoginFails;
+    core.emitState('psn');
+    return { linked: core.gamesLinked, cancelled: core.flags.psnLoginFails };
   };
 
   c['psn.setAccountId'] = ({ accountId }) => {

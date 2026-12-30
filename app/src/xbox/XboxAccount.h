@@ -37,6 +37,8 @@ struct XboxAuthorization
 	std::string webToken;
 	int64_t webExpiresAtMs = 0;
 	std::string gamertag;
+	/// The account's number at Xbox Live, which its history of games is asked by.
+	std::string xuid;
 	/// The refresh token Microsoft handed back with these (it changes at each use).
 	std::string refreshToken;
 

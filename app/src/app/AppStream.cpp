@@ -545,6 +545,7 @@ void App::OnStreamChanged()
 			ApplyRenderConfig();
 		}
 		LeaveStreamWindow();
+		GamesAfterStream();
 	}
 	if(active != wasStreamActive_)
 		UpdateWindowCorners();

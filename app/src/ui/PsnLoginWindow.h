@@ -16,6 +16,17 @@ namespace psr {
 class PsnLoginWindow
 {
 public:
+	struct Page
+	{
+		std::wstring url;
+		/// True when an address is where Sony goes back to; extracts its code.
+		bool (*parse)(const std::wstring &url, std::string &code) = nullptr;
+		/// Not 0: the window is not shown, and closes by itself after that long. For a user who
+		/// has just signed in: Sony's page has nothing left to ask.
+		unsigned quietMs = 0;
+		/// Test runs: under the user's own windows, without the keyboard.
+		bool behind = false;
+	};
 	/// completed: Sony redirected back. code is empty when the sign-in was refused.
 	using Done = std::function<void(bool completed, const std::string &code)>;
 
@@ -24,7 +35,7 @@ public:
 	PsnLoginWindow(const PsnLoginWindow &) = delete;
 	PsnLoginWindow &operator=(const PsnLoginWindow &) = delete;
 
-	bool Open(HINSTANCE instance, HWND owner, ICoreWebView2Environment *environment, const std::wstring &url, Done done);
+	bool Open(HINSTANCE instance, HWND owner, ICoreWebView2Environment *environment, const Page &page, Done done);
 	/// Same as the user closing the window.
 	void Close();
 	bool IsOpen() const { return hwnd_ != nullptr; }
@@ -41,7 +52,7 @@ private:
 	void UpdateTitle(const std::wstring &url);
 
 	HWND hwnd_ = nullptr;
-	std::wstring url_;
+	Page page_;
 	Done done_;
 	uint64_t epoch_ = 0;
 	bool failed_ = false;

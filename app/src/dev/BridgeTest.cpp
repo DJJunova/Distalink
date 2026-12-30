@@ -228,6 +228,11 @@ LR"JS(
   await sleep(1500);
   await step('cancel the pairing', 'consoles.registerCancel', undefined, 'ok');
   await step('sign out', 'psn.logout', undefined, 'ok');
+  const gamesShown = (s) => s.games && s.games.shown === true && ['playstation', 'xbox'].every((a) => s.games[a].linked === false && Array.isArray(s.games[a].list));
+  await step('the games last played', 'app.ready', undefined, 'ok', (s) => must(gamesShown(s), 'no account, no game'));
+  await step('without them', 'settings.set', { key: 'home.games', value: false }, 'ok');
+  await step('they are not shown', 'app.ready', undefined, 'ok', (s) => must(s.games.shown === false, 'hidden'));
+  await step('with them', 'settings.reset', { key: 'home.games' }, 'ok');
 
   await step('list captures', 'captures.list', undefined, 'ok', (v) => must(Array.isArray(v), 'array'));
   await step('refuse the small picture of a file outside captures', 'captures.small', { file: 'C:\\Windows\\notepad.exe' }, 'invalid');

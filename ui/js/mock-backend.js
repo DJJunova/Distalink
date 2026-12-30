@@ -2,7 +2,7 @@
 // contract.d.ts (requests with ids, `state` events replacing slices, translated toasts)
 // with realistic delays, and keeps settings / ui / profiles / consoles in localStorage.
 //
-// URL flags for quick set-ups:  index.html?mock=firstrun,fast,amd,noconsole,soon
+// URL flags for quick set-ups:  index.html?mock=firstrun,fast,amd,noconsole,nogames,soon
 import { createCore, clearSaved, isAiUpscaler } from './mock/core.js';
 import { registerAppCommands } from './mock/app.js';
 import { registerConsoleCommands } from './mock/consoles.js';

@@ -1,0 +1,32 @@
+/* The games last played, beside the consoles on the home (components/recent-games.js). Their
+   pictures are square, and as high as those of the consoles. Each of the two rows scrolls by
+   itself: neither pushes the other out of the window. */
+.shelf:has(+ .games) { padding-right: 1.6rem; max-width: 56%; mask-image: linear-gradient(to left, transparent, #000 0.8rem); }
+.games { flex: 1 1 0; min-width: 0; animation: fade var(--move) var(--ease) backwards; }
+.games-head { padding-left: 1.6rem; font-size: 1.6rem; font-weight: 700; }
+.games-row { display: flex; gap: 1.6rem; padding: 1.2rem 6.4rem 0 1.6rem; overflow-x: auto; scroll-padding: 0 6.4rem 0 1.6rem; mask-image: linear-gradient(to right, transparent, #000 0.8rem); }
+.games-row::-webkit-scrollbar { display: none; }
+.games--none { padding: 1.2rem 6.4rem 0 0; }
+.card--game { width: 12.7rem; }
+.card--game .card-pic { aspect-ratio: 1; }
+.card--game .card-name { font-size: 1.5rem; line-height: calc(1.7rem * 1.4); } /* (as high as a console's) */
+.card--game .card-sub { display: block; }
+.game-none { display: grid; place-items: center; height: 100%; font-size: 5rem; font-weight: 800; color: var(--text-2); }
+.card--link .card-pic { display: grid; place-items: center; box-shadow: inset 0 0 0 0.15rem rgb(255 255 255 / 0.42); }
+
+/* the way to add a console takes less room beside them */
+.shelf:has(+ .games:not(.games--none)) .card--add { width: 12.7rem; }
+.shelf:has(+ .games:not(.games--none)) .card--add .card-pic { aspect-ratio: 1; }
+.shelf:has(+ .games:not(.games--none)) .card--add .card-name { height: calc((1.7rem + 1.5rem) * 1.4 + 0.3rem); font-size: 1.5rem; line-height: 1.4; white-space: normal; }
+.shelf:has(+ .games:not(.games--none)) .card--add .card-sub { display: none; }
+
+@media (max-width: 1080px) {
+  .games-row { padding-right: 3rem; scroll-padding-right: 3rem; }
+}
+/* low windows: as the consoles do (app.css) */
+@media (max-height: 760px) {
+  .games-head { display: none; }
+}
+@media (max-height: 620px) {
+  .card--game, .shelf:has(+ .games:not(.games--none)) .card--add { width: 9rem; }
+}

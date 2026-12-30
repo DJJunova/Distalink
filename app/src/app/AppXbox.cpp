@@ -253,8 +253,10 @@ void App::CmdXboxLogin(int64_t id, const json &)
 						xboxLogin_.phase = "done";
 						LogInfo("xbox", "Signed in to the Microsoft account");
 						Toast("success", std::string(Tr("Compte Xbox connecté : ", "Xbox account signed in: ")) + xbox_.Gamertag());
-						PushState({ "xbox" });
+						PushState({ "xbox", "games" });
 						RefreshXboxConsoles();
+						if(GamesWanted())
+							RefreshXboxGames();
 					});
 					return;
 				}
@@ -310,6 +312,8 @@ void App::CmdXboxLogout(int64_t id, const json &)
 	xboxLogin_ = {};
 	xbox_.SignOut();
 	xboxError_.clear();
+	games_.Forget(true);
+	SweepGamePictures();
 	LogInfo("xbox", "Signed out of the Microsoft account");
 	if(consoles_.RemoveXboxConsoles())
 	{
@@ -317,7 +321,7 @@ void App::CmdXboxLogout(int64_t id, const json &)
 		ConsolesChanged();
 	}
 	Reply(id);
-	PushState({ "xbox" });
+	PushState({ "xbox", "games" });
 }
 
 // ------------------------------------------------------------------ consoles

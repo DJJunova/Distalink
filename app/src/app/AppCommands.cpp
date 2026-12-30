@@ -260,6 +260,7 @@ void App::RegisterCommands()
 		{ "xbox.loginCancel", &App::CmdXboxLoginCancel },
 		{ "xbox.logout", &App::CmdXboxLogout },
 		{ "xbox.refresh", &App::CmdXboxRefresh },
+		{ "games.link", &App::CmdGamesLink },
 	};
 	if(StartTraceOn())
 		commands_["dev.start"] = &App::CmdDevStart;
@@ -285,7 +286,7 @@ void App::CmdAppReady(int64_t id, const json &)
 	LogInfo("bridge", "Interface ready");
 	StartTrace("page ready, its state asked for");
 	json state = json::object();
-	for(const char *slice : { "app", "system", "settings", "ui", "profiles", "consoles", "psn", "xbox", "controllers", "stream" })
+	for(const char *slice : { "app", "system", "settings", "ui", "profiles", "consoles", "psn", "xbox", "games", "controllers", "stream" })
 		state[slice] = SliceJson(slice);
 	Reply(id, state);
 	UpdateInputRouting();
