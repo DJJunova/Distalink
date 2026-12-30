@@ -282,11 +282,12 @@ L'image derrière l'interface n'est pas celle de la page : c'est le moteur vidé
 | --- | --- | --- |
 | Mémoire réservée, à l'accueil | 434 Mo | 343 Mo |
 | Mémoire vidéo, à l'accueil | 272 Mo | 201 Mo |
-| Mémoire réservée, dans les réglages de l'image | 665 Mo | 504 Mo |
+| Mémoire occupée, de retour à l'accueil après un tour de toutes les pages | 303 Mo | 220 Mo |
 | Mémoire occupée par la page, en jeu | 90 Mo | 64 Mo |
 | Travail pour un changement de page (réglages, accueil, commandes) | 32, 19, 26 ms | 10, 6, 5 ms |
 | Première image de l'interface après le lancement | 0,32 s | 0,30 s |
 
+- **Les réglages de l'image** font exception : ce qu'ils montrent est vraiment calculé par la carte graphique, RTX VSR en 4K compris. Le programme réserve donc plus de mémoire tant que cette page est ouverte (environ 1330 Mo, contre 890), comme pendant une partie, et la rend quatre secondes après qu'on l'a quittée.
 - **Après une partie**, les bibliothèques de NVIDIA sont rendues au bout de trois secondes : le programme passe d'environ 970 Mo réservés à 410. Leurs réseaux restent chargés, à dessein : les décharger laissait derrière eux une centaine de mégaoctets à chaque partie.
 - **Pendant le jeu**, quand l'interface n'a rien à montrer (HUD masqué, pointeur immobile), sa page est retirée : plus d'image à garder pour elle, plus rien à calculer. Elle est de retour 4 ms après avoir été appelée.
 - **Les captures** sont montrées en petit : Distalink en fait une version réduite une seule fois, au lieu de faire relire à la page des fichiers de plusieurs mégaoctets.

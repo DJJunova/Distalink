@@ -99,10 +99,12 @@ What it takes, measured against 0.8.4 on the same PC (Ryzen 9 9950X, RTX 5080, 2
 | --- | --- | --- |
 | Memory reserved, on the home | 434 MB | 343 MB |
 | Video memory, on the home | 272 MB | 201 MB |
-| Memory reserved, in the picture settings | 665 MB | 504 MB |
+| Memory in use, back on the home after a look at every page | 303 MB | 220 MB |
 | Memory in use by the page, in a game | 90 MB | 64 MB |
 | Work for a change of page (settings, home, controls) | 32, 19, 26 ms | 10, 6, 5 ms |
 | First picture of the interface after the launch | 0.32 s | 0.30 s |
+
+The picture settings are the exception: what they show is really made by the graphics card, RTX VSR in 4K included, so the program reserves more while that page is open (about 1330 MB against 890), as in a game, and gives it back four seconds after you leave it.
 
 After a game, NVIDIA's libraries are given back three seconds later: the program goes from about 970 MB reserved to 410. While you play and the interface has nothing to show, its page is put out of the way altogether; it is back 4 ms after being called.
 
