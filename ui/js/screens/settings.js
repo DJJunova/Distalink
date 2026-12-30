@@ -11,7 +11,7 @@ import { getItem } from '../lib/schema.js';
 import { fmtNumber, fmtResName } from '../lib/format.js';
 import { defaultProfile, resolveUpscalerId, upscalerShort } from '../lib/domain.js';
 import { setSetting, run } from '../lib/actions.js';
-import { smoothnessExtras } from '../lib/smoothness.js';
+import { smoothnessExtras, dlss5Info } from '../lib/smoothness.js';
 import { pushToast } from '../lib/toasts.js';
 import { isOn } from '../lib/framegen.js';
 import { useStoreValue } from '../lib/mini-store.js';
@@ -118,23 +118,23 @@ function lacking(gpu) {
 }
 
 function ImageMain({ focus }) {
-  const [settings, system] = useApp((s) => [s.settings, s.system]);
+  const [settings, system, app] = useApp((s) => [s.settings, s.system, s.app]);
   const measured = useStoreValue(previewStore);
   const chosen = settings['image.upscaler'];
   const resolved = resolveUpscalerId(settings, system);
   const text = chosen === 'auto' ? t(resolved === 'lanczos' ? 'image.auto.fast' : 'image.auto.best', { method: upscalerShort(resolved) }) : t(`image.method.${chosen}.what`);
   // (what enlarges by itself, or before the technology that steadies)
-  const vsr = resolved === 'vsr_sdk' || (['dlss', 'fsr', 'xess'].includes(resolved) && settings['image.enlargeBefore'] === 'auto');
+  const vsr = resolved === 'vsr_sdk' || resolved === 'dlss5' || (['dlss', 'fsr', 'xess'].includes(resolved) && settings['image.enlargeBefore'] === 'auto');
   const pending = system.gpu.rtxPending || system.gpu.upscalersPending;
   useEffect(() => {
     if (pending) run('system.probeGraphics');
   }, [pending]);
-  return html`<${SettingBlock} name="image.upscaler" focus=${focus} text=${text} end=${measured.failed ? null : measured.ms === null ? t('image.measuring') : t('image.cost', { ms: fmtNumber(measured.ms, 1) })} />
+  return html`<${SettingBlock} name="image.upscaler" focus=${focus} text=${text} info=${dlss5Info({ chosen: chosen === 'dlss5', app, text })} end=${measured.failed ? null : measured.ms === null ? t('image.measuring') : t('image.cost', { ms: fmtNumber(measured.ms, 1) })} />
     ${lacking(system.gpu).map(
       (part) => html`<p class="g-text" key=${part.state}>${t(`image.parts.${part.state}.text`, { list: part.list })}
         ${' '}<button type="button" class="link" onClick=${() => run('app.openExternal', { url: RELEASES_URL })}>${t('image.parts.download')}</button></p>`,
     )}
-    <${SettingRows} keys=${[vsr || focus === 'image.vsrQuality' ? 'image.vsrQuality' : null, 'image.dlssPreset', 'image.fsrVersion', 'image.enlargeBefore', 'image.sharpen'].filter(Boolean)} focus=${focus} roomy=${['image.vsrQuality']} />
+    <${SettingRows} keys=${['image.dlss5Intensity', 'image.dlss5Style', vsr || focus === 'image.vsrQuality' ? 'image.vsrQuality' : null, 'image.dlssPreset', 'image.fsrVersion', 'image.enlargeBefore', 'image.sharpen'].filter(Boolean)} focus=${focus} roomy=${['image.vsrQuality']} />
     <${Looks} focus=${focus} />
     <${PageWays} section="image" pages=${['hdr', 'frame']} />`;
 }

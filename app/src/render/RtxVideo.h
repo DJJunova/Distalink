@@ -16,6 +16,10 @@ namespace psr {
 /// another version. Loading it starts nothing of NVIDIA's: see RtxVideo::Init.
 const PsrNvidiaApi *NvidiaModule();
 
+/// Before NGX is shut down: its networks' libraries stay loaded until the program ends (each
+/// time one is unloaded, it leaves some of what it had allocated behind).
+void KeepNetworksLoaded();
+
 /// One picture handed to DLSS.
 struct DlssFrame
 {

@@ -91,6 +91,7 @@
                 { "value": "auto", "label": { "fr": "Automatique", "en": "Automatic" } },
                 { "value": "vsr_sdk", "label": { "fr": "RTX Video Super Resolution", "en": "RTX Video Super Resolution" }, "needs": "gpu.vsrSdk" },
                 { "value": "dlss", "label": { "fr": "DLSS", "en": "DLSS" }, "needs": "gpu.dlss" },
+                { "value": "dlss5", "label": { "fr": "DLSS 5", "en": "DLSS 5" }, "needs": "gpu.dlss5" },
                 { "value": "fsr", "label": { "fr": "FSR", "en": "FSR" }, "needs": "gpu.fsr" },
                 { "value": "xess", "label": { "fr": "XeSS", "en": "XeSS" }, "needs": "gpu.xess" },
                 { "value": "vsr_driver", "label": { "fr": "Super résolution du pilote", "en": "Driver super resolution" }, "needs": "gpu.vsrDriver", "advanced": true },
@@ -103,7 +104,7 @@
             { "key": "image.sharpen", "type": "int", "default": 0, "min": 0, "max": 100, "step": 5, "unit": "%", "live": true,
               "label": { "fr": "Netteté", "en": "Sharpening" },
               "help": { "fr": "Accentue les contours. Rarement utile avec RTX VSR.", "en": "Firms up edges. Rarely useful with RTX VSR." } },
-            { "key": "image.vsrQuality", "type": "enum", "default": 4, "live": true, "requires": { "image.upscaler": ["auto", "vsr_sdk", "dlss", "fsr", "xess"] }, "needs": "gpu.vsrSdk", "advanced": true,
+            { "key": "image.vsrQuality", "type": "enum", "default": 4, "live": true, "requires": { "image.upscaler": ["auto", "vsr_sdk", "dlss", "dlss5", "fsr", "xess"] }, "needs": "gpu.vsrSdk", "advanced": true,
               "label": { "fr": "Qualité RTX VSR", "en": "RTX VSR quality" },
               "options": [
                 { "value": 1, "label": { "fr": "1 · Légère", "en": "1 · Light" } },
@@ -119,6 +120,17 @@
                 { "value": "m", "label": { "fr": "DLSS 4.5 · modèle M", "en": "DLSS 4.5 · model M" } },
                 { "value": "l", "label": { "fr": "DLSS 4.5 · modèle L", "en": "DLSS 4.5 · model L" } },
                 { "value": "k", "label": { "fr": "DLSS 4 · modèle K", "en": "DLSS 4 · model K" } }
+              ] },
+            { "key": "image.dlss5Intensity", "type": "int", "default": 100, "min": 10, "max": 100, "step": 5, "unit": "%", "live": true, "requires": { "image.upscaler": ["dlss5"] }, "needs": "gpu.dlss5",
+              "label": { "fr": "Intensité de DLSS 5", "en": "Strength of DLSS 5" },
+              "help": { "fr": "La part de l'image refaite par DLSS 5. À 100 %, le réglage de NVIDIA ; plus bas, l'image reste plus proche de celle du jeu.", "en": "How much of the picture DLSS 5 draws again. At 100%, NVIDIA's own setting; lower, the picture stays closer to the game's." } },
+            { "key": "image.dlss5Style", "type": "enum", "default": "natural", "live": true, "requires": { "image.upscaler": ["dlss5"] }, "needs": "gpu.dlss5",
+              "label": { "fr": "Style de DLSS 5", "en": "Style of DLSS 5" },
+              "help": { "fr": "Naturel est le choix de NVIDIA. Sombre baisse un peu la lumière de la scène, Marqué creuse davantage les matières.", "en": "Natural is NVIDIA's own choice. Dark lowers the light of the scene a little, Marked gives the materials more relief." },
+              "options": [
+                { "value": "natural", "label": { "fr": "Naturel", "en": "Natural" } },
+                { "value": "dark", "label": { "fr": "Sombre", "en": "Dark" } },
+                { "value": "marked", "label": { "fr": "Marqué", "en": "Marked" } }
               ] },
             { "key": "image.fsrVersion", "type": "enum", "default": "auto", "live": true, "requires": { "image.upscaler": ["fsr"] }, "needs": "gpu.fsr", "advanced": true,
               "label": { "fr": "Version de FSR", "en": "FSR version" },

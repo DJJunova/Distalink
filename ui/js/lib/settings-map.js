@@ -8,7 +8,7 @@ import { getItem, isProfileItem } from './schema.js';
 export const SECTIONS = [
   {
     id: 'image',
-    main: ['image.upscaler', 'image.vsrQuality', 'image.dlssPreset', 'image.fsrVersion', 'image.enlargeBefore', 'image.sharpen', 'image.look'],
+    main: ['image.upscaler', 'image.vsrQuality', 'image.dlssPreset', 'image.dlss5Intensity', 'image.dlss5Style', 'image.fsrVersion', 'image.enlargeBefore', 'image.sharpen', 'image.look'],
     pages: [
       { id: 'touch', parts: [
         { id: 'light', keys: ['image.brightness', 'image.contrast', 'image.shadows', 'image.highlights', 'image.gamma'] },

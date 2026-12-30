@@ -12,10 +12,12 @@
 //  - the picture behind the interface: which are worth keeping, how dark the shades must be for
 //    words to be read on them (render/Backdrop), and their files (app/Scenes, util/Picture);
 //  - what is chosen among the formats of a capture card, what makes one, what becomes of its
-//    pixels and how its missing pictures are counted (capture/CaptureFormats).
+//    pixels and how its missing pictures are counted (capture/CaptureFormats);
+//  - which file is taken for DLSS 5's library, and on which cards (app/Dlss5File).
 // Built on demand: cmake --build <build folder> --target psr_logic_check
 #include "pacing_rig.h"
 
+#include "app/Dlss5File.h"
 #include "app/Scenes.h"
 #include "app/StreamWatch.h"
 #include "capture/CaptureFormats.h"
@@ -28,6 +30,11 @@
 #include "render/RefreshClock.h"
 #include "render/ReflexWatch.h"
 #include "util/Picture.h"
+
+#include <windows.h>
+// (words of its own that are names here)
+#undef near
+#undef far
 
 #include <algorithm>
 #include <atomic>
@@ -3527,6 +3534,57 @@ void CheckCapturePixels()
 	}
 }
 
+// --------------------------------------------------------------- DLSS 5's file
+
+void CheckDlss5()
+{
+	using namespace psr;
+	Check(ParseDlss5Version("310.9.16.0") == Dlss5Version{ 310, 9, 16, 0 }, "a version is read");
+	Check(Dlss5VersionText({ 310, 9, 16, 0 }) == "310.9.16.0", "and written the same");
+	Check(ParseDlss5Version("310.10.0.0") > ParseDlss5Version("310.9.16.0"), "310.10 comes after 310.9.16");
+	for(const char *text : { "", "310", "310.9.16", "310.9.16.0.1", "310.9.16.0 ", "310..16.0", "a.b.c.d", ".310.9.16", "-310.9.16.0", "310,9,16,0", "99999999.0.0.0" })
+		Check(ParseDlss5Version(text) == Dlss5Version{}, std::string("not a version: ") + text);
+
+	for(const char *card : { "NVIDIA GeForce RTX 5080", "NVIDIA GeForce RTX 5070 Ti", "NVIDIA GeForce RTX 5050 Laptop GPU", "NVIDIA GeForce RTX 6090", "NVIDIA RTX PRO 6000 Blackwell Workstation Edition" })
+		Check(Dlss5RunsOn(card), std::string("it runs on ") + card);
+	for(const char *card : { "NVIDIA GeForce RTX 4090", "NVIDIA GeForce RTX 3080 Ti", "NVIDIA GeForce GTX 1660", "NVIDIA RTX 5000 Ada Generation", "Quadro RTX 5000", "AMD Radeon RX 9070 XT", "Intel(R) Arc(TM) B580", "" })
+		Check(!Dlss5RunsOn(card), std::string("it does not run on ") + card);
+
+	wchar_t system[MAX_PATH] = {}, temporary[MAX_PATH] = {};
+	GetSystemDirectoryW(system, MAX_PATH);
+	GetTempPathW(MAX_PATH, temporary);
+	Check(CheckDlss5File(std::filesystem::path(temporary) / L"distalink-no-such-file.dll").error == "missing", "a file that is not there");
+	Check(CheckDlss5File(temporary).error == "missing", "a folder");
+	// (signed, but another maker's and another library)
+	Check(CheckDlss5File(std::filesystem::path(system) / L"d3d11.dll").error == "other", "another library");
+	const std::filesystem::path text = std::filesystem::path(temporary) / L"distalink-check-dlss5.dll";
+	std::ofstream(text, std::ios::binary) << "not a library";
+	const std::string found = CheckDlss5File(text).error;
+	std::error_code ec;
+	std::filesystem::remove(text, ec);
+	Check(found == "other", "a file that only has the name");
+
+	// (the real one, and what a hand has changed in it, when a run is told where it is: it is
+	// NVIDIA's and never in this repository)
+	wchar_t given[MAX_PATH] = {};
+	size_t length = 0;
+	if(_wgetenv_s(&length, given, std::size(given), L"DISTALINK_DLSS5_FILE") != 0 || length < 2)
+		return;
+	const Dlss5File real = CheckDlss5File(given);
+	Check(real.error.empty() && real.version >= Dlss5Version{ 310, 9, 0, 0 }, "NVIDIA's own file is taken: " + real.error);
+	const std::filesystem::path changed = std::filesystem::path(temporary) / L"distalink-check-dlss5-changed.dll";
+	std::filesystem::copy_file(given, changed, std::filesystem::copy_options::overwrite_existing);
+	{
+		std::fstream file(changed, std::ios::binary | std::ios::in | std::ios::out);
+		file.seekp(200000000);
+		file.put('x');
+		file.put('y');
+	}
+	const std::string error = CheckDlss5File(changed).error;
+	std::filesystem::remove(changed, ec);
+	Check(error == "signature", "one byte changed, and it is refused: " + error);
+}
+
 } // namespace
 
 int main()
@@ -3569,6 +3627,8 @@ int main()
 		CheckCapturePlaces();
 		CheckCapturePixels();
 		std::printf("Capture card checks passed\n");
+		CheckDlss5();
+		std::printf("DLSS 5 file checks passed\n");
 		return 0;
 	}
 	catch(const std::exception &e)

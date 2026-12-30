@@ -172,7 +172,7 @@ export function registerStreamCommands(core) {
     const cons = core.findConsole(s.consoleId);
     const codec = cons && cons.kind === 'PS4' ? 'h264' : profile.values['video.codec'] === 'h264' ? 'h264' : 'hevc';
     const hdr = codec === 'hevc' && profile.values['video.codec'] === 'hevc_hdr' && core.state.system.display.hdr;
-    const up = resolveUpscaler(settings, core.state.system.gpu, core.state.app.language);
+    const up = resolveUpscaler(settings, core.state.system.gpu, core.state.app.language, core.state.app.dlss5.state === 'ready');
     const display = core.state.system.display;
     // As the host does: colour precision in 10 bits asks a PS5 for its 10-bit picture.
     const depth = settings['image.outputDepth'];

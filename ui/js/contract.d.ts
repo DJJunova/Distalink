@@ -91,8 +91,14 @@ export interface AppInfo {
   /** New versions, from the releases published on GitHub (shown in About). */
   update: UpdateState;
   /** The files of NVIDIA Video Frame Generation, fetched on demand (see "vfg.install").
-   *  error: "network", "disk" or "verify" when the last download failed. */
-  vfg?: { state: "absent" | "downloading" | "ready" | "error"; receivedBytes: number; totalBytes: number; diskBytes: number; error: string | null };
+   *  error: "network", "disk" or "verify" when the last download failed. waiting: accepted
+   *  during a stream, they are fetched when it ends. */
+  vfg?: { state: "absent" | "downloading" | "ready" | "error"; waiting?: boolean; receivedBytes: number; totalBytes: number; diskBytes: number; error: string | null };
+  /** The library of DLSS 5, which the user gives (see "dlss5.add"). version: of the one kept,
+   *  which stays when another is refused. error, about the last file given: "missing", "other"
+   *  (not that library), "signature" (not signed by NVIDIA, or changed since), "old", "disk";
+   *  "changed": the copy kept is no longer what it was, it is to be given again. */
+  dlss5?: { state: "absent" | "adding" | "ready" | "error"; version: string | null; diskBytes: number; error: string | null };
 }
 
 /** Where the application stands with its updates. Nothing is downloaded during a stream and
@@ -152,6 +158,8 @@ export interface SystemInfo {
     reflex?: boolean;
     /** A card NVIDIA Video Frame Generation runs on (its files are another matter: AppInfo.vfg). */
     vfg?: boolean;
+    /** A card DLSS 5 runs on (its library is another matter: AppInfo.dlss5). */
+    dlss5?: boolean;
     /** The optional NVIDIA module (nvidia/distalink_nvidia.dll next to the program), which
      *  vsrSdk, rtxHdr and dlss come from: "incompatible" when it is there but made for
      *  another version of Distalink. */
@@ -435,6 +443,11 @@ export interface Commands {
   "vfg.cancel": { args: void; result: void };
   /** Deletes them; "image.frameGenEngine" goes back to Distalink's own. */
   "vfg.remove": { args: void; result: void };
+  /** DLSS 5: the library the user has (nvngx_dlssnr.dll). It is checked and a copy kept
+   *  (AppInfo.dlss5 tells how it goes). Error: card (none that runs it). */
+  "dlss5.add": { args: { path: string }; result: void };
+  /** Deletes the copy; "image.upscaler" goes back to its default when it was "dlss5". */
+  "dlss5.remove": { args: void; result: void };
   "app.quit": { args: void; result: void };
   /** Starts a sign-in to the Microsoft account (the code arrives in xbox.login). */
   "xbox.login": { args: void; result: void };

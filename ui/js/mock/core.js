@@ -50,13 +50,14 @@ export function clearSaved(replacement) {
 /**
  * Which method the host really uses. "auto" is video super resolution when the card
  * offers it, else Lanczos; a method this PC cannot run falls back the same way.
- * Ids the host reports: vsr_sdk, vsr_driver, dlss, fsr, xess, sharp, lanczos, bicubic, bilinear, nearest.
+ * Ids the host reports: vsr_sdk, vsr_driver, dlss, dlss5, fsr, xess, sharp, lanczos, bicubic, bilinear, nearest.
  */
-export function resolveUpscaler(settings, gpu, lang = 'fr') {
+export function resolveUpscaler(settings, gpu, lang = 'fr', kitReady = false) {
   const labels = {
     vsr_sdk: { fr: 'RTX Video Super Resolution', en: 'RTX Video Super Resolution' },
     vsr_driver: { fr: 'Super résolution du pilote', en: 'Driver super resolution' },
     dlss: { fr: 'DLSS', en: 'DLSS' },
+    dlss5: { fr: 'DLSS 5', en: 'DLSS 5' },
     fsr: { fr: 'FSR', en: 'FSR' },
     xess: { fr: 'XeSS', en: 'XeSS' },
     sharp: { fr: 'Lanczos + netteté adaptative', en: 'Lanczos + adaptive sharpening' },
@@ -66,7 +67,7 @@ export function resolveUpscaler(settings, gpu, lang = 'fr') {
     nearest: { fr: 'Pixels nets', en: 'Sharp pixels' },
   };
   const usable = (id) => !!labels[id] && (id !== 'vsr_sdk' || gpu.vsrSdk) && (id !== 'vsr_driver' || gpu.vsrDriver)
-    && (id !== 'dlss' || gpu.dlss) && (id !== 'fsr' || gpu.fsr) && (id !== 'xess' || gpu.xess);
+    && (id !== 'dlss' || gpu.dlss) && (id !== 'dlss5' || (gpu.dlss5 && kitReady)) && (id !== 'fsr' || gpu.fsr) && (id !== 'xess' || gpu.xess);
   let id = settings['image.upscaler'];
   // (as the host: "auto" is the Lanczos filter unless the smoothest motion was asked for)
   if (id === 'auto' && settings['display.smoothness'] !== 'smooth') id = 'lanczos';
@@ -80,11 +81,12 @@ export function resolveUpscaler(settings, gpu, lang = 'fr') {
       : id === 'fsr' ? (settings['image.fsrVersion'] === '3' ? 'FSR 3.1.6' : gpu.fsrName || 'FSR') : gpu.xessName || 'XeSS';
     return { id, label: first + name };
   }
+  if (id === 'dlss5') return { id, label: `DLSS 5 + ${gpu.vsrSdk ? 'RTX VSR' : 'Lanczos'}` };
   return { id, label: labels[id][lang] || labels[id].fr };
 }
 
 /** active:false = an AI upscaler was requested but the driver is not applying it. */
-export const isAiUpscaler = (id) => id === 'vsr_sdk' || id === 'vsr_driver' || id === 'dlss';
+export const isAiUpscaler = (id) => id === 'vsr_sdk' || id === 'vsr_driver' || id === 'dlss' || id === 'dlss5';
 
 export function createCore({ schema, deliver, urlFlags }) {
   const saved = loadSaved();
@@ -260,7 +262,7 @@ export function createCore({ schema, deliver, urlFlags }) {
     },
 
     idleStream() {
-      const up = resolveUpscaler(core.state.settings, core.state.system.gpu, core.state.app.language);
+      const up = resolveUpscaler(core.state.settings, core.state.system.gpu, core.state.app.language, core.state.app.dlss5.state === 'ready');
       return {
         phase: 'idle',
         consoleId: null,
@@ -315,7 +317,8 @@ export function createCore({ schema, deliver, urlFlags }) {
   const useSaved = saved && !urlFlags.has('firstrun') && !firstRun;
   core.state = {
     app: { name: 'Distalink', version: '1.0.0', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang, scene: { native: false, ownAt: 0 },
-      vfg: { state: 'absent', receivedBytes: 0, totalBytes: 187778681, diskBytes: 213739181, error: null } },
+      vfg: { state: 'absent', receivedBytes: 0, totalBytes: 187778681, diskBytes: 213739181, error: null },
+      dlss5: { state: 'absent', version: null, diskBytes: 0, error: null } },
     system,
     settings,
     ui: (saved && !urlFlags.has('firstrun') && saved.ui) || {},

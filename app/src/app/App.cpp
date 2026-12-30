@@ -111,6 +111,8 @@ const char *UpscalerLabel(const std::string &id, bool intel)
 		return "RTX Video Super Resolution";
 	if(id == "dlss")
 		return "DLSS";
+	if(id == "dlss5")
+		return "DLSS 5";
 	if(id == "fsr")
 		return "FSR";
 	if(id == "xess")
@@ -662,6 +664,7 @@ void App::Shutdown()
 		updatingEvent_ = CreateEventW(nullptr, TRUE, TRUE, L"Local\\Distalink.Updating");
 	updater_.Stop();
 	vfgKit_.Stop();
+	dlss5Kit_.Stop();
 	releaseNotes_.Stop();
 	if(window_.Handle())
 		KillTimer(window_.Handle(), kTickTimer);
@@ -920,7 +923,7 @@ void App::OnSlowTick(int64_t now)
 									 "the setting was switched off."));
 			PushState({ "settings", "system" });
 		}
-		// (DLSS, FSR or XeSS: the renderer says which one it was)
+		// (DLSS, DLSS 5, FSR or XeSS: the renderer says which one it was)
 		if(const std::string failed = renderer_.TakeTechnologyFailedNotice(); !failed.empty())
 		{
 			Toast("warning", std::string(UpscalerLabel(failed, false))
@@ -1421,6 +1424,8 @@ json App::SliceJson(std::string_view slice)
 
 json App::AppJson() const
 {
+	json vfg = vfgKit_.ToJson();
+	vfg["waiting"] = vfgWaiting_;
 	return { { "name", "Distalink" },
 		{ "version", PSR_VERSION },
 		{ "protocol", psr_core_protocol_version() },
@@ -1431,7 +1436,8 @@ json App::AppJson() const
 		// (the picture behind the interface is drawn here, not by the page; the user's own, if any)
 		{ "scene", { { "native", true }, { "ownAt", scenes_.OwnAt() } } },
 		{ "update", updater_.ToJson() },
-		{ "vfg", vfgKit_.ToJson() } };
+		{ "vfg", std::move(vfg) },
+		{ "dlss5", dlss5Kit_.ToJson() } };
 }
 
 json App::SystemJson()
@@ -1468,6 +1474,8 @@ json App::SystemJson()
 									{ "reflex", gpu.Nvidia() && std::string_view(RtxVideo::ModuleState()) == "installed" && renderer_.ReflexUsable() },
 									// (a card NVIDIA Video Frame Generation runs on; its libraries are fetched on demand: "vfg" of the app)
 									{ "vfg", CanRunVfg() },
+									// (a card DLSS 5 runs on; its library is the user's to give: "dlss5" of the app)
+									{ "dlss5", CanRunDlss5() },
 									{ "fsr", renderer_.FsrAvailable() },
 									{ "xess", renderer_.XessAvailable() },
 									{ "fsrName", renderer_.FsrName() },
@@ -1579,6 +1587,11 @@ json App::StreamJson()
 		else if(render.upscalerStill == "lanczos")
 			upscalerLabel = "Lanczos + " + upscalerLabel;
 	}
+	// (DLSS 5 works on the picture received: what enlarges comes after it)
+	else if(upscaler == "dlss5" && render.upscalerStill == "vsr_sdk")
+		upscalerLabel += " + RTX VSR";
+	else if(upscaler == "dlss5" && render.upscalerStill == "lanczos")
+		upscalerLabel += " + Lanczos";
 	stream["upscaler"] = { { "id", upscaler },
 		{ "label", upscalerLabel },
 		{ "model", render.upscalerModel },
@@ -1856,6 +1869,23 @@ std::wstring App::VfgFolder()
 	return vfgKit_.Folder();
 }
 
+bool App::CanRunDlss5() const
+{
+	return device_.Info().Nvidia() && std::string_view(RtxVideo::ModuleState()) == "installed" && Dlss5RunsOn(device_.Info().name);
+}
+
+std::wstring App::Dlss5Folder()
+{
+	// (development aid: the library where a test says it is)
+	wchar_t text[512];
+	size_t length = 0;
+	if(_wgetenv_s(&length, text, std::size(text), L"DISTALINK_DLSS5_DIR") == 0 && length > 1)
+		return text;
+	if(!CanRunDlss5() || settings_.GetString("image.upscaler") != "dlss5")
+		return {};
+	return dlss5Kit_.Folder();
+}
+
 void App::ApplyRenderConfig()
 {
 	if(!started_)
@@ -1866,6 +1896,10 @@ void App::ApplyRenderConfig()
 	config.dlssModel = settings_.GetString("image.dlssPreset");
 	config.fsrVersion = settings_.GetString("image.fsrVersion");
 	config.enlargeBefore = settings_.GetString("image.enlargeBefore");
+	config.dlss5Folder = Dlss5Folder();
+	config.dlss5Intensity = settings_.GetInt("image.dlss5Intensity");
+	const std::string dlss5Style = settings_.GetString("image.dlss5Style");
+	config.dlss5Style = dlss5Style == "dark" ? 1 : dlss5Style == "marked" ? 2 : 0;
 	config.debugView = options_.debugView;
 	config.motionStats = options_.motionStats;
 	config.shotWindow = options_.shotWindow;

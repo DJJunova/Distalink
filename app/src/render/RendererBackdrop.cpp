@@ -294,7 +294,9 @@ void Renderer::KeepOnTheWay()
 /// The stream's own picture of now as an ordinary one, 1080 lines at most.
 bool Renderer::KeepPicture(Target &kept)
 {
-	const Target *from = rgbNow_ && rgb_.resource ? &rgb_ : lastShown_;
+	// (as it came: DLSS 5 may be there again when it is shown)
+	const Target *own = relit_ ? &received_ : &rgb_;
+	const Target *from = rgbNow_ && own->resource ? own : lastShown_;
 	if(!from || !from->resource)
 		return false;
 	const double scale = std::min({ 1.0, static_cast<double>(kKeptWidth) / from->width, static_cast<double>(kKeptHeight) / from->height });
@@ -313,7 +315,7 @@ bool Renderer::KeepPicture(Target &kept)
 	plain.dstSize[3] = 1.0f / height;
 	plain.yuvRow0[0] = plain.yuvRow1[1] = plain.yuvRow2[2] = 1.0f;
 	plain.adjust[1] = 1.0f;
-	plain.adjust[2] = (from == &rgb_ ? rgbHdr_ : outputHdr_) ? 1.0f : 0.0f;
+	plain.adjust[2] = (from == own ? rgbHdr_ : outputHdr_) ? 1.0f : 0.0f;
 	plain.adjust[3] = 1.0f;
 	plain.misc[1] = -1.0f;
 	plain.dir[3] = 203.0f; // (the HDR level shown as SDR white: kSdrWhiteNits)

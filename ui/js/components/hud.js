@@ -162,7 +162,7 @@ export function Hud({ mode, position, warnOnly, stream }) {
   const depth = video && video.hdr ? ' HDR' : video && video.bits === 10 ? ` ${t('hud.out.bits10')}` : '';
   const source = video ? `${video.width} × ${video.height} · ${video.fps} ${t('unit.fps')} · ${{ hevc: 'HEVC', h264: 'H.264' }[video.codec] || video.codec}${depth}` : '–';
   const upSize = up && up.outWidth > 0 && up.outHeight > 0 ? `${up.outWidth} × ${up.outHeight}` : '';
-  // DLSS, FSR, XeSS: the host's label says what runs and what enlarged the picture before it.
+  // DLSS, DLSS 5, FSR, XeSS: the host's label says what runs and what enlarged the picture before it.
   const upName = up && (hostNamed(up.id) && up.label ? up.label : up.id ? upscalerShort(up.id, up.label) : up.label);
   // What the display receives, when it is more than the usual 8-bit SDR picture.
   const out = stream.output || {};

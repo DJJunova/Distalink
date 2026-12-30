@@ -10,6 +10,7 @@
 #include "app/ReleaseNotes.h"
 #include "app/Scenes.h"
 #include "app/Updater.h"
+#include "app/Dlss5Kit.h"
 #include "app/VfgKit.h"
 #include "audio/AudioOutput.h"
 #include "capture/CaptureDevices.h"
@@ -184,6 +185,8 @@ private:
 	/// and they are there and checked; empty otherwise.
 	std::wstring VfgFolder();
 	bool CanRunVfg() const;
+	std::wstring Dlss5Folder();
+	bool CanRunDlss5() const;
 	std::shared_ptr<const ColorTable> PictureTable();
 	void ReadPictureTable();
 	void TellTableTrouble();
@@ -279,6 +282,8 @@ private:
 	void CmdVfgInstall(int64_t id, const json &args);
 	void CmdVfgCancel(int64_t id, const json &args);
 	void CmdVfgRemove(int64_t id, const json &args);
+	void CmdDlss5Add(int64_t id, const json &args);
+	void CmdDlss5Remove(int64_t id, const json &args);
 	void CmdXboxLogin(int64_t id, const json &args);
 	void CmdXboxLoginCancel(int64_t id, const json &args);
 	void CmdXboxLogout(int64_t id, const json &args);
@@ -551,6 +556,7 @@ private:
 	int64_t previewTellAtMs_ = 0;
 	Updater updater_;
 	VfgKit vfgKit_;
+	Dlss5Kit dlss5Kit_;
 	/// What frame generation was set to before the shortcut switched it off.
 	std::string frameGenBefore_ = "auto";
 	/// The libraries of NVIDIA's frame generation wait for the end of the stream to be downloaded.

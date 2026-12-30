@@ -105,7 +105,7 @@ target_link_libraries(Distalink PRIVATE
 	ZLIB::ZLIB
 	"${PSR_CORE_DIR}/distalink_core.lib"
 	d3d11 dxgi dxguid dwmapi shlwapi windowscodecs wlanapi avrt winmm iphlpapi ws2_32
-	ole32 oleaut32 uuid shell32 user32 gdi32 advapi32 crypt32 version propsys powrprof winhttp bcrypt
+	ole32 oleaut32 uuid shell32 user32 gdi32 advapi32 crypt32 wintrust version propsys powrprof winhttp bcrypt
 	mfplat mf mfreadwrite mfuuid strmiids cfgmgr32 delayimp)
 # Windows' media libraries are only loaded when a capture card is used (and some editions of
 # Windows do not have them: see MediaFoundationCapture.cpp).
@@ -148,6 +148,8 @@ if(_psr_have_dlss OR _psr_have_rtx_video)
 		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/NvidiaModule.cpp"
 		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/FrameGen.cpp"
 		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/FrameGen.h"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/NeuralRendering.cpp"
+		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/NeuralRendering.h"
 		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/Reflex.cpp"
 		"${CMAKE_CURRENT_SOURCE_DIR}/../nvidia/src/Reflex.h")
 	set_target_properties(distalink_nvidia PROPERTIES
@@ -308,13 +310,13 @@ target_link_libraries(psr_input_check PRIVATE SDL3::SDL3 WIL::WIL nlohmann_json:
 # by, the watch kept on NVIDIA Reflex's wait, the pictures behind the interface.
 # tests/logic_check.cpp.
 add_executable(psr_logic_check EXCLUDE_FROM_ALL
-	../tests/logic_check.cpp src/capture/CaptureFormats.cpp src/app/Scenes.cpp src/app/StreamWatch.cpp src/render/ArrivalPace.cpp src/render/Backdrop.cpp src/render/Cadence.cpp src/render/ColorTable.cpp src/render/DisplayPacer.cpp
+	../tests/logic_check.cpp src/app/Dlss5File.cpp src/capture/CaptureFormats.cpp src/app/Scenes.cpp src/app/StreamWatch.cpp src/render/ArrivalPace.cpp src/render/Backdrop.cpp src/render/Cadence.cpp src/render/ColorTable.cpp src/render/DisplayPacer.cpp
 	src/render/MotionTimeline.cpp src/render/NetworkPlan.cpp src/render/RefreshClock.cpp src/render/ReflexWatch.cpp
 	src/util/Log.cpp src/util/Picture.cpp src/util/Strings.cpp src/util/WindowCapture.cpp)
 target_include_directories(psr_logic_check PRIVATE src)
 target_compile_definitions(psr_logic_check PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 target_compile_options(psr_logic_check PRIVATE /utf-8 /EHsc /W4)
-target_link_libraries(psr_logic_check PRIVATE WIL::WIL crypt32 windowscodecs ole32)
+target_link_libraries(psr_logic_check PRIVATE WIL::WIL crypt32 wintrust version windowscodecs ole32)
 
 # The lists of games last played: how the answers of PlayStation Network and of Xbox Live are
 # read, and what is kept of them. tests/games_check.cpp.

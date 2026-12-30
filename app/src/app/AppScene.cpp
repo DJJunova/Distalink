@@ -382,7 +382,8 @@ void App::PreviewConfig(RenderConfig &config)
 /// enough for its cost on this graphics card to be measured.
 void App::RefreshPreview(const RenderConfig &config)
 {
-	const std::string method = config.upscaler + "|" + config.enlargeBefore + "|" + config.dlssModel + "|" + config.fsrVersion + "|" + std::to_string(config.vsrQuality);
+	const std::string method = config.upscaler + "|" + config.enlargeBefore + "|" + config.dlssModel + "|" + config.fsrVersion + "|" + std::to_string(config.vsrQuality)
+			+ (config.dlss5Folder.empty() ? "" : "|dlss5");
 	if(method == previewMethod_)
 	{
 		preview_.Again(kPreviewTouch);

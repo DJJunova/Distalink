@@ -8,6 +8,7 @@
 #include "app/App.h"
 
 #include "util/Log.h"
+#include "util/Strings.h"
 #include "util/Text.h"
 
 namespace psr {
@@ -47,6 +48,11 @@ void App::InitUpdates()
 	updater_.Init(std::move(callbacks));
 	vfgKit_.Init([this] {
 		ApplyRenderConfig(); // (its folder, once it is there and checked)
+		if(uiReady_)
+			PushState({ "app" });
+	});
+	dlss5Kit_.Init([this] {
+		ApplyRenderConfig(); // (the same)
 		if(uiReady_)
 			PushState({ "app" });
 	});
@@ -204,6 +210,7 @@ void App::CmdVfgInstall(int64_t id, const json &args)
 void App::TellVfgWaits()
 {
 	Toast("info", Tr("Les fichiers de NVIDIA se téléchargeront à la fin de la partie.", "NVIDIA's files will be downloaded when the stream ends."));
+	PushState({ "app" });
 }
 
 void App::CmdVfgCancel(int64_t id, const json &)
@@ -220,6 +227,35 @@ void App::CmdVfgRemove(int64_t id, const json &)
 	settings_.Reset("image.frameGenEngine");
 	ApplyRenderConfig();
 	vfgKit_.Remove();
+	PushState({ "settings", "app" });
+	Reply(id);
+}
+
+// DLSS 5: its library comes with the games that use it. The user points at theirs (see Dlss5Kit).
+void App::CmdDlss5Add(int64_t id, const json &args)
+{
+	if(!CanRunDlss5())
+	{
+		ReplyError(id, "card", Tr("Il faut une GeForce RTX série 50 ou plus récente.", "A GeForce RTX 50 series card or later is needed."));
+		return;
+	}
+	const std::string path = JsonString(args, "path");
+	if(path.empty())
+	{
+		ReplyError(id, "invalid", "path");
+		return;
+	}
+	dlss5Kit_.Add(std::filesystem::path(Widen(path)));
+	Reply(id);
+}
+
+void App::CmdDlss5Remove(int64_t id, const json &)
+{
+	// (another technology takes over first: the file is then no longer in use)
+	if(settings_.GetString("image.upscaler") == "dlss5")
+		settings_.Reset("image.upscaler");
+	ApplyRenderConfig();
+	dlss5Kit_.Remove();
 	PushState({ "settings", "app" });
 	Reply(id);
 }

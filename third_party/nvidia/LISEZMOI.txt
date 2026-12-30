@@ -79,6 +79,12 @@ nvidia\src\Reflex.cpp ; elles suivent le SDK NVAPI, que NVIDIA publie sous
 licence MIT (https://github.com/NVIDIA/nvapi). Rien n'est à télécharger pour
 lui.
 
+Et DLSS 5 (nvidia\src\NeuralRendering.cpp), dont NVIDIA ne publie aucun SDK :
+rien n'est à déposer ici pour lui. Sa bibliothèque, nvngx_dlssnr.dll, est livrée
+avec les jeux qui l'utilisent ; l'utilisateur indique la sienne dans
+l'application, qui en garde une copie vérifiée dans ses données locales. Elle ne
+doit jamais entrer dans ce dépôt, ni dans l'installeur.
+
 Avec au moins un de ces SDK, la compilation produit ce module dans
 dist\Distalink\nvidia, avec les fichiers nvngx_*.dll et la licence de NVIDIA.
 creer_installeur.bat en fait un composant de l'installeur : il s'installe dans

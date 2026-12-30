@@ -97,7 +97,7 @@ function afterSettingChange(core, keys) {
     touched.add('stream');
   }
   if (keys.includes('image.upscaler') || keys.includes('system.language')) {
-    const up = resolveUpscaler(s.settings, s.system.gpu, s.app.language);
+    const up = resolveUpscaler(s.settings, s.system.gpu, s.app.language, s.app.dlss5.state === 'ready');
     const active = s.stream.phase === 'streaming' && !(isAiUpscaler(up.id) && core.flags.vsrInactive);
     s.stream = { ...s.stream, upscaler: { ...s.stream.upscaler, id: up.id, label: up.label, active } };
     touched.add('stream');
@@ -242,6 +242,23 @@ export function registerAppCommands(core) {
     core.emitState('settings');
     setVfg({ state: 'absent', receivedBytes: 0 });
   };
+  // DLSS 5: the file picked, "checked" in a moment. (?dlss5=other: refused)
+  c['dlss5.add'] = ({ path } = {}) => {
+    if (core.state.system.gpu.dlss5 !== true) core.fail('card', 'No card for it');
+    if (!path) core.fail('invalid_args', 'path');
+    const setKit = (kit) => {
+      core.state.app = { ...core.state.app, dlss5: { ...core.state.app.dlss5, ...kit } };
+      core.emitState('app');
+    };
+    setKit({ state: 'adding', error: null });
+    const refused = new URLSearchParams(window.location.search).get('dlss5');
+    setTimeout(() => setKit(refused ? { state: core.state.app.dlss5.version ? 'ready' : 'error', error: refused } : { state: 'ready', version: '310.9.16.0', diskBytes: 266424944 }), 900);
+  };
+  c['dlss5.remove'] = () => {
+    if (core.state.settings['image.upscaler'] === 'dlss5') core.state.settings = { ...core.state.settings, 'image.upscaler': 'auto' };
+    core.state.app = { ...core.state.app, dlss5: { state: 'absent', version: null, diskBytes: 0, error: null } };
+    core.emitState('settings', 'app');
+  };
   // Patch notes: made-up ones, written the way the releases are (English, a rule, French).
   const release = (version, day, en, fr) => ({
     version, name: `Distalink ${version}`, publishedAt: `${day}T12:00:00Z`,
@@ -318,8 +335,8 @@ export function registerAppCommands(core) {
   let measured = '';
   let previewing = 0;
   const measure = () => {
-    const up = resolveUpscaler(core.state.settings, core.state.system.gpu, core.state.app.language);
-    const cost = { lanczos: 0.1, bilinear: 0.1, bicubic: 0.1, nearest: 0.1, sharp: 0.2, vsr_sdk: 3.7, vsr_driver: 3.4, dlss: 8.9, fsr: 5.7, xess: 5.9 }[up.id];
+    const up = resolveUpscaler(core.state.settings, core.state.system.gpu, core.state.app.language, core.state.app.dlss5.state === 'ready');
+    const cost = { lanczos: 0.1, bilinear: 0.1, bicubic: 0.1, nearest: 0.1, sharp: 0.2, vsr_sdk: 3.7, vsr_driver: 3.4, dlss: 8.9, dlss5: 6.4, fsr: 5.7, xess: 5.9 }[up.id];
     if (up.id === measured) return;
     measured = up.id;
     core.emit('preview', { measuring: true });

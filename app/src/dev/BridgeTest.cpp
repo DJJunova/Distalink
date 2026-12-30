@@ -131,6 +131,12 @@ LR"JS(
   // NVIDIA's files are never fetched without its licence having been accepted.
   await step('refuse NVIDIA VFG without its licence', 'vfg.install', {}, state.system.gpu.vfg ? 'invalid' : 'card');
   await step('nothing to cancel', 'vfg.cancel', undefined, 'ok');
+  // DLSS 5 runs on a file the user points at, which has to be named.
+  await step('refuse DLSS 5 without a file', 'dlss5.add', {}, state.system.gpu.dlss5 ? 'invalid' : 'card');
+  await step('no file of DLSS 5 to delete', 'dlss5.remove', undefined, 'ok');
+  await step('a strength of DLSS 5', 'settings.set', { key: 'image.dlss5Intensity', value: 55 }, 'ok');
+  await step('refuse an unknown style of DLSS 5', 'settings.set', { key: 'image.dlss5Style', value: 'none' }, 'invalid');
+  await step('the strength of DLSS 5 again', 'settings.reset', { key: 'image.dlss5Intensity' }, 'ok');
   // A colour file that is not one: refused by the picture, not by the setting.
   await step('a colour file that does not exist', 'settings.set', { key: 'image.lut', value: 'C:\\nowhere\\none.cube' }, 'ok');
   await step('no colour file', 'settings.reset', { key: 'image.lut' }, 'ok');

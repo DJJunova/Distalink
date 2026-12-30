@@ -370,6 +370,7 @@ bool Renderer::Start(HWND window, D3DDevice *device, std::wstring rtxDataDir)
 	displayFps_ = 0;
 	vsrFailed_ = vsrSdkFailed_ = vsrJudgedInactive_ = false;
 	dlssFailed_ = dlssInUse_ = false;
+	neuralFailed_ = neuralInUse_ = neuralUnfit_ = neuralStarting_ = relit_ = false;
 	moduleFailed_ = moduleInUse_ = false;
 	temporalOff_ = temporalWaited_ = false;
 	temporalSlowFrames_ = 0;
@@ -476,11 +477,12 @@ void Renderer::SetConfig(const RenderConfig &config)
 	{
 		std::lock_guard lock(stateMutex_);
 		if(config.upscaler != config_.upscaler || config.dlssModel != config_.dlssModel || config.fsrVersion != config_.fsrVersion
-				|| config.enlargeBefore != config_.enlargeBefore || config.vsrQuality != config_.vsrQuality)
+				|| config.enlargeBefore != config_.enlargeBefore || config.vsrQuality != config_.vsrQuality || config.dlss5Folder != config_.dlss5Folder)
 			temporalChoices_++;
 		if(config.frameGen != config_.frameGen || config.frameGenEngine != config_.frameGenEngine || config.vfgMode != config_.vfgMode
 				|| config.frameGenAdapt != config_.frameGenAdapt || config.upscaler != config_.upscaler || config.dlssModel != config_.dlssModel
-				|| config.fsrVersion != config_.fsrVersion || config.enlargeBefore != config_.enlargeBefore || config.vsrQuality != config_.vsrQuality)
+				|| config.fsrVersion != config_.fsrVersion || config.enlargeBefore != config_.enlargeBefore || config.vsrQuality != config_.vsrQuality
+				|| config.dlss5Folder != config_.dlss5Folder)
 			fgChoices_++;
 		configChanges_++;
 		config_ = config;
@@ -703,7 +705,7 @@ bool Renderer::RequestStreamGraphics()
 		const auto method = RequestedUpscaler(config_);
 		module = method == "fsr" || method == "xess" || method == "d3d12copy";
 		// (FSR and XeSS follow an enlargement that may be RTX Video Super Resolution's)
-		const bool vsr = method == "auto" || method == "vsr_sdk" || ((module || method == "dlss") && config_.enlargeBefore == "auto");
+		const bool vsr = method == "auto" || method == "vsr_sdk" || method == "dlss5" || ((module || method == "dlss") && config_.enlargeBefore == "auto");
 		const bool hdr = config_.rtxHdr && config_.hdrOutput != "off" && (config_.displayHdr || config_.forceHdr);
 		// (what it is known not to do here is not loaded for)
 		nvidia = rtxPending_ ? vsr || hdr || method == "dlss" : (vsr && vsrSdkAvailable_) || (hdr && rtxHdrAvailable_) || (method == "dlss" && dlssAvailable_);
@@ -732,7 +734,7 @@ bool Renderer::RequestStreamGraphics()
 /// do, and for each stream that uses them.
 void Renderer::LoadGraphics()
 {
-	const bool nvidia = rtxThere_ && !rtxLoaded_ && rtxRequested_;
+	const bool nvidia = rtxThere_ && !rtxLoaded_ && rtxRequested_ && !neural_.Loading();
 	const bool module = upscalersPending_ && upscalersRequested_;
 	if(deviceLost_ || (!nvidia && !module))
 		return;
@@ -800,7 +802,7 @@ void Renderer::GiveGraphicsBack()
 	if(deviceLost_ || streaming_)
 		return;
 	const int64_t now = NowUs();
-	if(streamEndedUs_ != 0 && !graphicsHeld_ && now - streamEndedUs_ > 3000000 && !rtxRequested_)
+	if(streamEndedUs_ != 0 && !graphicsHeld_ && now - streamEndedUs_ > 3000000 && !rtxRequested_ && !neural_.Loading())
 	{
 		streamEndedUs_ = 0;
 		if(rtxLoaded_)
@@ -828,7 +830,7 @@ void Renderer::PrepareStreamVsr()
 	// stream may be what starts it, a turn after its own start (Xbox sessions say
 	// they stream before they connect), and the network then still loads before
 	// the first picture instead of holding it up.
-	if(!prepareVsr_ || (rtxRequested_ && !rtxLoaded_) || deviceLost_)
+	if(!prepareVsr_ || (rtxRequested_ && !rtxLoaded_) || deviceLost_ || neural_.Loading())
 		return;
 	prepareVsr_ = false;
 	if(!streaming_ || !VsrReady())
@@ -837,8 +839,8 @@ void Renderer::PrepareStreamVsr()
 	{
 		std::lock_guard lock(stateMutex_);
 		const auto method = RequestedUpscaler(config_);
-		// (also what enlarges the picture before DLSS, FSR or XeSS)
-		wanted = method == "auto" || method == "vsr_sdk"
+		// (also what enlarges the picture before DLSS, FSR or XeSS, or after DLSS 5)
+		wanted = method == "auto" || method == "vsr_sdk" || method == "dlss5"
 				|| ((method == "dlss" || method == "fsr" || method == "xess") && config_.enlargeBefore == "auto");
 	}
 	if(wanted)
@@ -846,6 +848,56 @@ void Renderer::PrepareStreamVsr()
 		std::lock_guard d3d(device_->Lock());
 		rtx_.PrepareVsr();
 	}
+}
+
+void Renderer::TendNeural()
+{
+	if(deviceLost_)
+		return;
+	const bool starting = neural_.Loading();
+	if(std::exchange(neuralStarting_, starting) && !starting && neuralWaits_)
+	{
+		// (it is there, or could not start: a picture that does not move is drawn again, with
+		// all that was left out; the settings send theirs through once more)
+		neuralWaits_ = false;
+		configChanges_++;
+		if(stillShown_ && capabilitiesChanged_)
+			MainThread::Post(capabilitiesChanged_);
+	}
+	std::wstring folder;
+	if(streaming_ || graphicsHeld_)
+	{
+		std::lock_guard lock(stateMutex_);
+		if(RequestedUpscaler(config_) == "dlss5")
+			folder = config_.dlss5Folder;
+	}
+	if(folder.empty())
+	{
+		// (while a stream is under way, the picture that no longer uses it stops it; and the
+		// last one is left as it was shown before what made it goes)
+		// (nor while it gives way to what is behind the interface: giving it back takes a tenth
+		// of a second)
+		if(!streaming_ && !preparedForStream_ && !BackdropMoving() && neural_.Started())
+		{
+			std::lock_guard d3d(device_->Lock());
+			StopNeural();
+		}
+		return;
+	}
+	// (after RTX Video, which every picture may need: one is started at a time)
+	if(neural_.Loading())
+	{
+		if(!neuralUnfit_)
+			neural_.StillWanted(folder); // (left and come back to in the meantime)
+		return;
+	}
+	if(neural_.Settled(folder) || neuralFailed_ || neuralUnfit_ || temporalOff_ || (rtxRequested_ && !rtxLoaded_))
+		return;
+	std::lock_guard d3d(device_->Lock());
+	// (what nearly every stream is, until its first picture says otherwise)
+	if(neural_.Where(folder) == NeuralRender::State::Loading)
+		neural_.Start(device_->Device(), device_->Context(), folder, rtxDataDir_, 1920, 1080, wakeEvent_);
+	neuralStarting_ = neural_.Loading();
 }
 
 void Renderer::ThreadMain()
@@ -1043,6 +1095,7 @@ void Renderer::ThreadMain()
 			// NVIDIA's SDK has started (this very stream may be what starts it, below).
 			prepareVsr_ = true;
 			PrepareStreamVsr();
+			TendNeural();
 		}
 
 		DWORD waitMs = 1000;
@@ -1069,6 +1122,7 @@ void Renderer::ThreadMain()
 		ApplyPendingResize();
 		LoadGraphics();
 		PrepareStreamVsr();
+		TendNeural();
 
 		AVFrame *frame = streaming_ ? TakeDueFrame() : nullptr;
 		if(frame && (deviceLost_ || !streaming_))
@@ -1176,6 +1230,7 @@ void Renderer::ThreadMain()
 				device_->Context()->OMSetRenderTargets(0, nullptr, nullptr);
 				ReleaseVideoProcessor();
 				StopDlss();
+				LeaveNeural(); // (and it goes too, unless another stream is on its way: see TendNeural)
 				StopModuleUpscaler();
 				frameGen_.Release();
 				ReleaseNetworks();
@@ -1192,6 +1247,7 @@ void Renderer::ThreadMain()
 				wideRefused_ = false;
 				hdrRefused_ = false;
 				dlssFailed_ = false;
+				neuralFailed_ = neuralUnfit_ = false;
 				moduleFailed_ = false;
 				temporalOff_ = false;
 				temporalSlowFrames_ = 0;
@@ -1235,6 +1291,7 @@ void Renderer::ThreadMain()
 	StopReflex();
 	vfg_.Finish();
 	vfgFinest_.Finish();
+	neural_.Finish();
 	{
 		std::lock_guard d3d(device_->Lock());
 		fgLive_ = false;
@@ -1242,6 +1299,7 @@ void Renderer::ThreadMain()
 		reflex_.Close();
 		ReleaseVideoProcessor();
 		StopDlss();
+		StopNeural();
 		StopModuleUpscaler();
 		frameGen_.Release();
 		ReleaseNetworks();
@@ -1511,6 +1569,8 @@ void Renderer::ReleaseSizeDependent()
 	temporalMotion_ = {};
 	dlssDepth_.reset();
 	dlssDepthWidth_ = dlssDepthHeight_ = 0;
+	received_ = {};
+	relit_ = false;
 	fgPrevious_ = {};
 	fgPicture_ = {};
 	ReleaseNetworkPictures();
@@ -3226,6 +3286,15 @@ std::string Renderer::EffectiveUpscaler(const RenderConfig &config, int sourceWi
 			return "dlss";
 		wanted = withoutTechnology;
 	}
+	if(wanted == "dlss5")
+	{
+		// It works on the picture received, whatever the size it is shown at; another method
+		// enlarges after it. Never chosen by "auto": it changes the look of the game.
+		const bool there = !config.dlss5Folder.empty() && !neuralFailed_ && !temporalOff_ && dlssUsable_ && config.debugView.empty();
+		if(there && sourceWidth >= 320 && sourceHeight >= 180 && sourceWidth <= 3840 && sourceHeight <= 2160)
+			return "dlss5";
+		wanted = "vsr_sdk";
+	}
 	if(wanted == "fsr" || wanted == "xess" || wanted == "d3d12copy")
 	{
 		// Like DLSS, never chosen by "auto". Enlarging by themselves: up to three times
@@ -3891,7 +3960,16 @@ void Renderer::DrawFrame(AVFrame *frame)
 	// whatever the display: converted at the first stage, then as an SDR stream.
 	const bool hdrDisplay = (config.displayHdr || config.forceHdr) && config.hdrOutput != "off" && !hdrRefused_;
 	bool hdrPass = sourceHdr_ && !config.keepSdr && hdrDisplay;
-	bool hdrMade = (!sourceHdr_ || config.keepSdr) && hdrDisplay && config.rtxHdr && RtxHdrReady() && !rtxHdrFailed_;
+	// RTX Video HDR is one of NVIDIA's networks: none can be used while DLSS 5 is being started.
+	// Where it is in use, that is waited for (the window would otherwise change its mode twice),
+	// the decoder going on meanwhile; where it is not yet, it begins after.
+	if(neural_.Loading() && hdr_.texture)
+	{
+		d3d.unlock();
+		neural_.Wait();
+		d3d.lock();
+	}
+	bool hdrMade = (!sourceHdr_ || config.keepSdr) && hdrDisplay && config.rtxHdr && RtxHdrReady() && !rtxHdrFailed_ && !neural_.Loading();
 	const bool wantWide = !wideRefused_
 			&& (config.outputDepth == "10" || (config.outputDepth == "auto" && (config.displayBits >= 10 || config.displayHdr)));
 	bool wide = hdrPass || wantWide; // precision of the stages before the final pass
@@ -3931,9 +4009,11 @@ void Renderer::DrawFrame(AVFrame *frame)
 		temporalOff_ = false;
 		temporalSlowFrames_ = 0;
 		dlssFailed_ = false;
+		neuralFailed_ = false;
 		moduleFailed_ = false;
 	}
 	std::string method = EffectiveUpscaler(config, width, height, outWidth, outHeight);
+	neuralUnfit_ = method != "dlss5" && RequestedUpscaler(config) == "dlss5" && !config.dlss5Folder.empty();
 	// The driver path takes 8-bit SDR pictures straight from the GPU decoder.
 	if(method == "vsr_driver" && (!hardware || tenBit || sourceHdr_ || wide))
 		method = "lanczos";
@@ -3977,7 +4057,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 	PollGpu(sharedMotionTimer_);
 	// (the upscaling time holds DLSS's motion estimate; the part of it made for
 	// frame generation is taken off: it says nothing about DLSS)
-	sharedMotionMs_ = (method == "dlss" || method == "fsr" || method == "xess" || method == "d3d12copy") && motionBothSides_
+	sharedMotionMs_ = (method == "dlss" || method == "dlss5" || method == "fsr" || method == "xess" || method == "d3d12copy") && motionBothSides_
 			? std::min(sharedMotionTimer_.ms, upscaleGpuMs_) : 0.0;
 	// DLSS, FSR and XeSS are made for games: pictures a game shifts by a fraction of
 	// a pixel every time, with their depth and their exact motion. A video stream
@@ -3989,7 +4069,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 	// config.enlargeBefore says what enlarges ("off": the technology, by itself).
 	const bool temporalMethod = method == "dlss" || method == "fsr" || method == "xess";
 	const bool enlargeFirst = temporalMethod && config.enlargeBefore != "off" && config.debugView.empty();
-	if(temporalMethod)
+	if(temporalMethod || method == "dlss5")
 	{
 		// Three seconds above the budget: this graphics card is too slow for it.
 		// It is given up for the stream, and the application says so; what enlarges
@@ -4006,6 +4086,8 @@ void Renderer::DrawFrame(AVFrame *frame)
 			LogWarn("render", "{} takes {:.1f} ms per picture on this graphics card: given up for this stream", method, upscaleGpuMs_ - sharedMotionMs_);
 			if(method == "dlss")
 				StopDlss();
+			else if(method == "dlss5")
+				StopNeural();
 			else
 				StopModuleUpscaler();
 			if(!generate)
@@ -4077,6 +4159,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 			clean_ = {};
 		rgbNow_ = true;
 		rgbHdr_ = hdrPass;
+		relit_ = false;
 	}
 
 	// ---- upscaling
@@ -4085,6 +4168,16 @@ void Renderer::DrawFrame(AVFrame *frame)
 		StopDlss(); // another method was chosen: give the video memory back
 		// (the motion estimator's too, unless frame generation still works from it)
 		if(!generate)
+		{
+			motion_.Release();
+			lastMotionUs_ = 0;
+		}
+	}
+	if(method != "dlss5" && (neuralInUse_ || neural_.Started()))
+	{
+		const bool used = neuralInUse_; // (rather than still being started)
+		StopNeural();
+		if(used && !generate)
 		{
 			motion_.Release();
 			lastMotionUs_ = 0;
@@ -4119,6 +4212,11 @@ void Renderer::DrawFrame(AVFrame *frame)
 			dlssFailed_ = true;
 			StopDlss();
 		}
+		else if(method == "dlss5")
+		{
+			neuralFailed_ = true;
+			StopNeural();
+		}
 		else
 		{
 			moduleFailed_ = true;
@@ -4140,12 +4238,26 @@ void Renderer::DrawFrame(AVFrame *frame)
 		effectiveUpscaler_ = method;
 		LogWarn("render", "{} could not run; using {} instead", asked, method);
 	};
+	// DLSS 5 does not enlarge: it draws the picture received again, and what follows works from
+	// what it made.
+	bool neuralWaits = false;
+	if(method == "dlss5")
+	{
+		const NeuralRender::State state = RunNeural(config, width, height, frame->pts);
+		neuralWaits = state == NeuralRender::State::Loading;
+		if(state == NeuralRender::State::Failed)
+			technologyFailed();
+	}
+	// (nothing is asked of NVIDIA's other networks while it is being started: they would wait.
+	// Only this thread starts it, and not while it draws.)
+	const bool ngxBusy = neural_.Loading();
+	neuralWaits_ = neuralWaits || ngxBusy;
 	// (FSR and XeSS are set up for one size: while a window is being resized, a classic
 	// filter draws instead. DLSS keeps to a few fixed enlargements and does not mind.)
 	bool waitsForSize = false;
 	if((temporalNow && !follows) || method == "d3d12copy")
 	{
-		waitsForSize = (method == "fsr" || method == "xess") && !TemporalSizeSettled(outWidth, outHeight);
+		waitsForSize = (method == "dlss" && ngxBusy) || ((method == "fsr" || method == "xess") && !TemporalSizeSettled(outWidth, outHeight));
 		if(!waitsForSize)
 		{
 			upscaled = method == "dlss" ? RunDlss(config, width, height, outWidth, outHeight, frame->pts)
@@ -4160,12 +4272,12 @@ void Renderer::DrawFrame(AVFrame *frame)
 	// What the stages below draw: the method itself, or what enlarges before the
 	// technology that follows.
 	std::string spatial = method;
-	if(waitsForSize)
+	if(waitsForSize || (ngxBusy && (method == "vsr_sdk" || method == "dlss5")))
 		spatial = outWidth > width || outHeight > height ? "lanczos" : "bilinear";
-	else if(follows)
+	else if(follows || method == "dlss5")
 	{
 		const bool enlarging = outWidth > width || outHeight > height;
-		const bool vsr = config.enlargeBefore == "auto" && VsrReady() && vsrUsable_ && !vsrSdkFailed_ && enlarging && outWidth <= 3840
+		const bool vsr = !ngxBusy && (method == "dlss5" || config.enlargeBefore == "auto") && VsrReady() && vsrUsable_ && !vsrSdkFailed_ && enlarging && outWidth <= 3840
 				&& outHeight <= 2160;
 		spatial = vsr ? "vsr_sdk" : enlarging ? "lanczos" : "bilinear";
 	}
@@ -4232,7 +4344,9 @@ void Renderer::DrawFrame(AVFrame *frame)
 		else
 			RunPass(psBilinear_.get(), rgb_.resource.get(), nullptr, scaled_.view.get(), outWidth, outHeight, scale);
 	}
-	if(follows)
+	if(follows && method == "dlss" && ngxBusy)
+		upscalerStill_ = spatial; // (DLSS itself sits these pictures out)
+	else if(follows)
 	{
 		// (a method that failed just above has already given way: `spatial` is what was drawn)
 		if(RunTemporalPass(config, method, width, height, outWidth, outHeight, frame->pts))
@@ -4247,13 +4361,14 @@ void Renderer::DrawFrame(AVFrame *frame)
 	}
 	else
 	{
-		// (while it waits for the window's size, the technology is still the method)
-		if(!waitsForSize)
+		// (while it waits for the window's size, the technology is still the method; so is
+		// DLSS 5, whatever enlarged what it made)
+		if(!waitsForSize && method != "dlss5" && !ngxBusy)
 		{
 			method = spatial;
 			effectiveUpscaler_ = method;
 		}
-		upscalerStill_.clear();
+		upscalerStill_ = method == "dlss5" ? spatial : std::string();
 		// (what the pass after the enlargement kept for itself, and what holds it to the picture)
 		if(!temporalNow)
 			temporal_ = held_ = plainStage_ = stirred_[0] = stirred_[1] = {};
@@ -4377,7 +4492,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 				context->ClearRenderTargetView(shot_.view.get(), black);
 				ShaderParams shot = last;
 				shot.adjust[2] = toSdr;
-				DrawFinal(picture, config.compare ? rgb_.resource.get() : nullptr, shot_.view.get(), shot_.width, shot_.height, shot, &viewport);
+				DrawFinal(picture, config.compare ? Received() : nullptr, shot_.view.get(), shot_.width, shot_.height, shot, &viewport);
 				shotReady_ = true;
 			}
 		}
@@ -4410,7 +4525,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 			plain.adjust[3] = 1.0f;
 			plain.misc[1] = -1.0f;
 			plain.dir[3] = kSdrWhiteNits;
-			RunPass(psFinal_.get(), rgb_.resource.get(), nullptr, shotSource_.view.get(), width, height, plain);
+			RunPass(psFinal_.get(), Received(), nullptr, shotSource_.view.get(), width, height, plain);
 			shotSourceReady_ = true;
 		}
 		HandleScreenshot(shots);
@@ -4609,7 +4724,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 			// Switched off: give the memory back, the generator's surfaces included, and
 			// the motion estimator's unless an upscaler still works from it.
 			frameGen_.Release();
-			if(!dlssInUse_ && !moduleInUse_)
+			if(!dlssInUse_ && !neuralInUse_ && !moduleInUse_)
 			{
 				motion_.Release();
 				lastMotionUs_ = 0;
@@ -4698,7 +4813,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 	// (for NVIDIA Reflex's watch: the card's own work on a picture of the stream
 	// against the time the stream gives it)
 	reflexCardBusy_ = ReflexWatch::CardBusy((upscaleGpuMs_ + generatedMs) * 1000.0, intervalUs);
-	upscalerActive_ = !(method == "vsr_driver" && vsrJudgedInactive_);
+	upscalerActive_ = !(method == "vsr_driver" && vsrJudgedInactive_) && !neuralWaits_;
 
 	double jitterUs;
 	{
@@ -4734,7 +4849,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 	stats_.rtxHdr = hdrMade;
 	stats_.upscaler = method;
 	stats_.upscalerModel = method == "dlss" || method == "fsr" || method == "xess" ? upscalerModel_ : std::string();
-	stats_.upscalerStill = method == "dlss" || method == "fsr" || method == "xess" ? upscalerStill_ : std::string();
+	stats_.upscalerStill = method == "dlss" || method == "dlss5" || method == "fsr" || method == "xess" ? upscalerStill_ : std::string();
 	stats_.upscalerActive = upscalerActive_;
 	stats_.reflex = reflexFlags_ != 0;
 }
@@ -4940,6 +5055,56 @@ void Renderer::StopDlss()
 	upscalerStill_.clear();
 	dlssDepth_.reset();
 	dlssDepthWidth_ = dlssDepthHeight_ = 0;
+}
+
+// ---- DLSS 5
+
+NeuralRender::State Renderer::RunNeural(const RenderConfig &config, int width, int height, int64_t picture)
+{
+	const NeuralRender::State state = neural_.Where(config.dlss5Folder);
+	if(state != NeuralRender::State::Ready)
+		return state;
+	// (the motion is the received pictures', estimated before this one is drawn again)
+	MotionEstimator::Result motion;
+	float frameMs = 0.0f;
+	if(!EstimateForUpscaler(width, height, picture, motion, frameMs) || !EnsureTarget(received_, width, height, false, workFormat_))
+		return NeuralRender::State::Failed;
+	NeuralRender::Frame frame;
+	frame.color = rgb_.texture.get();
+	frame.motion = motion.texture;
+	frame.output = received_.texture.get();
+	frame.width = width;
+	frame.height = height;
+	frame.intensity = static_cast<float>(config.dlss5Intensity) / 100.0f;
+	frame.style = config.dlss5Style;
+	// (another style: at once, rather than little by little out of the pictures it remembers)
+	frame.reset = motion.reset || neuralStyle_ != config.dlss5Style;
+	neuralStyle_ = config.dlss5Style;
+	if(!neural_.Render(frame))
+		return NeuralRender::State::Failed;
+	std::swap(rgb_, received_);
+	relit_ = true;
+	neuralInUse_ = true;
+	return state;
+}
+
+void Renderer::StopNeural()
+{
+	neural_.Stop();
+	LeaveNeural();
+}
+
+void Renderer::LeaveNeural()
+{
+	neuralWaits_ = false;
+	received_ = {};
+	relit_ = false;
+	if(!neuralInUse_)
+		return;
+	neuralInUse_ = false;
+	motion_.Reset();
+	lastDlssFrameUs_ = 0;
+	upscalerStill_.clear();
 }
 
 std::string Renderer::TakeTechnologyFailedNotice()

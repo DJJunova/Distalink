@@ -10,6 +10,7 @@
 #include "render/MotionEstimator.h"
 #include "render/MotionTimeline.h"
 #include "render/NetworkPlan.h"
+#include "render/NeuralRender.h"
 #include "render/PictureGuide.h"
 #include "render/Reflex.h"
 #include "render/ReflexWatch.h"
@@ -47,7 +48,7 @@ constexpr int kFrameGenAll = 100;
 /// Everything about the picture that can change while a stream is running.
 struct RenderConfig
 {
-	std::string upscaler = "auto"; // auto, vsr_sdk, vsr_driver, dlss, fsr, xess, sharp, lanczos, bicubic, bilinear, nearest
+	std::string upscaler = "auto"; // auto, vsr_sdk, vsr_driver, dlss, dlss5, fsr, xess, sharp, lanczos, bicubic, bilinear, nearest
 	int vsrQuality = 4;            // RTX Video SDK: 1 (light) .. 4 (ultra)
 	std::string dlssModel = "auto"; // auto, k (DLSS 4), m, l (DLSS 4.5)
 	std::string fsrVersion = "auto"; // auto (what the card offers: FSR 4 on Radeon), 3 (FSR 3.1)
@@ -55,6 +56,11 @@ struct RenderConfig
 	/// steadies it: auto (RTX VSR when possible, else Lanczos), lanczos, off (nothing:
 	/// the technology enlarges by itself).
 	std::string enlargeBefore = "auto";
+	/// DLSS 5: where its library is (empty: not there), how much of its picture is taken
+	/// (0..100) and which of NVIDIA's styles (0..2).
+	std::wstring dlss5Folder;
+	int dlss5Intensity = 100;
+	int dlss5Style = 0;
 	int sharpen = 0;               // 0..100
 	std::string scaling = "fit";   // fit, fill, stretch
 	int brightness = 0;            // -50..50
@@ -189,7 +195,7 @@ struct RenderStats
 	bool sourceHdr = false;
 	std::string upscaler; // the method really in use
 	std::string upscalerModel; // DLSS: the model in use ("K", "L", "M")
-	std::string upscalerStill; // DLSS: the method shown where nothing moves ("vsr_sdk", "lanczos"), or empty
+	std::string upscalerStill; // DLSS and the like: the method that enlarged the picture ("vsr_sdk", "lanczos"), or empty
 	/// false when an AI upscaler was asked for but the driver is not applying it.
 	bool upscalerActive = true;
 	/// What goes to the display: HDR10 or SDR, 8 or 10 bits per colour.
@@ -258,7 +264,7 @@ public:
 	/// the capabilities-changed callback follows.
 	bool RequestStreamGraphics();
 	/// What was asked for is still being loaded: pictures go through something else meanwhile.
-	bool GraphicsWaiting() const { return (rtxThere_ && rtxRequested_ && !rtxLoaded_) || (upscalersRequested_ && upscalersPending_); }
+	bool GraphicsWaiting() const { return (rtxThere_ && rtxRequested_ && !rtxLoaded_) || (upscalersRequested_ && upscalersPending_) || neuralWaits_; }
 	/// A stream is on its way or under way: what it needs stays loaded. Otherwise it is
 	/// all given back a few seconds after the last picture (hundreds of megabytes).
 	void HoldGraphics(bool hold) { graphicsHeld_ = hold; }
@@ -282,9 +288,9 @@ public:
 	/// AMD FSR and Intel XeSS, by the optional Direct3D 12 module (see UpscalersPending).
 	bool FsrAvailable() const { return fsrAvailable_; }
 	bool XessAvailable() const { return xessAvailable_; }
-	/// DLSS, FSR or XeSS could not run with this stream / proved too slow for this
+	/// DLSS, DLSS 5, FSR or XeSS could not run with this stream / proved too slow for this
 	/// graphics card: another method took over, and the user should be told once.
-	/// (which one it was: "dlss", "fsr" or "xess"; empty: nothing to tell)
+	/// (which one it was: "dlss", "dlss5", "fsr" or "xess"; empty: nothing to tell)
 	std::string TakeTechnologyFailedNotice();
 	std::string TakeTemporalSlowNotice();
 	/// "FSR 3.1.6", "XeSS 2.0.2": what the module's technologies are on this card ("" when absent).
@@ -506,8 +512,9 @@ private:
 	/// The final pass of one picture into the window's next buffer.
 	bool DrawToWindow(const Target &picture);
 	/// The other side of the comparison: the stream's own picture. In the settings of the picture
-	/// that is the one before the clean-up too (the two are exchanged when there is one).
-	ID3D11ShaderResourceView *Received() const { return (stillShown_ && clean_.resource ? clean_ : rgb_).resource.get(); }
+	/// that is the one before the clean-up too (the two are exchanged when there is one). Always
+	/// the one before DLSS 5 drew it again (exchanged as well).
+	ID3D11ShaderResourceView *Received() const { return (stillShown_ && clean_.resource ? clean_ : relit_ ? received_ : rgb_).resource.get(); }
 	/// The final pass of one picture into any target, with what it needs of that picture.
 	void DrawFinal(const Target &picture, ID3D11ShaderResourceView *beside, ID3D11RenderTargetView *target, int width, int height, const ShaderParams &params,
 			const D3D11_VIEWPORT *viewport);
@@ -574,6 +581,18 @@ private:
 	bool TemporalSizeSettled(int outWidth, int outHeight);
 	bool EnsureDlssDepth(int width, int height);
 	void StopDlss();
+	/// DLSS 5, over the picture received and before anything enlarges it: rgb_ then holds what
+	/// it made, and received_ the picture as it came. Whatever comes after (the enlargement, the
+	/// pictures made in between) works from the same picture, and the network from the fewest
+	/// pixels: a third of the time it takes at 4K.
+	/// Loading: this picture goes without it.
+	NeuralRender::State RunNeural(const RenderConfig &config, int width, int height, int64_t picture);
+	/// Has it start for a stream that uses it and is on its way or under way, and gives it back
+	/// once there is none.
+	void TendNeural();
+	void StopNeural();
+	/// It is no longer used; it stays started.
+	void LeaveNeural();
 
 	void BeginGpuTimer();
 	void EndGpuTimer();
@@ -921,6 +940,17 @@ private:
 	uint32_t temporalChoiceSeen_ = 0;
 	bool dlssFailed_ = false;
 	bool dlssInUse_ = false;
+
+	// DLSS 5
+	NeuralRender neural_;
+	std::atomic<bool> neuralWaits_{ false }; // the last picture was drawn without NVIDIA's networks: it is being started
+	bool neuralStarting_ = false; // (whether it was, a turn ago)
+	bool neuralUnfit_ = false; // it was asked for, and is not for the pictures of now (HDR10 ones kept as they are)
+	bool neuralFailed_ = false;  // it could not run during this stream: not tried again
+	bool neuralInUse_ = false;
+	int neuralStyle_ = 0; // of the last picture
+	Target received_;    // the picture received, once rgb_ holds what DLSS 5 made of it (they change places)
+	bool relit_ = false; // ...which is so for the picture being drawn
 	int64_t lastDlssFrameUs_ = 0;
 	int motionStatsCountdown_ = 0;
 	std::string upscalerModel_;

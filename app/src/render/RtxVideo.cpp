@@ -86,6 +86,8 @@ const PsrNvidiaApi *LoadModule()
 	return moduleApi;
 }
 
+} // namespace
+
 /// NGX unloads its networks' libraries when it is shut down, and each of them leaves what it had
 /// allocated behind: some sixty megabytes every time (measured: a program that had shown four
 /// streams held 290 MB instead of 110). Loaded once and for all, they find it again.
@@ -109,8 +111,6 @@ void KeepNetworksLoaded()
 		GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(module), &kept);
 	}
 }
-
-} // namespace
 
 const PsrNvidiaApi *NvidiaModule()
 {

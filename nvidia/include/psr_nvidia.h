@@ -2,8 +2,8 @@
  * psr_nvidia.h -- interface between Distalink and its optional NVIDIA module.
  *
  * Distalink itself (GNU AGPL v3) contains no NVIDIA code. Everything it does with
- * NVIDIA's RTX SDKs -- DLSS, RTX Video Super Resolution driven directly, RTX
- * Video HDR -- lives in a separate library, distalink_nvidia.dll, which Distalink
+ * NVIDIA's RTX technologies -- DLSS, DLSS 5, RTX Video Super Resolution driven
+ * directly, RTX Video HDR -- lives in a separate library, distalink_nvidia.dll, which Distalink
  * loads at run time from the "nvidia" folder next to its executable, when that
  * folder is there.
  *
@@ -12,7 +12,7 @@
  * or shipped with it are under NVIDIA's own licence, which is not an open-source
  * licence.
  *
- * Every call happens on Distalink's render thread, FrameGenCreate excepted. Those that
+ * Every call happens on Distalink's render thread, FrameGenCreate and NeuralCreate excepted. Those that
  * work with NGX (all but the Reflex* and FrameGen* ones) are made with its Direct3D
  * device lock held; see the notes on the others.
  */
@@ -27,7 +27,7 @@ extern "C" {
 
 /* Changes whenever the table below changes: Distalink refuses a module made for
    another version of it. */
-#define PSR_NVIDIA_API_VERSION 4u /* 2: PsrNvDlssFrame says what its motion is multiplied by; 3: NVIDIA Reflex; 4: Video Frame Generation */
+#define PSR_NVIDIA_API_VERSION 5u /* 2: PsrNvDlssFrame says what its motion is multiplied by; 3: NVIDIA Reflex; 4: Video Frame Generation; 5: DLSS 5 */
 
 /* The one function distalink_nvidia.dll exports (type: PsrNvidiaGetApiFn). */
 #define PSR_NVIDIA_ENTRY_POINT "PsrNvidiaGetApi"
@@ -137,6 +137,20 @@ enum
 };
 typedef struct PsrNvFrameGen PsrNvFrameGen;
 
+/* One picture handed to DLSS 5 (NeuralRender). */
+typedef struct PsrNvNeuralFrame
+{
+	ID3D11Texture2D *color;  /* SDR RGB picture as a display shows it (8 or 10 bits per colour) */
+	ID3D11Texture2D *motion; /* RG16F, pixels, current -> previous */
+	ID3D11Texture2D *output; /* same format as `color` */
+	int32_t width;           /* of all three: the network works at the picture's own size */
+	int32_t height;
+	float intensity; /* 0 (the picture as it was) to 1 (NVIDIA's own setting) */
+	int32_t style;   /* 0 (NVIDIA's own choice) to 2 */
+	uint8_t reset;   /* forget the previous pictures (first one, change of scene) */
+} PsrNvNeuralFrame;
+typedef struct PsrNvNeural PsrNvNeural;
+
 typedef struct PsrNvidiaApi
 {
 	uint32_t size;    /* sizeof(PsrNvidiaApi) as the module was built */
@@ -217,6 +231,23 @@ typedef struct PsrNvidiaApi
 	void (*FrameGenDestroy)(PsrNvFrameGen *generator);
 	int (*FrameGenPair)(PsrNvFrameGen *generator, ID3D11Texture2D *previous, ID3D11Texture2D *current, int follows);
 	int (*FrameGenPicture)(PsrNvFrameGen *generator, float t, ID3D11Texture2D *output);
+
+	/* DLSS 5 (3D-Guided Neural Rendering): the light, the shadows and the materials of a
+	   picture drawn again by a neural network, at the picture's own size. Nothing of it is in
+	   this module or shipped with it: `folder` holds nvngx_dlssnr.dll, which the user has from
+	   a game of theirs and gave to Distalink. It runs on a Direct3D 12 device of its own and
+	   works without Create, but NGX runs it too. NeuralCreate: starts NGX for that device and
+	   asks it whether the network may run here; NULL when it may not (another card, a driver
+	   that is too old, not the right library). width, height: of the pictures to come, for the
+	   network to be ready for the first one (0: not known). It takes two or three seconds and may be called
+	   on a thread of its own, without the device lock; whatever else of this table works with
+	   NGX waits until it is done. The others, on the render thread, with the device lock held.
+	   NeuralRender creates the network (again, when the size changed) and runs it;
+	   non-zero on success, the card doing the work in order with the drawing around it. */
+	PsrNvNeural *(*NeuralCreate)(ID3D11Device *device, ID3D11DeviceContext *context, const wchar_t *folder, const wchar_t *dataDir, const char *appVersion, int width,
+			int height, PsrNvLogFn log, void *logUser);
+	void (*NeuralDestroy)(PsrNvNeural *neural);
+	int (*NeuralRender)(PsrNvNeural *neural, const PsrNvNeuralFrame *frame);
 } PsrNvidiaApi;
 
 /* NULL when the module does not provide this version of the table. */

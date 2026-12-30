@@ -2,6 +2,7 @@
 import { t } from './i18n.js';
 import { fmtResName } from './format.js';
 import { getItem, optionLabel, capability } from './schema.js';
+import { getState } from '../store.js';
 
 // ------------------------------------------------------------------ streamer mode
 /** Shown in place of an address or an identifier while streamer mode hides them. */
@@ -90,6 +91,9 @@ export function resolveUpscalerId(settings, system) {
   // "Automatique" is the Lanczos filter, whatever the card can do, as long as the delay matters:
   // the AI methods are then only used when chosen by name.
   if (id === 'auto' && settings['display.smoothness'] !== 'smooth') return 'lanczos';
+  // (DLSS 5: its file is the user's to give; until it is there, what would enlarge after it does)
+  const { dlss5 } = getState().app || {};
+  if (id === 'dlss5' && !(dlss5 && dlss5.version)) id = 'vsr_sdk';
   // Until the SDK has been probed, report the configured method on the home
   // screen. A live stream reports the effective method separately.
   if (gpu.rtxPending && ['auto', 'vsr_sdk', 'dlss'].includes(id)) return id;
@@ -109,9 +113,9 @@ export function resolveUpscalerId(settings, system) {
 /**
  * The methods whose label comes from the host while a stream runs: it knows what really
  * runs and what enlarged the picture before it ("RTX VSR + DLSS 4.5 (modèle M)",
- * "Lanczos + FSR 3.1.6").
+ * "Lanczos + FSR 3.1.6"), or after it ("DLSS 5 + RTX VSR").
  */
-export const hostNamed = (id) => id === 'dlss' || id === 'fsr' || id === 'xess';
+export const hostNamed = (id) => id === 'dlss' || id === 'dlss5' || id === 'fsr' || id === 'xess';
 
 /** Short name of a method; falls back to the label the host gave for ids unknown here. */
 export function upscalerShort(id, hostLabel) {
@@ -120,7 +124,7 @@ export function upscalerShort(id, hostLabel) {
   return label === key ? hostLabel || id : label;
 }
 
-const AI_UPSCALERS = ['vsr_driver', 'vsr_sdk', 'dlss', 'fsr', 'xess'];
+const AI_UPSCALERS = ['vsr_driver', 'vsr_sdk', 'dlss', 'dlss5', 'fsr', 'xess'];
 
 /**
  * `active: false` only matters for the AI methods: one was requested but the driver is

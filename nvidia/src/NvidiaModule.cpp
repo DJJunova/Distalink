@@ -6,6 +6,8 @@
 //  - RTX Video HDR (RTX Video SDK): an SDR picture turned into an HDR one;
 //  - DLSS Super Resolution (DLSS SDK), made for games that hand it motion
 //    vectors: used with motion Distalink estimates from the video itself.
+//  - DLSS 5, NVIDIA Video Frame Generation and NVIDIA Reflex: see NeuralRendering.cpp,
+//    FrameGen.cpp and Reflex.cpp.
 //
 // Each part is built only when its SDK is there (PSR_HAVE_RTX_VIDEO,
 // PSR_HAVE_DLSS); otherwise the module reports it as not available.
@@ -15,6 +17,7 @@
 #include "psr_nvidia.h"
 
 #include "FrameGen.h"
+#include "NeuralRendering.h"
 #include "Reflex.h"
 
 #include <windows.h>
@@ -27,6 +30,7 @@
 #include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
 
 // Both SDKs carry the NGX headers. When the DLSS SDK is there its folder comes
 // first on the include path (its headers are the more recent ones) and the RTX
@@ -134,6 +138,26 @@ public:
 	void ReleaseDlss();
 
 private:
+	/// Another thread may be using NGX for two or three seconds (see NgxTurn): the network
+	/// then goes the next time it is this thread's turn.
+	void GiveBack(NVSDK_NGX_Handle *network)
+	{
+		leaving_.push_back(network);
+		if(NgxTurn().try_lock())
+		{
+			LetGo();
+			NgxTurn().unlock();
+		}
+	}
+	/// In this thread's turn.
+	void LetGo()
+	{
+		for(NVSDK_NGX_Handle *network : leaving_)
+			NVSDK_NGX_D3D11_ReleaseFeature(network);
+		leaving_.clear();
+	}
+	std::vector<NVSDK_NGX_Handle *> leaving_;
+
 	bool EnsureVsrFeature();
 	bool EnsureHdrFeature();
 	bool EnsureDlssFeature(const PsrNvDlssFrame &frame);
@@ -194,6 +218,7 @@ bool Nvidia::Init(ID3D11Device *device, ID3D11DeviceContext *context, const wcha
 	info.LoggingInfo.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_ON;
 	info.LoggingInfo.DisableOtherLoggingSinks = true;
 
+	std::lock_guard turn(NgxTurn());
 	NVSDK_NGX_Result result = NVSDK_NGX_D3D11_Init_with_ProjectID(kProjectId, NVSDK_NGX_ENGINE_TYPE_CUSTOM, appVersion, dataDir, device_,
 			&info);
 	if(NVSDK_NGX_FAILED(result))
@@ -295,6 +320,8 @@ bool Nvidia::EnsureVsrFeature()
 	if(!vsrAvailable_ || vsrCreateFailed_)
 		return false;
 	NVSDK_NGX_Feature_Create_Params create{};
+	std::lock_guard turn(NgxTurn());
+	LetGo();
 	const NVSDK_NGX_Result result = NGX_D3D11_CREATE_VSR_EXT(context_, &vsr_, parameters_, &create);
 	if(NVSDK_NGX_FAILED(result) || !vsr_)
 	{
@@ -325,6 +352,8 @@ bool Nvidia::Upscale(ID3D11Texture2D *input, const PsrNvRect &inputRect, ID3D11T
 	params.OutputSubrectSize.Height = static_cast<unsigned int>(outputRect.bottom - outputRect.top);
 	params.QualityLevel = static_cast<NVSDK_NGX_VSR_QualityLevel>(std::clamp(quality, 1, 4));
 
+	std::lock_guard turn(NgxTurn());
+	LetGo();
 	const NVSDK_NGX_Result result = NGX_D3D11_EVALUATE_VSR_EXT(context_, vsr_, parameters_, &params);
 	if(NVSDK_NGX_FAILED(result))
 	{
@@ -344,6 +373,8 @@ bool Nvidia::EnsureHdrFeature()
 	if(!hdrAvailable_ || hdrCreateFailed_)
 		return false;
 	NVSDK_NGX_Feature_Create_Params create{};
+	std::lock_guard turn(NgxTurn());
+	LetGo();
 	const NVSDK_NGX_Result result = NGX_D3D11_CREATE_TRUEHDR_EXT(context_, &hdr_, parameters_, &create);
 	if(NVSDK_NGX_FAILED(result) || !hdr_)
 	{
@@ -380,6 +411,8 @@ bool Nvidia::ToHdr(ID3D11Texture2D *input, ID3D11Texture2D *output, int width, i
 	params.MiddleGray = static_cast<unsigned int>(std::clamp(middleGray, 10, 100));
 	params.MaxLuminance = static_cast<unsigned int>(std::clamp(peakNits, 400, 2000));
 
+	std::lock_guard turn(NgxTurn());
+	LetGo();
 	const NVSDK_NGX_Result result = NGX_D3D11_EVALUATE_TRUEHDR_EXT(context_, hdr_, parameters_, &params);
 	if(NVSDK_NGX_FAILED(result))
 	{
@@ -394,7 +427,7 @@ void Nvidia::ReleaseHdr()
 {
 	if(hdr_)
 	{
-		NVSDK_NGX_D3D11_ReleaseFeature(hdr_);
+		GiveBack(hdr_);
 		hdr_ = nullptr;
 		LogInfo("RTX Video HDR released");
 	}
@@ -485,6 +518,8 @@ bool Nvidia::EnsureDlssFeature(const PsrNvDlssFrame &frame)
 		recommended = 'L';
 	}
 
+	std::lock_guard turn(NgxTurn());
+	LetGo();
 	unsigned int preset = NVSDK_NGX_DLSS_Hint_Render_Preset_Default;
 	if(frame.model == 'K')
 		preset = NVSDK_NGX_DLSS_Hint_Render_Preset_K;
@@ -566,6 +601,8 @@ bool Nvidia::Dlss(const PsrNvDlssFrame &frame)
 	eval.InMVScaleY = frame.motionScaleY > 0.0f ? frame.motionScaleY : 1.0f;
 	eval.InFrameTimeDeltaInMsec = frame.frameMs;
 
+	std::lock_guard turn(NgxTurn());
+	LetGo();
 	const NVSDK_NGX_Result result = NGX_D3D11_EVALUATE_DLSS_EXT(context_, dlss_, dlssParameters_, &eval);
 	if(NVSDK_NGX_FAILED(result))
 	{
@@ -581,7 +618,7 @@ void Nvidia::ReleaseDlss()
 {
 	if(dlss_)
 	{
-		NVSDK_NGX_D3D11_ReleaseFeature(dlss_);
+		GiveBack(dlss_);
 		dlss_ = nullptr;
 		LogInfo("DLSS released");
 	}
@@ -615,7 +652,7 @@ void Nvidia::ReleaseVsr()
 {
 	if(vsr_)
 	{
-		NVSDK_NGX_D3D11_ReleaseFeature(vsr_);
+		GiveBack(vsr_);
 		vsr_ = nullptr;
 	}
 	// (a creation that failed is tried again the next time: see ReleaseHdr)
@@ -629,6 +666,8 @@ void Nvidia::Shutdown()
 	ReleaseVsr();
 	if(initialised_)
 	{
+		std::lock_guard turn(NgxTurn());
+		LetGo();
 		// Same order as NVIDIA's own samples.
 		NVSDK_NGX_D3D11_Shutdown1(device_);
 		if(parameters_)
@@ -772,6 +811,9 @@ constexpr PsrNvidiaApi kApi = {
 	psr_framegen::Destroy,
 	psr_framegen::Pair,
 	psr_framegen::Picture,
+	psr_neural::Create,
+	psr_neural::Destroy,
+	psr_neural::Render,
 };
 
 } // namespace

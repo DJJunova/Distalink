@@ -1,6 +1,7 @@
-// What the settings pages add to the settings about smoothness: a line under some of them,
-// and the installation of NVIDIA's engine (its files are NVIDIA's: the host fetches them from
-// NVIDIA once the user has accepted its licence).
+// What the settings pages add to the settings about smoothness and DLSS 5: a line under some of
+// them, the installation of NVIDIA's engine (its files are NVIDIA's: the host fetches them from
+// NVIDIA once the user has accepted its licence), and the file DLSS 5 needs (it comes with the
+// games that use it: the user points at theirs).
 import { t } from './i18n.js';
 import { run, setSetting, resetSetting } from './actions.js';
 import { askDialog, confirmDialog } from './dialogs.js';
@@ -44,22 +45,69 @@ export async function removeVfg() {
   if (ok) await run('vfg.remove');
 }
 
-/** This choice opens Windows' own file picker first: there is no picture of the user's own yet. */
+const dlss5Kit = () => (getState().app && getState().app.dlss5) || null;
+
+/** This choice asks for something first: a picture of the user's own, their file of DLSS 5, NVIDIA's licence. */
 export function asksFirst(key, value) {
   const { scene } = getState().app;
-  return key === 'scene.background' && value === 'own' && !(scene && scene.ownAt);
+  if (key === 'scene.background' && value === 'own') return !(scene && scene.ownAt);
+  if (key === 'image.upscaler' && value === 'dlss5') return !!dlss5Kit() && !['ready', 'adding'].includes(dlss5Kit().state);
+  // (accepted during a stream, NVIDIA's files wait for its end to be fetched)
+  if (key === 'image.frameGenEngine' && value === 'nvidia') return !!kit() && !kit().waiting && !['ready', 'downloading'].includes(kit().state);
+  return false;
+}
+
+/** Has the user point at DLSS 5's library. false: they did not. */
+export async function pickDlss5() {
+  const picked = await run('app.pickFolder', { file: 'nvngx_dlssnr.dll', title: t('dlss5.pick') });
+  const path = picked.ok && picked.result ? picked.result.path : null;
+  return !!path && (await run('dlss5.add', { path })).ok;
+}
+
+/** Says what DLSS 5 needs, then has the user point at it. false: refused. */
+export async function installDlss5() {
+  const answer = await askDialog({
+    title: t('dlss5.dialog.title'),
+    text: t('dlss5.dialog.text'),
+    bullets: [t('dlss5.dialog.where'), t('dlss5.dialog.check'), t('dlss5.dialog.remove')],
+    focus: 1,
+    choices: [
+      { id: 'cancel', label: t('common.cancel') },
+      { id: 'ok', label: t('dlss5.choose'), variant: 'primary' },
+    ],
+  });
+  return answer === 'ok' && pickDlss5();
+}
+
+export async function removeDlss5() {
+  const ok = await confirmDialog({ title: t('dlss5.remove.title'), text: t('dlss5.remove.text'), confirmLabel: t('dlss5.remove') });
+  if (ok) await run('dlss5.remove');
+}
+
+/** What is under the choice of the technology when it is DLSS 5: where its file stands. */
+export function dlss5Info({ chosen, app, text }) {
+  const kit = chosen && app ? app.dlss5 : null;
+  if (!kit) return null;
+  const refused = kit.error ? t(`dlss5.error.${kit.error}`) : '';
+  if (kit.state === 'adding') return { text: t('dlss5.adding'), tone: 'info' };
+  if (kit.state === 'ready') {
+    return {
+      text: [refused, `${text} ${t('dlss5.ready', { version: kit.version })}`].filter(Boolean).join(' '), tone: refused ? 'warn' : 'info',
+      actions: [{ label: t('dlss5.replace'), run: pickDlss5 }, { label: t('dlss5.remove'), run: removeDlss5 }],
+    };
+  }
+  return { text: [refused, t('dlss5.absent')].filter(Boolean).join(' '), tone: 'warn', actions: [{ label: t('dlss5.choose'), run: pickDlss5 }] };
 }
 
 /**
- * A setting changed from a page. Two choices need something first: NVIDIA's engine its files
- * (there, or on their way), a picture of the user's own that picture (the host asks for it, and
+ * A setting changed from a page. Three choices need something first: NVIDIA's engine its files
+ * (there, or on their way), DLSS 5 its own (the user's), a picture of the user's own that picture (the host asks for it, and
  * makes the choice itself once it has it).
  */
 export async function changeSetting(key, value) {
-  if (asksFirst(key, value)) return run('scene.choose');
-  if (key === 'image.frameGenEngine' && value === 'nvidia') {
-    const vfg = kit();
-    if (vfg && !['ready', 'downloading'].includes(vfg.state) && !(await installVfg())) return undefined;
+  if (asksFirst(key, value)) {
+    if (key === 'scene.background') return run('scene.choose');
+    if (!(await (key === 'image.upscaler' ? installDlss5() : installVfg()))) return undefined;
   }
   return setSetting(key, value);
 }

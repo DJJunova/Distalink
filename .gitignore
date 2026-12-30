@@ -30,3 +30,6 @@ __pycache__/
 *.pyc
 Thumbs.db
 desktop.ini
+
+# NVIDIA's library for DLSS 5: the user's own, never in the repository.
+nvngx_dlssnr*
