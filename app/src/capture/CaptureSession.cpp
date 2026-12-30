@@ -33,6 +33,9 @@ constexpr int64_t kStatsIntervalMs = 250;
 /// changes the one it sends (HDR, another size: the screen goes black for two or three seconds).
 constexpr int64_t kFirstPictureMs = 10000;
 constexpr int64_t kQuietMs = 1500;
+/// A card is ready long before NVIDIA's or AMD's technologies are loaded (two seconds): its
+/// pictures only count from then on. Should they never be, the picture is shown all the same.
+constexpr int64_t kGraphicsMs = 6000;
 constexpr int64_t kSilentMs = 8000;
 /// A card that has sent pictures for this long is back for good; one that gives the last it had
 /// and falls silent again is not.
@@ -173,6 +176,7 @@ struct CaptureSession::Card
 	int64_t lastArrivalUs = 0;
 	double everyUs = 0;
 
+	std::atomic<int64_t> openedMs{ 0 };
 	std::atomic<int64_t> lastPictureMs{ 0 };
 	std::atomic<int64_t> firstPictureMs{ 0 }; // (since it was opened, or since it was silent)
 	std::atomic<uint64_t> received{ 0 };
@@ -226,6 +230,8 @@ struct CaptureSession::Card
 			jitterMs = jitterMs.load() * 0.95 + std::min(off, 50.0) * 0.05;
 		}
 		lastArrivalUs = arrived;
+		if(lastPictureMs.load() == 0 && renderer->GraphicsWaiting() && SteadyMs() - openedMs.load() < kGraphicsMs)
+			return;
 		// (counted even when it cannot be read: it had its place)
 		lastPlace = firstPlace + places.Next(timeUs);
 		missing = missingBefore + places.Missing();
@@ -748,6 +754,7 @@ CaptureProblem CaptureSession::Hold(const std::shared_ptr<Card> &card, bool &old
 			!input.empty() ? "from an input of Windows" : together ? "with the pictures" : "none");
 
 	// (as many as the card has; the picture is shown once it comes)
+	card->openedMs = SteadyMs();
 	card->lastPictureMs = 0;
 	card->firstPictureMs = 0;
 	CaptureVideo::Taker taker;
