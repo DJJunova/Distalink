@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/PackagePart.h"
 #include "util/Json.h"
 
 #include <atomic>
@@ -48,12 +49,7 @@ public:
 	static bool RunsOn(const std::string &cardName);
 
 private:
-	struct Result
-	{
-		bool ok = false;
-		std::string error; // "network", "disk", "verify", "cancelled"
-		std::string message;
-	};
+	using Result = PackageAnswer;
 
 	static std::filesystem::path Place();
 	static bool AllThere(const std::filesystem::path &folder);

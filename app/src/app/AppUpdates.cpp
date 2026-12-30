@@ -77,13 +77,22 @@ void App::OnUpdateTick(int64_t now)
 	{
 		vfgKit_.Cancel();
 		vfgWaiting_ = true;
-		TellVfgWaits();
+		TellFilesWait();
 	}
 	else if(vfgWaiting_ && !session)
 	{
 		vfgWaiting_ = false;
 		vfgKit_.Download();
 	}
+	Dlss5Kit::Moment moment;
+	moment.ms = now;
+	moment.runs = CanRunDlss5() && (!AutomatedRun() || Dlss5Kit::Tested());
+	moment.chosen = settings_.GetString("image.upscaler") == "dlss5";
+	// (it comes with the application, as its new versions do: under the same setting)
+	moment.unasked = install;
+	moment.playing = session;
+	if(dlss5Kit_.Tick(moment))
+		TellFilesWait();
 	if(releaseNotesWaiting_ && !session)
 	{
 		releaseNotesWaiting_ = false;
@@ -199,7 +208,7 @@ void App::CmdVfgInstall(int64_t id, const json &args)
 	if(stream_ && stream_->Active())
 	{
 		vfgWaiting_ = true;
-		TellVfgWaits();
+		TellFilesWait();
 	}
 	else
 		vfgKit_.Download();
@@ -207,7 +216,7 @@ void App::CmdVfgInstall(int64_t id, const json &args)
 }
 
 /// Nearly 200 MB would take their share of the network the stream is on.
-void App::TellVfgWaits()
+void App::TellFilesWait()
 {
 	Toast("info", Tr("Les fichiers de NVIDIA se téléchargeront à la fin de la partie.", "NVIDIA's files will be downloaded when the stream ends."));
 	PushState({ "app" });
@@ -231,7 +240,19 @@ void App::CmdVfgRemove(int64_t id, const json &)
 	Reply(id);
 }
 
-// DLSS 5: its library comes with the games that use it. The user points at theirs (see Dlss5Kit).
+// DLSS 5: its library comes from NVIDIA by itself (see Dlss5Kit, and OnUpdateTick). Should that
+// fail, it is tried again, or the user points at a file they have.
+void App::CmdDlss5Fetch(int64_t id, const json &)
+{
+	if(!CanRunDlss5())
+	{
+		ReplyError(id, "card", Tr("Il faut une GeForce RTX série 50 ou plus récente.", "A GeForce RTX 50 series card or later is needed."));
+		return;
+	}
+	dlss5Kit_.Retry();
+	Reply(id);
+}
+
 void App::CmdDlss5Add(int64_t id, const json &args)
 {
 	if(!CanRunDlss5())

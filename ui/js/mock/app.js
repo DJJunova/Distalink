@@ -1,5 +1,6 @@
 // Mock commands: app.*, settings.*, ui.*, profiles.*, psn.*
 import { resolveUpscaler, isAiUpscaler } from './core.js';
+import { seedDlss5 } from './seed.js';
 
 function validateSetting(core, key, value) {
   const item = core.itemsByKey[key];
@@ -242,21 +243,40 @@ export function registerAppCommands(core) {
     core.emitState('settings');
     setVfg({ state: 'absent', receivedBytes: 0 });
   };
-  // DLSS 5: the file picked, "checked" in a moment. (?dlss5=other: refused)
+  // DLSS 5: its library, "downloaded" in a few seconds once it is chosen. (?dlss5: not there at
+  // first; ?dlss5=network, =other...: that is how it fails, the first time)
+  let dlss5Timer = 0, dlss5Fails = new URLSearchParams(window.location.search).get('dlss5');
+  const setDlss5 = (kit) => {
+    core.state.app = { ...core.state.app, dlss5: { ...core.state.app.dlss5, ...kit } };
+    core.emitState('app');
+  };
+  const endDlss5 = () => {
+    clearInterval(dlss5Timer);
+    setDlss5(dlss5Fails ? { state: 'error', error: dlss5Fails } : seedDlss5(true));
+    dlss5Fails = null;
+  };
+  c['dlss5.fetch'] = () => {
+    if (core.state.system.gpu.dlss5 !== true) core.fail('card', 'No card for it');
+    if (core.state.app.dlss5.version) return;
+    clearInterval(dlss5Timer);
+    setDlss5({ state: 'downloading', receivedBytes: 0, error: null });
+    dlss5Timer = setInterval(() => {
+      const { receivedBytes, totalBytes } = core.state.app.dlss5;
+      const next = receivedBytes + totalBytes / 12;
+      if (next < totalBytes * (dlss5Fails ? 0.4 : 1)) setDlss5({ receivedBytes: next });
+      else endDlss5();
+    }, 250);
+  };
   c['dlss5.add'] = ({ path } = {}) => {
     if (core.state.system.gpu.dlss5 !== true) core.fail('card', 'No card for it');
     if (!path) core.fail('invalid_args', 'path');
-    const setKit = (kit) => {
-      core.state.app = { ...core.state.app, dlss5: { ...core.state.app.dlss5, ...kit } };
-      core.emitState('app');
-    };
-    setKit({ state: 'adding', error: null });
-    const refused = new URLSearchParams(window.location.search).get('dlss5');
-    setTimeout(() => setKit(refused ? { state: core.state.app.dlss5.version ? 'ready' : 'error', error: refused } : { state: 'ready', version: '310.9.16.0', diskBytes: 266424944 }), 900);
+    setDlss5({ state: 'adding', error: null });
+    setTimeout(endDlss5, 900);
   };
   c['dlss5.remove'] = () => {
+    clearInterval(dlss5Timer);
     if (core.state.settings['image.upscaler'] === 'dlss5') core.state.settings = { ...core.state.settings, 'image.upscaler': 'auto' };
-    core.state.app = { ...core.state.app, dlss5: { state: 'absent', version: null, diskBytes: 0, error: null } };
+    core.state.app = { ...core.state.app, dlss5: seedDlss5(false) };
     core.emitState('settings', 'app');
   };
   // Patch notes: made-up ones, written the way the releases are (English, a rule, French).
@@ -298,6 +318,7 @@ export function registerAppCommands(core) {
     core.state.settings = { ...core.state.settings, [key]: clean };
     core.log('debug', 'settings', `${key} = ${JSON.stringify(clean)}`);
     afterSettingChange(core, [key]);
+    if (key === 'image.upscaler' && clean === 'dlss5' && core.state.app.dlss5.state === 'absent') c['dlss5.fetch']();
   };
 
   c['settings.reset'] = ({ key }) => {

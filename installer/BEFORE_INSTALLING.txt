@@ -11,6 +11,7 @@ Distalink is distributed under the GNU Affero General Public License version 3: 
 [WITH]
 @MAKERS@ technologies
 This installer also contains, as optional components, @LIST@. They are not free software and are not part of Distalink's source code: each stays under its maker's licence, which the previous step showed, and is installed in its own folder next to Distalink, which also works without them. You can untick them further on. Distalink is not sponsored or endorsed by @MAKERS_OR@.
+[NVIDIA] The library of DLSS 5 (GeForce RTX 50 series) is not in this installer, since it is only NVIDIA's to give: on a PC that can use it, Distalink downloads it from NVIDIA by itself (188 MB), after its first start and under the same NVIDIA licence. It never does so during a game or on a metered connection, and you can delete it in the settings.
 [WITHOUT]
 NVIDIA, AMD and Intel technologies
 This build contains neither DLSS, nor RTX Video Super Resolution driven by the application, nor RTX Video HDR, nor FSR, nor XeSS: it was built from the source code alone. The installer published at https://github.com/DJJunova/Distalink/releases contains them.

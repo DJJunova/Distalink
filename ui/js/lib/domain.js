@@ -91,7 +91,7 @@ export function resolveUpscalerId(settings, system) {
   // "Automatique" is the Lanczos filter, whatever the card can do, as long as the delay matters:
   // the AI methods are then only used when chosen by name.
   if (id === 'auto' && settings['display.smoothness'] !== 'smooth') return 'lanczos';
-  // (DLSS 5: its file is the user's to give; until it is there, what would enlarge after it does)
+  // (DLSS 5: until its library is there, what would enlarge after it does)
   const { dlss5 } = getState().app || {};
   if (id === 'dlss5' && !(dlss5 && dlss5.version)) id = 'vsr_sdk';
   // Until the SDK has been probed, report the configured method on the home

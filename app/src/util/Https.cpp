@@ -126,7 +126,7 @@ HttpsResponse HttpsSend(const HttpsRequest &request)
 		response.contentLength = _wtoi64(lengthText.data());
 
 	// A streamed body is only wanted from a successful answer; an error's body is kept.
-	const bool streamed = request.sink && response.status >= 200 && response.status < 300;
+	const bool streamed = request.sink && (request.sinkStatus != 0 ? response.status == request.sinkStatus : response.status >= 200 && response.status < 300);
 	std::vector<uint8_t> buffer(64 * 1024);
 	for(;;)
 	{

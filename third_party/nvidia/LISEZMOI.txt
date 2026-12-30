@@ -80,10 +80,13 @@ licence MIT (https://github.com/NVIDIA/nvapi). Rien n'est à télécharger pour
 lui.
 
 Et DLSS 5 (nvidia\src\NeuralRendering.cpp), dont NVIDIA ne publie aucun SDK :
-rien n'est à déposer ici pour lui. Sa bibliothèque, nvngx_dlssnr.dll, est livrée
-avec les jeux qui l'utilisent ; l'utilisateur indique la sienne dans
-l'application, qui en garde une copie vérifiée dans ses données locales. Elle ne
-doit jamais entrer dans ce dépôt, ni dans l'installeur.
+rien n'est à déposer ici pour lui. Sa bibliothèque, nvngx_dlssnr.dll, ne doit
+jamais entrer dans ce dépôt, ni dans l'installeur : seule NVIDIA la publie, dans
+RTX Remix (https://github.com/NVIDIAGameWorks/rtx-remix/releases). Distalink l'y
+prend lui-même, sur le PC de l'utilisateur, ce seul fichier du paquet, et le
+garde dans ses données locales (app\src\app\Dlss5Kit.cpp : adresse, place dans
+le paquet et empreinte). Pour une version plus récente, ce sont ces valeurs qui
+changent.
 
 Avec au moins un de ces SDK, la compilation produit ce module dans
 dist\Distalink\nvidia, avec les fichiers nvngx_*.dll et la licence de NVIDIA.

@@ -232,12 +232,14 @@ Filename: "{app}\{#MyAppExeName}"; Flags: nowait runasoriginaluser; Check: Relau
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""{#MyFirewallRule}"""; Flags: runhidden; RunOnceId: "DistalinkFirewallRule"
 #endif
 
-; Les bibliotheques de NVIDIA que l'utilisateur a fait telecharger (200 Mo) : elles
-; ne servent qu'a Distalink et partent avec lui, meme s'il garde ses reglages. (Pas
+; Les bibliotheques de NVIDIA que Distalink a telechargees chez NVIDIA (VFG a la demande
+; de l'utilisateur, DLSS 5 d'elle-meme ; plus de 200 Mo chacune) : elles ne servent qu'a
+; Distalink et partent avec lui, meme si les reglages sont gardes. (Pas
 ; avec l'installeur d'essai : elles sont celles de la copie installee.)
 #ifndef TestInstall
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\Distalink\nvidia-vfx-*"
+Type: filesandordirs; Name: "{localappdata}\Distalink\nvidia-dlss5"
 #endif
 
 [Code]

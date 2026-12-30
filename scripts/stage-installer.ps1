@@ -9,7 +9,8 @@
 #       technologies are there (each is a component of the installer).
 #
 # The texts name exactly what this build contains: @LIST@ (the technologies, each
-# with its maker), @MAKERS@ and @MAKERS_OR@ (the makers) are filled in here.
+# with its maker), @MAKERS@ and @MAKERS_OR@ (the makers) are filled in here, and a line
+# that begins with [NVIDIA] is left out of an installer without NVIDIA's part.
 #
 #   .\scripts\stage-installer.ps1 -Stage <folder> -Version 1.2.3 -Version4 1.2.3.0
 #
@@ -89,6 +90,9 @@ $english = Get-Names 'and' 'or'
 [IO.File]::WriteAllText((Join-Path $Stage 'installer.iss'), (Read-Text (Join-Path $source 'installer.iss')), $bom)
 foreach ($pair in @(@('AVANT_INSTALLATION.txt', $french), @('BEFORE_INSTALLING.txt', $english))) {
     $text = Select-Paragraph (Read-Text (Join-Path $source $pair[0])) $any
+    $line = ''
+    if ($nvidia) { $line = '$1' }
+    $text = [regex]::Replace($text, '(?m)^\[NVIDIA\] (.*\r\n)', $line)
     $text = Set-Names $text $pair[1]
     if ($text.Contains('@')) { throw "A name was not filled in $($pair[0])" }
     [IO.File]::WriteAllText((Join-Path $Stage $pair[0]), $text, $bom)

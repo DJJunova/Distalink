@@ -261,7 +261,7 @@ function WatchWhat() {
 }
 
 // What the graphics card can do, by the name it has there when it has one.
-const DOES = [['vsrSdk'], ['vsrDriver'], ['rtxHdr'], ['dlss'], ['fsr', 'fsrName'], ['xess', 'xessName'], ['vfg'], ['reflex'], ['hevc'], ['hevc10']];
+const DOES = [['vsrSdk'], ['vsrDriver'], ['rtxHdr'], ['dlss'], ['dlss5'], ['fsr', 'fsrName'], ['xess', 'xessName'], ['vfg'], ['reflex'], ['hevc'], ['hevc10']];
 
 function ThisPc() {
   const { gpu, display } = useApp((s) => s.system);
@@ -269,7 +269,7 @@ function ThisPc() {
   useEffect(() => {
     if (pending) run('system.probeGraphics');
   }, [pending]);
-  const list = DOES.filter(([key]) => gpu[key]).map(([key, name]) => (name && gpu[name]) || t(`cap.gpu.${key}`)).join(', ');
+  const list = DOES.filter(([key]) => gpu[key]).map(([key, name]) => (name && gpu[name]) || t(key === 'dlss5' ? 'upscaler.dlss5.short' : `cap.gpu.${key}`)).join(', ');
   const line = (icon, name, help) => html`<div class="r"><span class="r-icon"><${Icon} name=${icon} size=${24} /></span><div class="r-text"><span class="r-name selectable">${name}</span><span class="r-help">${help}</span></div></div>`;
   return html`<section class="g"><h2 class="g-head">${t('pc.title')}</h2><div class="rows">
     ${line('frames', gpu.name, pending ? t('settings.graphicsDetecting') : t('pc.gpu.does', { list }))}

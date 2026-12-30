@@ -11,8 +11,9 @@ folder of Distalink's repository: https://github.com/DJJunova/Distalink
 1. Distalink's own code in the module
 
 The module's source files (nvidia/include/psr_nvidia.h, and in nvidia/src:
-NvidiaModule.cpp, Reflex.cpp, Reflex.h, FrameGen.cpp and FrameGen.h) are distributed
-under the MIT licence below. The GNU AGPL does not apply to them.
+NvidiaModule.cpp, Reflex.cpp, Reflex.h, FrameGen.cpp, FrameGen.h, NeuralRendering.cpp
+and NeuralRendering.h) are distributed under the MIT licence below. The GNU AGPL does
+not apply to them.
 
     MIT License
 
@@ -89,6 +90,11 @@ which is not an open-source licence and is not affected by the licences above:
   - the NGX library, compiled into distalink_nvidia.dll;
   - nvngx_dlss.dll (DLSS), nvngx_vsr.dll (RTX Video Super Resolution) and
     nvngx_truehdr.dll (RTX Video HDR), shipped next to it.
+
+The library of DLSS 5 (nvngx_dlssnr.dll) is not shipped, neither with the module nor
+with Distalink. NVIDIA publishes it in RTX Remix, whose DLSS libraries are under that
+same licence (https://github.com/NVIDIAGameWorks/rtx-remix/releases): a PC that can
+run DLSS 5 fetches it from there by itself.
 
 The full text of NVIDIA's licence comes with the module
 (NVIDIA-RTX-SDKs-LICENSE.txt). NVIDIA's components may only be used as part of

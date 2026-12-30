@@ -328,6 +328,15 @@ target_compile_definitions(psr_games_check PRIVATE UNICODE _UNICODE NOMINMAX WIN
 target_compile_options(psr_games_check PRIVATE /utf-8 /EHsc /W4)
 target_link_libraries(psr_games_check PRIVATE WIL::WIL nlohmann_json::nlohmann_json crypt32 winhttp windowscodecs ole32)
 
+# How one file is taken out of a package its owner publishes (the libraries NVIDIA gives nobody
+# else to give): from a small server on this computer. tests/package_check.cpp.
+add_executable(psr_package_check EXCLUDE_FROM_ALL
+	../tests/package_check.cpp src/app/PackagePart.cpp src/util/Https.cpp src/util/Log.cpp src/util/Sha256.cpp src/util/Strings.cpp src/util/Text.cpp)
+target_include_directories(psr_package_check PRIVATE src)
+target_compile_definitions(psr_package_check PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00 PSR_VERSION="${PROJECT_VERSION}")
+target_compile_options(psr_package_check PRIVATE /utf-8 /EHsc /W4)
+target_link_libraries(psr_package_check PRIVATE ZLIB::ZLIB nlohmann_json::nlohmann_json crypt32 bcrypt winhttp ws2_32)
+
 # What plays a capture card, with a pretend one (distalink_fake_card.dll) that Windows lists
 # like a real one: tests/capture_check.cpp, tests/fake_card.cpp.
 add_library(distalink_fake_card SHARED EXCLUDE_FROM_ALL ../tests/fake_card.cpp ../tests/fake_card.def)

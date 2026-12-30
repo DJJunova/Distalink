@@ -45,6 +45,12 @@ export function seedSystem(gpu = 'nvidia') {
   };
 }
 
+/** The library of DLSS 5: there, or not yet (see AppInfo.dlss5). */
+export const seedDlss5 = (there) => ({
+  state: there ? 'ready' : 'absent', version: there ? '310.9.16.0' : null, waiting: false,
+  receivedBytes: there ? 188402948 : 0, totalBytes: 188402948, diskBytes: there ? 266424944 : 0, error: null,
+});
+
 export function seedConsoles(lang) {
   const fr = lang !== 'en';
   return [

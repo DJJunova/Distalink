@@ -1,6 +1,6 @@
 // Core of the mock backend: state, persistence, command dispatch, shared helpers.
 import { hostText } from './strings.js';
-import { seedSystem, seedConsoles, seedControllers, seedCaptures, seedGames, seedLogs, GPU_PRESETS } from './seed.js';
+import { seedSystem, seedDlss5, seedConsoles, seedControllers, seedCaptures, seedGames, seedLogs, GPU_PRESETS } from './seed.js';
 
 const STORAGE_KEY = 'distalink.mock.v1';
 const LEVEL_RANK = { error: 0, warning: 1, info: 2, debug: 3 };
@@ -318,7 +318,7 @@ export function createCore({ schema, deliver, urlFlags }) {
   core.state = {
     app: { name: 'Distalink', version: '1.0.0', protocol: 'chiaki-ng 1.10.1', firstRun, mock: true, language: lang, scene: { native: false, ownAt: 0 },
       vfg: { state: 'absent', receivedBytes: 0, totalBytes: 187778681, diskBytes: 213739181, error: null },
-      dlss5: { state: 'absent', version: null, diskBytes: 0, error: null } },
+      dlss5: seedDlss5(system.gpu.dlss5 === true && !urlFlags.has('dlss5')) },
     system,
     settings,
     ui: (saved && !urlFlags.has('firstrun') && saved.ui) || {},

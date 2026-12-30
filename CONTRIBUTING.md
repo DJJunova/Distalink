@@ -19,7 +19,7 @@ Open a [discussion](https://github.com/DJJunova/Distalink/discussions) in **Idea
 ## Pull requests
 
 1. Build the project as the [README](README.md#building-from-source) explains.
-2. Keep each pull request to one subject, and say what you tested (the program has test options, listed at the top of `app/src/main.cpp`: `--play`, `--shot`, `--bridge-test`…; five check programs are built on demand with `cmake --build <build folder> --target <name>`: `psr_input_check` for controllers, keyboard and mouse, `psr_logic_check` for the game cadence detector and the lookout, `psr_games_check` for the lists of games last played, `psr_capture_check` for capture cards (with a pretend one that Windows lists like a real one), `xbox_fake_console`, a pretend Xbox).
+2. Keep each pull request to one subject, and say what you tested (the program has test options, listed at the top of `app/src/main.cpp`: `--play`, `--shot`, `--bridge-test`…; six check programs are built on demand with `cmake --build <build folder> --target <name>`: `psr_input_check` for controllers, keyboard and mouse, `psr_logic_check` for the game cadence detector and the lookout, `psr_games_check` for the lists of games last played, `psr_capture_check` for capture cards (with a pretend one that Windows lists like a real one), `psr_package_check` for the download of one file out of a published package, `xbox_fake_console`, a pretend Xbox).
 3. The interface has no build step: `ui/index.html` runs in a browser with a simulated backend (`python -m http.server --directory ui`), handy to work on screens. `python tools/check_ui.py` checks it (imports, texts in both languages, every setting in one place), and `--fix` keeps its lists up to date.
 
 Rules of the repository:

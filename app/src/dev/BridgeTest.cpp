@@ -131,7 +131,8 @@ LR"JS(
   // NVIDIA's files are never fetched without its licence having been accepted.
   await step('refuse NVIDIA VFG without its licence', 'vfg.install', {}, state.system.gpu.vfg ? 'invalid' : 'card');
   await step('nothing to cancel', 'vfg.cancel', undefined, 'ok');
-  // DLSS 5 runs on a file the user points at, which has to be named.
+  // DLSS 5 comes by itself (not in an automated run). A file given in its place has to be named.
+  await step('DLSS 5 fetched again', 'dlss5.fetch', undefined, state.system.gpu.dlss5 ? 'ok' : 'card');
   await step('refuse DLSS 5 without a file', 'dlss5.add', {}, state.system.gpu.dlss5 ? 'invalid' : 'card');
   await step('no file of DLSS 5 to delete', 'dlss5.remove', undefined, 'ok');
   await step('a strength of DLSS 5', 'settings.set', { key: 'image.dlss5Intensity', value: 55 }, 'ok');

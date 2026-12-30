@@ -251,6 +251,7 @@ void App::RegisterCommands()
 		{ "vfg.install", &App::CmdVfgInstall },
 		{ "vfg.cancel", &App::CmdVfgCancel },
 		{ "vfg.remove", &App::CmdVfgRemove },
+		{ "dlss5.fetch", &App::CmdDlss5Fetch },
 		{ "dlss5.add", &App::CmdDlss5Add },
 		{ "dlss5.remove", &App::CmdDlss5Remove },
 		{ "scene.show", &App::CmdSceneShow },

@@ -11,6 +11,7 @@ Distalink est distribué sous licence GNU Affero General Public License version 
 [WITH]
 Technologies @MAKERS@
 Cet installeur contient aussi, en composants facultatifs, @LIST@. Ce ne sont pas des logiciels libres et ils ne font pas partie du code source de Distalink : chacun reste sous la licence de son éditeur, que l'étape précédente t'a montrée, et s'installe dans son propre dossier à côté de Distalink, qui fonctionne aussi sans eux. Tu pourras les décocher plus loin. Distalink n'est ni parrainé ni approuvé par @MAKERS_OR@.
+[NVIDIA] La bibliothèque de DLSS 5 (GeForce RTX série 50) n'est pas dans cet installeur, car seule NVIDIA a le droit de la fournir : sur un PC qui peut s'en servir, Distalink la télécharge lui-même chez NVIDIA (188 Mo), après son premier démarrage et sous la même licence de NVIDIA. Il ne le fait jamais pendant une partie ni sur une connexion limitée, et tu peux la supprimer dans les réglages.
 [WITHOUT]
 Technologies NVIDIA, AMD et Intel
 Cette version ne contient ni DLSS, ni RTX Video Super Resolution piloté par l'application, ni RTX Video HDR, ni FSR, ni XeSS : elle a été construite à partir du code source seul. L'installeur publié sur https://github.com/DJJunova/Distalink/releases les contient.

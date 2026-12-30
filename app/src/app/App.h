@@ -282,6 +282,7 @@ private:
 	void CmdVfgInstall(int64_t id, const json &args);
 	void CmdVfgCancel(int64_t id, const json &args);
 	void CmdVfgRemove(int64_t id, const json &args);
+	void CmdDlss5Fetch(int64_t id, const json &args);
 	void CmdDlss5Add(int64_t id, const json &args);
 	void CmdDlss5Remove(int64_t id, const json &args);
 	void CmdXboxLogin(int64_t id, const json &args);
@@ -563,7 +564,7 @@ private:
 	std::string frameGenBefore_ = "auto";
 	/// The libraries of NVIDIA's frame generation wait for the end of the stream to be downloaded.
 	bool vfgWaiting_ = false;
-	void TellVfgWaits();
+	void TellFilesWait();
 	// The colour table last read ("image.lut"), from which file and when that file was written
 	std::shared_ptr<const ColorTable> table_;
 	std::string tableFile_;

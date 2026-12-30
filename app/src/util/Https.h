@@ -25,6 +25,8 @@ struct HttpsRequest
 	const std::atomic<bool> *cancel = nullptr;
 	/// When set, the body goes there as it arrives instead of being kept (false stops it).
 	std::function<bool(const uint8_t *data, size_t size)> sink;
+	/// The only status whose body the sink takes (0: any success).
+	int sinkStatus = 0;
 	/// Plain HTTP to this computer (127.0.0.1) is accepted: test servers only.
 	bool allowLoopbackHttp = false;
 };

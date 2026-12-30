@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app/Dlss5File.h"
+#include "app/PackagePart.h"
 #include "util/Json.h"
 
 #include <atomic>
@@ -12,30 +13,51 @@
 
 namespace psr {
 
-/// The library of DLSS 5 (see render/NeuralRender): nvngx_dlssnr.dll. NVIDIA publishes no kit
-/// that holds it: it comes with the games that use DLSS 5, and is neither Distalink's to give nor
-/// to download. The user points at theirs, and a copy of it is kept in their local data.
+/// The library of DLSS 5 (see render/NeuralRender): nvngx_dlssnr.dll. It is NVIDIA's, in none of
+/// the kits whose files others may hand on: Distalink does not carry it. But NVIDIA publishes it,
+/// inside RTX Remix, and that is where the user's computer fetches it, that file alone, under the
+/// licence of NVIDIA's RTX kits (the one shown before the installation).
 ///
-/// Only NVIDIA's own file is taken: it must carry NVIDIA's signature, intact, say of itself that
-/// it is that library, and be of a version games were released with. The copy is checked again
-/// before it is first used in each run.
+/// It happens by itself on a PC that can run it, so that DLSS 5 is there like the other
+/// technologies: once, a moment after the start, never while a game is played nor on a
+/// connection that is paid for by the amount. Deleted by the user, it only comes back when they
+/// choose DLSS 5 again. Should NVIDIA's server not answer, a file of the user's does as well.
 ///
-/// Copying and checking run on a thread of their own that is never waited for (the file is
-/// some 270 MB). Main thread only.
+/// Only NVIDIA's own file is taken: the very one this version was made with when it is fetched;
+/// when it is given, one that carries NVIDIA's signature, intact, says of itself that it is that
+/// library, and is of a version games were released with. It is checked again before it is first
+/// used in each run.
+///
+/// All this runs on threads of their own that are never waited for (the file is some 270 MB).
+/// Main thread only.
 class Dlss5Kit
 {
 public:
-	enum class Phase { Absent, Adding, Ready, Error };
+	enum class Phase { Absent, Fetching, Adding, Ready, Error };
 
 	~Dlss5Kit();
 	/// changed: what ToJson or Folder says is no longer the same.
 	void Init(std::function<void()> changed);
 	void Stop();
 
-	/// Checks the file the user points at, and keeps a copy of it. The one that is there
-	/// already stays until the new one is.
+	struct Moment
+	{
+		int64_t ms = 0;
+		bool runs = false;    // the graphics card can use it
+		bool chosen = false;  // DLSS 5 is the technology chosen
+		bool unasked = false; // it may be fetched before that
+		bool playing = false; // the network is the game's
+	};
+	/// Regularly: fetches it when it is missing and wanted, out of the way of a game. true: the
+	/// user waits for it, and it waits for the end of the game (said once).
+	bool Tick(const Moment &now);
+	/// Again, without waiting (it failed, or was deleted).
+	void Retry();
+
+	/// Checks a file the user points at, and keeps a copy of it. The one that is there already
+	/// stays until the new one is.
 	void Add(const std::filesystem::path &file);
-	/// Deletes the copy (the caller has given it back first).
+	/// Deletes it (the caller has given it back first).
 	void Remove();
 
 	Phase GetPhase() const { return phase_; }
@@ -44,9 +66,18 @@ public:
 	std::wstring Folder();
 	json ToJson() const;
 
+	/// A test has a package of its own in the place of NVIDIA's: then an automated run fetches
+	/// too (never otherwise).
+	static bool Tested();
+
 private:
 	static std::filesystem::path Place();
 	void Changed();
+	void Fetch(bool unasked);
+	void Interrupt();
+	void OnFetched(const PackageAnswer &answer);
+	/// The one there, if any, is at least as recent as the one that would be fetched.
+	bool There() const;
 
 	std::function<void()> changed_;
 	std::shared_ptr<std::atomic<bool>> cancel_;
@@ -57,6 +88,14 @@ private:
 	bool checked_ = false;
 	bool checking_ = false;
 	std::string error_;
+
+	int64_t received_ = 0;
+	int64_t nowMs_ = 0;
+	int64_t dueMs_ = 0;       // when it may next be fetched by itself (0: not known yet)
+	int64_t chosenAtMs_ = 0;  // since when DLSS 5 is chosen (0: it is not)
+	bool chosen_ = false;     // ... for long enough to be meant
+	bool waiting_ = false;    // for the end of the game, and the user knows
+	bool declined_ = false;   // the user deleted it
 };
 
 } // namespace psr
