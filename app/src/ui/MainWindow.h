@@ -21,7 +21,7 @@ public:
 		std::function<void(HRAWINPUT input)> onRawInput;
 		/// The pointer moved, or a button was pressed, over the window itself: over the picture,
 		/// while the interface is out of the way.
-		std::function<void()> onPointer;
+		std::function<void(bool pressed)> onPointer;
 		/// true: the PC is about to sleep. false: it just woke up.
 		std::function<void(bool suspending)> onPower;
 		std::function<void()> onDisplayChange;
@@ -66,6 +66,8 @@ public:
 
 	/// No pointer over the window itself (see onPointer).
 	void HidePointer(bool hide);
+	/// Where the pointer is now is where it was already (see onPointer).
+	void NotePointer() { GetCursorPos(&pointer_); }
 
 	/// Square corners (while a stream is shown in a window), or those Windows 11 gives
 	/// every window. It composes the desktop anew for a window whose corners are

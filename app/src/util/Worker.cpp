@@ -8,7 +8,7 @@
 
 namespace psr {
 
-Worker::Worker(std::wstring name) : name_(std::move(name))
+Worker::Worker(std::wstring name, bool passing) : name_(std::move(name)), passing_(passing)
 {
 	thread_ = std::thread([this] { Run(); });
 }
@@ -36,6 +36,8 @@ void Worker::Stop()
 		if(stopping_ && !thread_.joinable())
 			return;
 		stopping_ = true;
+		if(passing_)
+			tasks_.clear();
 	}
 	wake_.notify_one();
 	if(thread_.joinable())

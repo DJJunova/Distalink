@@ -433,9 +433,13 @@ void Renderer::Stop()
 	FailScreenshots();
 	ClearQueue();
 	CloseHandle(frameEvent_);
-	CloseHandle(wakeEvent_);
 	frameEvent_ = nullptr;
-	wakeEvent_ = nullptr;
+	{
+		// (a picture for behind the interface can come at this very moment: see SetBackdrop)
+		std::lock_guard lock(stateMutex_);
+		CloseHandle(wakeEvent_);
+		wakeEvent_ = nullptr;
+	}
 	stopping_ = false;
 }
 
@@ -675,7 +679,7 @@ void Renderer::RequestRtxCapabilities()
 
 bool Renderer::GetKnownGraphics(KnownGraphics &known) const
 {
-	if(rtxPending_ || upscalersPending_)
+	if(rtxPending_ || upscalersPending_ || graphicsUnsure_)
 		return false;
 	known.vsr = vsrSdkAvailable_;
 	known.hdr = rtxHdrAvailable_;
@@ -752,6 +756,7 @@ void Renderer::LoadGraphics()
 			{
 				rtxThere_ = false; // (not asked again during this run)
 				vsrSdkAvailable_ = dlssAvailable_ = rtxHdrAvailable_ = false;
+				graphicsUnsure_ = true;
 			}
 			rtxPending_ = false;
 			rtxRequested_ = false;
@@ -774,6 +779,8 @@ void Renderer::LoadGraphics()
 				// FSR or XeSS: see RunModuleUpscaler. Starting it takes a tenth of a second.
 				upscalers_.Shutdown();
 			}
+			else
+				graphicsUnsure_ = true;
 			upscalersPending_ = false;
 		}
 	}
@@ -868,6 +875,7 @@ void Renderer::ThreadMain()
 				ready = (swapChain_ || CreateSwapChain()) && CreatePipeline();
 			rtxThere_ = rtxPending_ = ready && rtxWanted;
 			upscalersPending_ = ready && upscalersWanted;
+			graphicsUnsure_ = !ready;
 			if(rtxPending_ || upscalersPending_)
 			{
 				// These upscalers write their result into a texture opened for unordered access.
@@ -1218,6 +1226,12 @@ void Renderer::ThreadMain()
 		}
 	}
 
+	if(ready && haveScaled_ && !stillShown_ && !deviceLost_)
+	{
+		// (the application closes on a game: its last picture is kept like any other)
+		std::lock_guard d3d(device_->Lock());
+		LeavePicture(false);
+	}
 	StopReflex();
 	vfg_.Finish();
 	vfgFinest_.Finish();
@@ -3680,6 +3694,12 @@ void Renderer::DrawFrame(AVFrame *frame)
 		std::lock_guard lock(stateMutex_);
 		config = config_;
 		changes = configChanges_;
+		if(stillShown_)
+		{
+			// (the page's shades, asked for while this picture was on its way)
+			look_ = lookAsked_;
+			stillLight_ = stillLightAsked_;
+		}
 	}
 	const int64_t entered = NowUs(); // (this turn begins)
 

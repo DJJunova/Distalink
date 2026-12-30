@@ -349,6 +349,24 @@ export function Game() {
     },
     window,
   );
+  // (the first of the two brought the page back, when it was out of the way: this is the other one)
+  useEffect(() => {
+    let first = 0;
+    const off = on('pointer', (e) => {
+      first = e && e.pressed ? performance.now() : 0;
+    });
+    const second = (e) => {
+      if (!first || e.button !== 0) return;
+      const both = performance.now() - first < 500;
+      first = 0;
+      if (both && e.target.closest && !e.target.closest('button, a, input, dialog, .ask, .winbar')) e.target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    };
+    window.addEventListener('pointerdown', second);
+    return () => {
+      off();
+      window.removeEventListener('pointerdown', second);
+    };
+  }, []);
 
   // The pointer over the picture: it brings the page back (what is at the top appears as it
   // comes near), and goes away when it rests ("display.hideCursorSec"; 0 = never).

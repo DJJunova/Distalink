@@ -258,6 +258,7 @@ private:
 	void CmdControllersTestMode(int64_t id, const json &args);
 	void CmdNetDiagnose(int64_t id, const json &args);
 	void CmdCapturesList(int64_t id, const json &args);
+	Worker &CaptureWorker();
 	void CmdCapturesSmall(int64_t id, const json &args);
 	void CmdCapturesReveal(int64_t id, const json &args);
 	void CmdCapturesDelete(int64_t id, const json &args);
@@ -333,7 +334,7 @@ private:
 	/// The page is out of the way when it shows nothing over the game, and while the window is
 	/// minimised: it then has no surface of its own, and its browser gives back what it can.
 	void UpdatePage();
-	void OnPointer();
+	void OnPointer(bool pressed);
 	void SetMouseCaptured(bool captured);
 	void ToggleFullscreen();
 	/// The token for an attempt through PSN; renews it in the background when it expired.
@@ -471,6 +472,7 @@ private:
 	Worker diagWorker_{ L"Distalink diagnostics" };
 	/// Pictures read and written: never behind a call to the network.
 	Worker sceneWorker_{ L"Distalink pictures" };
+	std::unique_ptr<Worker> captureWorker_; // (the small pictures of the captures; from the first one on)
 	Scenes scenes_;
 	std::string sceneConsole_; // the console whose picture is wanted behind the interface
 	std::string sceneKey_;     // the picture there now, or on its way (see SceneFor)

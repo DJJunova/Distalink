@@ -80,6 +80,7 @@ bool PicturePreview::Start(const StillPicture &picture)
 	frame_ = Coded(picture);
 	if(!frame_)
 		return false;
+	renderer_->SetStillLight(LightOf(picture));
 	renderer_->SetStreaming(true, true);
 	running_ = true;
 	left_ = 0;

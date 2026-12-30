@@ -136,6 +136,14 @@ void Scenes::SweepCaptures(const std::filesystem::path &folder, const std::vecto
 		std::filesystem::remove(file, ec);
 }
 
+void Scenes::Reread(const std::string &consoleId)
+{
+	if(const int64_t at = WrittenMs(File(consoleId)); at != 0)
+		kept_[Name(consoleId, false)] = at;
+	else
+		kept_.erase(Name(consoleId, false));
+}
+
 void Scenes::Remove(const std::string &consoleId)
 {
 	std::error_code ec;

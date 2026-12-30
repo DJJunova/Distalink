@@ -56,4 +56,21 @@ PictureLight LightOf(const StillPicture &picture);
 /// (a contrast of 4.5 at least). after: what already darkens it.
 float ShadeFor(float light, float after);
 
+/// The console's own menu is called and left with the same button, and nothing tells which of
+/// the two a press was. The picture of the first press is the game's: it is the one a stream
+/// leaves when it ends soon after a press, that menu being what the window shows by then.
+class MenuPresses
+{
+public:
+	/// The button was pressed. true: the picture of now is the game's, to be kept.
+	bool Pressed(int64_t nowUs);
+	/// The stream ends: that menu is most likely on screen.
+	bool Shown(int64_t nowUs) const;
+	void Clear() { keptUs_ = pressedUs_ = 0; }
+
+private:
+	int64_t keptUs_ = 0;
+	int64_t pressedUs_ = 0;
+};
+
 } // namespace psr

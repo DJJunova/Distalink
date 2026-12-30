@@ -170,7 +170,7 @@ void App::OnLastPicture(const std::string &of, const std::shared_ptr<StillPictur
 			{
 				LogWarn("app", "The last picture of the console could not be kept");
 				if(scenes_.At(of) == at)
-					scenes_.Remove(of);
+					scenes_.Reread(of); // (the one before is still there)
 			}
 			PushState({ "consoles" });
 		});
@@ -305,7 +305,8 @@ void App::CmdPreviewStart(int64_t id, const json &args)
 		// (the picture shown, or for a plain ground the one the console would have)
 		const std::string console = sceneConsole_;
 		const auto file = SceneFor(console).file;
-		sceneWorker_.Post([this, file, kept = scenes_.At(console) != 0 ? scenes_.File(console) : scenes_.GivenFile(console), given = scenes_.GivenFile(console)] {
+		const bool played = scenes_.At(console) != 0 && !settings_.GetBool("system.streamerMode");
+		sceneWorker_.Post([this, file, kept = played ? scenes_.File(console) : scenes_.GivenFile(console), given = scenes_.GivenFile(console)] {
 			auto picture = file.empty() ? nullptr : LoadPicture(file, 1920, 1080);
 			if(!picture)
 				picture = LoadPicture(kept, 1920, 1080);

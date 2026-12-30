@@ -554,8 +554,9 @@ export interface Events {
   "pad":
     | { action: "up" | "down" | "left" | "right" | "accept" | "back" | "extra" | "more" | "previous" | "next" | "pageUp" | "pageDown" | "menu"; again: boolean }
     | { action: "scroll"; amount: number };
-  /** The pointer moved over the picture while the page was hidden: the host has just shown it. */
-  "pointer": Record<string, never>;
+  /** The pointer moved over the picture, or the main button was pressed on it, while the page
+   *  was hidden: the host has just shown it. */
+  "pointer": { pressed: boolean };
   /** The cost of the enlargement chosen, on the picture of `preview.start`. */
   "preview":
     | { measuring: true }

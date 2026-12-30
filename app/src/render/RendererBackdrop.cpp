@@ -25,11 +25,6 @@ constexpr int kKeptWidth = 1920;
 constexpr int kKeptHeight = 1080;
 /// From the end of a stream to the interface's own look.
 constexpr int64_t kLeaveUs = 320000;
-/// The console's own menu was called that long ago at most: the picture kept then is the
-/// game's, and the last one that menu's.
-constexpr int64_t kMenuKeptUs = 90 * 1000000ll;
-/// Called again within that time, it is most likely being left, or walked through.
-constexpr int64_t kMenuAgainUs = 15 * 1000000ll;
 /// How often a picture is kept on the way, for a stream that ends on a black screen.
 constexpr int64_t kSpareEveryUs = 20 * 1000000ll;
 
@@ -39,14 +34,12 @@ constexpr int64_t kSpareEveryUs = 20 * 1000000ll;
 
 void Renderer::SetBackdrop(std::shared_ptr<const StillPicture> picture, int fadeMs)
 {
-	{
-		std::lock_guard lock(stateMutex_);
-		backdropAsked_ = picture && picture->Usable() ? std::move(picture) : nullptr;
-		backdropNew_ = true;
-		backdropFadeMs_ = std::max(backdropFadeMs_, fadeMs);
-		redrawPending_ = true;
-	}
-	if(wakeEvent_)
+	std::lock_guard lock(stateMutex_);
+	backdropAsked_ = picture && picture->Usable() ? std::move(picture) : nullptr;
+	backdropNew_ = true;
+	backdropFadeMs_ = std::max(backdropFadeMs_, fadeMs);
+	redrawPending_ = true;
+	if(wakeEvent_) // (within the lock: this comes from the thread that reads the pictures, see Stop)
 		SetEvent(wakeEvent_);
 }
 
@@ -62,6 +55,12 @@ void Renderer::SetBackdropLook(const BackdropLook &look, int fadeMs)
 	}
 	if(wakeEvent_)
 		SetEvent(wakeEvent_);
+}
+
+void Renderer::SetStillLight(const PictureLight &light)
+{
+	std::lock_guard lock(stateMutex_);
+	stillLightAsked_ = light;
 }
 
 void Renderer::SetLastPicture(LastPicture sink)
@@ -180,7 +179,7 @@ bool Renderer::SoftenBackdrop()
 }
 
 /// The shades of the page, as the shaders take them.
-void Renderer::ShadeParams(ShaderParams &params) const
+void Renderer::ShadeParams(ShaderParams &params, const PictureLight &over) const
 {
 	// (the fields of backdrop.hlsl, in the order of those of video.hlsl)
 	const auto edge = [](const BackdropLook::Edge &e, float out[4]) {
@@ -199,10 +198,10 @@ void Renderer::ShadeParams(ShaderParams &params) const
 		}
 		return e;
 	};
-	edge(readable(look_.left, backdropLight_.left), params.yuvRow1);
+	edge(readable(look_.left, over.left), params.yuvRow1);
 	edge(look_.right, params.yuvRow2);
-	edge(readable(look_.top, backdropLight_.top), params.adjust);
-	edge(readable(look_.bottom, backdropLight_.bottom), params.misc);
+	edge(readable(look_.top, over.top), params.adjust);
+	edge(readable(look_.bottom, over.bottom), params.misc);
 	params.yuvRow0[3] = std::clamp(look_.veil, 0.0f, 1.0f);
 	std::lock_guard lock(stateMutex_);
 	std::memcpy(params.yuvRow0, idleColor_, 3 * sizeof(float));
@@ -221,7 +220,7 @@ void Renderer::DrawStill(ID3D11RenderTargetView *target)
 	params.dstSize[1] = static_cast<float>(backHeight_);
 	params.dstSize[2] = 1.0f / backWidth_;
 	params.dstSize[3] = 1.0f / backHeight_;
-	ShadeParams(params);
+	ShadeParams(params, backdropLight_);
 	const bool picture = backdrop_.resource != nullptr;
 	if(picture)
 	{
@@ -264,7 +263,7 @@ void Renderer::DrawStill(ID3D11RenderTargetView *target)
 void Renderer::DrawShade(ID3D11RenderTargetView *target)
 {
 	ShaderParams params{};
-	ShadeParams(params);
+	ShadeParams(params, stillLight_);
 	RunPass(psShade_.get(), nullptr, nullptr, target, backWidth_, backHeight_, params, nullptr, true);
 }
 
@@ -281,11 +280,8 @@ void Renderer::HoldPicture()
 void Renderer::KeepOnTheWay()
 {
 	const int64_t now = NowUs();
-	if(holdAsked_.exchange(false) && (keptMenuUs_ == 0 || now - keptMenuUs_ > kMenuAgainUs))
-	{
-		if(KeepPicture(keptMenu_))
-			keptMenuUs_ = now;
-	}
+	if(holdAsked_.exchange(false) && menuPresses_.Pressed(now) && !KeepPicture(keptMenu_))
+		menuPresses_.Clear();
 	if(now - keptSpareUs_ >= kSpareEveryUs)
 	{
 		// (not the very first pictures: a console that wakes shows its own)
@@ -388,7 +384,7 @@ void Renderer::LeavePicture(bool still)
 	// that shows something rather than the black of a screen that loads
 	Target last;
 	KeepPicture(last);
-	const bool menu = keptMenuUs_ != 0 && now - keptMenuUs_ < kMenuKeptUs;
+	const bool menu = menuPresses_.Shown(now);
 	Target *const candidates[] = { menu ? &keptMenu_ : &last, menu ? &last : nullptr, &keptSpare_[keptSpareNext_ ^ 1], &keptSpare_[keptSpareNext_] };
 	std::shared_ptr<StillPicture> kept;
 	for(Target *candidate : candidates)
@@ -432,7 +428,8 @@ void Renderer::ForgetKept()
 {
 	keptMenu_ = {};
 	keptSpare_[0] = keptSpare_[1] = {};
-	keptMenuUs_ = keptSpareUs_ = 0;
+	menuPresses_.Clear();
+	keptSpareUs_ = 0;
 	keptSpareNext_ = 0;
 	holdAsked_ = false;
 	lastShown_ = nullptr;

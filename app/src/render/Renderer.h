@@ -238,6 +238,8 @@ public:
 	/// SetLastPicture). still: what comes is one still picture, shown through the path of a
 	/// stream for the settings of the picture, under the shades of the interface.
 	void SetStreaming(bool streaming, bool still = false);
+	/// Before a still picture: how light it is, for the page's shades over it.
+	void SetStillLight(const PictureLight &light);
 	/// Takes ownership of the frame.
 	void SubmitFrame(AVFrame *frame);
 
@@ -269,7 +271,9 @@ public:
 	};
 	/// Before Start: what an earlier run found on this very card, driver and modules.
 	void SetKnownGraphics(const KnownGraphics &known) { known_ = known; }
-	/// false: something has still to be asked.
+	/// Before a new Start: the card or its driver may not be the same any more.
+	void ForgetKnownGraphics() { known_.reset(); }
+	/// false: something has still to be asked, or did not answer.
 	bool GetKnownGraphics(KnownGraphics &known) const;
 	/// Set once when "auto" gave up on the driver's VSR because it was not applied.
 	bool TakeVsrInactiveNotice() { return vsrInactiveNotice_.exchange(false); }
@@ -581,7 +585,7 @@ private:
 	bool TakeBackdrop();
 	bool GiveBackdrop(const StillPicture &picture);
 	bool SoftenBackdrop();
-	void ShadeParams(ShaderParams &params) const;
+	void ShadeParams(ShaderParams &params, const PictureLight &over) const;
 	bool BackdropMoving() const;
 	void DrawStill(ID3D11RenderTargetView *target);
 	void DrawShade(ID3D11RenderTargetView *target);
@@ -623,6 +627,7 @@ private:
 	std::shared_ptr<const StillPicture> backdropAsked_; // the picture behind the interface, until the render thread takes it
 	bool backdropNew_ = false;
 	BackdropLook lookAsked_;
+	PictureLight stillLightAsked_;
 	int backdropFadeMs_ = 0;
 	LastPicture lastPictureSink_;
 	std::string streamNameAsked_;
@@ -776,12 +781,13 @@ private:
 	Target keptMenu_;       // its picture when the console's menu was called
 	Target keptSpare_[2];   // two of its pictures some twenty seconds apart
 	int keptSpareNext_ = 0;
-	int64_t keptMenuUs_ = 0;
+	MenuPresses menuPresses_;
 	int64_t keptSpareUs_ = 0;
 	std::atomic<bool> holdAsked_{ false };
 	const Target *lastShown_ = nullptr; // the picture in the window (nullptr with frame generation: see fgShown_)
 	bool rgbNow_ = false;   // rgb_ is the picture of now...
 	bool rgbHdr_ = false;   // ...with HDR10 values
+	PictureLight stillLight_; // of the still picture shown as a stream
 	bool stillShown_ = false; // the stream under way is a still picture (as this thread knows it)
 	std::string streamName_;
 
@@ -840,6 +846,7 @@ private:
 	std::atomic<bool> rtxLoaded_{ false };
 	std::atomic<bool> graphicsHeld_{ false };
 	std::optional<KnownGraphics> known_;      // (from an earlier run; read once, at the start)
+	std::atomic<bool> graphicsUnsure_{ false }; // (a library did not start: not a thing to remember)
 	int64_t streamEndedUs_ = 0;               // when the last stream ended, until what it used has been given back (0)
 	int64_t idleDrawnUs_ = 0;                 // when the window was last drawn without a stream, until the driver has given back what that took (0)
 	std::atomic<bool> vsrSdkAvailable_{ false };

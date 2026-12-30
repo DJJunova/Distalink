@@ -466,13 +466,13 @@ LRESULT MainWindow::HandleMessage(UINT message, WPARAM wParam, LPARAM lParam)
 				break;
 			pointer_ = at;
 			if(events_.onPointer)
-				events_.onPointer();
+				events_.onPointer(false);
 			break;
 		}
 		case WM_LBUTTONDOWN:
 		case WM_RBUTTONDOWN:
 			if(events_.onPointer)
-				events_.onPointer();
+				events_.onPointer(message == WM_LBUTTONDOWN);
 			break;
 		case WM_SETCURSOR:
 			if(pointerHidden_ && LOWORD(lParam) == HTCLIENT)

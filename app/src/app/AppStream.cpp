@@ -550,8 +550,8 @@ void App::OnStreamChanged()
 		UpdateWindowCorners();
 	wasStreamActive_ = active;
 	wasStreaming_ = streaming;
-	if(!streaming)
-		pageWanted_ = true; // (what comes next is the page's to say)
+	if(!streaming || (stream_ && stream_->Snapshot().keyboardOpen))
+		pageWanted_ = true; // (what comes next is the page's to say, and so is a text the console asks for)
 	UpdatePage();
 
 	UpdateInputRouting();
@@ -645,7 +645,9 @@ void App::UpdatePage()
 	if(hide == pageHidden_ || !web_.Ready())
 		return;
 	pageHidden_ = hide;
-	if(!hide)
+	if(hide)
+		window_.NotePointer(); // (it does not move because the page goes: see OnPointer)
+	else
 		web_.SetMemoryLow(false);
 	web_.SetVisible(!hide);
 	if(hide)
@@ -656,14 +658,14 @@ void App::UpdatePage()
 
 /// The pointer moves over the picture while the page is out of the way: the window's buttons
 /// are the page's, it comes back for them.
-void App::OnPointer()
+void App::OnPointer(bool pressed)
 {
 	window_.HidePointer(false);
 	if(!pageHidden_ || window_.Minimized())
 		return;
 	pageWanted_ = true;
 	UpdatePage();
-	Emit("pointer", nullptr);
+	Emit("pointer", { { "pressed", pressed } });
 }
 
 void App::SetMouseCaptured(bool captured)

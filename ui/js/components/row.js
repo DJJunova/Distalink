@@ -274,10 +274,10 @@ function sameValue(a, b) {
 
 // ------------------------------------------------------------------ the control of a setting
 /**
- * What a setting is changed with. under: too wide to stand beside its name in a narrow panel.
- * room: how much text a row of choices side by side can hold.
+ * What a setting is changed with. under: it takes a width of its own beside the name.
+ * room: how much text a row of choices side by side can hold (letters, three more for each choice).
  */
-function controlOf({ item, value, onChange, system, getValue, disabled, id, labelId, number, room = 40 }) {
+function controlOf({ item, value, onChange, system, getValue, disabled, id, labelId, number, room = 30 }) {
   if (item.type === 'bool') return { control: html`<${Switch} id=${id} checked=${value === true} disabled=${disabled} onChange=${onChange} labelledBy=${labelId} />` };
   if (item.type === 'enum') {
     const options = choices(item, value, system, getValue);
@@ -377,7 +377,7 @@ export function SettingRow({ item, value, onChange, onReset, system, getValue, f
   const state = itemState(item, system, getValue);
   const disabled = !state.editable;
   const { control, under, whole, note } = controlOf({
-    item, value, onChange, system, getValue, disabled, id, labelId, room: roomy ? 64 : 40,
+    item, value, onChange, system, getValue, disabled, id, labelId, room: roomy ? 52 : 30,
     number: ({ slider, shown, text, commit }) => html`${slider}${item.entry
       ? html`<${NumberEntry} item=${item} shown=${shown} disabled=${disabled} labelledBy=${labelId} onCommit=${commit} />`
       : html`<output class="r-value" for=${id}>${text}</output>`}`,

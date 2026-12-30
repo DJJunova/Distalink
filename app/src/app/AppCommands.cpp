@@ -277,6 +277,7 @@ void App::CmdAppReady(int64_t id, const json &)
 	uiReady_ = true;
 	overlayInteractive_ = false;
 	pageWanted_ = true;
+	StopPreview(); // (the settings of the picture were open on the page before, not on this one)
 	UpdatePage();
 	// A page loaded again (its process restarted) left nothing switched on: the
 	// controllers' test mode belonged to the page before.
@@ -475,7 +476,8 @@ void App::CmdSettingsReset(int64_t id, const json &args)
 		return;
 	}
 	// Options that act when they change, not when they are read: their values before.
-	static const char *const kActOnChange[] = { "system.launchAtLogin", "net.discovery", "capture.folder", "display.keepAwake", "mouse.mode" };
+	static const char *const kActOnChange[] = { "system.launchAtLogin", "net.discovery", "capture.folder", "display.keepAwake", "mouse.mode",
+		"scene.background", "scene.keep", "system.streamerMode" };
 	std::vector<json> before;
 	if(key.empty())
 	{
@@ -676,7 +678,16 @@ void App::CmdCapturesList(int64_t id, const json &)
 	}
 	Reply(id, list);
 	// (their small pictures: those of captures that went away go too)
-	sceneWorker_.Post([folder = scenes_.Captures(), names = std::move(names)] { Scenes::SweepCaptures(folder, names); });
+	CaptureWorker().Post([folder = scenes_.Captures(), names = std::move(names)] { Scenes::SweepCaptures(folder, names); });
+}
+
+/// Reading captures again can take a while: apart from the pictures behind the interface, which
+/// must not wait for it, and given up when the application closes.
+Worker &App::CaptureWorker()
+{
+	if(!captureWorker_)
+		captureWorker_ = std::make_unique<Worker>(L"Distalink captures", true);
+	return *captureWorker_;
 }
 
 /// The small picture of a capture, made the first time it is asked for: a capture is a file of
@@ -699,7 +710,7 @@ void App::CmdCapturesSmall(int64_t id, const json &args)
 		Reply(id, answer);
 		return;
 	}
-	sceneWorker_.Post([this, id, file, kept, answer] {
+	CaptureWorker().Post([this, id, file, kept, answer] {
 		const bool made = Scenes::WriteCapture(file, kept);
 		MainThread::Post([this, id, made, answer] {
 			if(shuttingDown_)

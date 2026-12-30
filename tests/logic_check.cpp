@@ -3266,6 +3266,7 @@ void CheckReflexWatch()
 
 using psr::LightOf;
 using psr::LoadPicture;
+using psr::MenuPresses;
 using psr::LookAt;
 using psr::PictureLight;
 using psr::Reduced;
@@ -3292,6 +3293,21 @@ void CheckBackdrop()
 	std::fill(half.pixels.begin() + static_cast<std::ptrdiff_t>(half.pixels.size() / 2), half.pixels.end(), static_cast<uint8_t>(180));
 	Check(LookAt(half).Worth(), "a picture that shows something refused");
 	Check(!LookAt(StillPicture{}).Worth(), "a picture without pixels kept");
+
+	// The button that calls the console's menu also leaves it: whichever a press was, the picture
+	// a stream leaves is the game's.
+	{
+		constexpr int64_t s = 1000000;
+		MenuPresses menu;
+		Check(!menu.Shown(5 * s), "a menu nobody called");
+		Check(menu.Pressed(10 * s), "the game not kept when its menu is called");
+		Check(menu.Shown(20 * s) && !menu.Shown(75 * s), "the menu taken for gone too soon, or for good");
+		Check(!menu.Pressed(40 * s), "the console's menu kept as the game, when it is left");
+		Check(menu.Shown(95 * s) && !menu.Shown(105 * s), "a second press not counted from its own time");
+		Check(!menu.Pressed(180 * s) && menu.Pressed(191 * s), "a picture of the game kept for ever, or not long enough");
+		menu.Clear();
+		Check(!menu.Shown(192 * s) && menu.Pressed(192 * s), "a stream that starts from the one before");
+	}
 
 	const PictureLight light = LightOf(half);
 	Check(light.top < 2.0f && light.bottom > 178.0f, "the light of the top or of the bottom misread");

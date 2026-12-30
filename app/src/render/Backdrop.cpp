@@ -74,4 +74,20 @@ float ShadeFor(float light, float after)
 	return std::clamp(1.0f - (1.0f - all) / std::max(0.05f, 1.0f - after), 0.0f, 0.85f);
 }
 
+bool MenuPresses::Pressed(int64_t nowUs)
+{
+	constexpr int64_t kStandsUs = 180 * 1000000ll; // (longer ago, the game has moved on)
+	pressedUs_ = nowUs;
+	if(keptUs_ != 0 && nowUs - keptUs_ < kStandsUs)
+		return false;
+	keptUs_ = nowUs;
+	return true;
+}
+
+bool MenuPresses::Shown(int64_t nowUs) const
+{
+	constexpr int64_t kStaysUs = 60 * 1000000ll;
+	return keptUs_ != 0 && nowUs - pressedUs_ < kStaysUs;
+}
+
 } // namespace psr

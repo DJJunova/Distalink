@@ -15,6 +15,9 @@ namespace psr {
 namespace {
 
 constexpr float kGravity = 9.80665f;
+/// A trigger (0-255) is pulled past the first, and let go of under the second.
+constexpr uint8_t kTriggerPulled = 128;
+constexpr uint8_t kTriggerLeft = 64;
 constexpr int kHapticPacketsPerRumble = 3;
 constexpr int kHapticRumbleMinStrength = 100;
 constexpr float kPs5TouchpadWidth = 1919.0f;
@@ -1474,6 +1477,20 @@ constexpr float kNavStickOff = 0.40f;
 
 } // namespace
 
+/// The game takes the controllers back: what is still held was pressed for the interface, and
+/// stays out of the game until it is released.
+void InputHub::WithholdHeld()
+{
+	navOn_ = false;
+	for(Pad *pad : pads_)
+	{
+		pad->withheld = pad->physical;
+		// (pulled for good, that is: a finger rests on a trigger, or it does not quite come back)
+		pad->withheldL2 = pad->l2 > kTriggerPulled;
+		pad->withheldR2 = pad->r2 > kTriggerPulled;
+	}
+}
+
 /// The controllers in the interface: each thing they ask of it, once when the button is
 /// pressed, then again while it is held for those that repeat.
 void InputHub::TickNav(int64_t now)
@@ -1501,8 +1518,8 @@ void InputHub::TickNav(int64_t now)
 		held |= down(byLabel ? SDL_GAMEPAD_BUTTON_WEST : SDL_GAMEPAD_BUTTON_NORTH) ? kNavMore : 0u;
 		held |= down(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) ? kNavPrevious : 0u;
 		held |= down(SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) ? kNavNext : 0u;
-		held |= pad->l2 > 128 ? kNavPageUp : 0u;
-		held |= pad->r2 > 128 ? kNavPageDown : 0u;
+		held |= pad->l2 > kTriggerPulled ? kNavPageUp : 0u;
+		held |= pad->r2 > kTriggerPulled ? kNavPageDown : 0u;
 		held |= down(SDL_GAMEPAD_BUTTON_START) ? kNavMenu : 0u;
 		// The left stick: the direction it is pushed in most.
 		const float x = static_cast<float>(pad->axis[0]) / 32767.0f, y = static_cast<float>(pad->axis[1]) / 32767.0f;
@@ -1521,14 +1538,7 @@ void InputHub::TickNav(int64_t now)
 	{
 		if(navOn_)
 		{
-			// (the game takes the controllers back: what is still held was pressed for the interface)
-			navOn_ = false;
-			for(Pad *pad : pads_)
-			{
-				pad->withheld = pad->physical;
-				pad->withheldL2 = pad->l2 > 20;
-				pad->withheldR2 = pad->r2 > 20;
-			}
+			WithholdHeld();
 			dirty_ = true;
 		}
 		navHeld_ = held;
@@ -1702,6 +1712,9 @@ void InputHub::Publish()
 	}
 	if(!sink)
 		return;
+	// (this can come before the turn that sees the interface let go of them: see TickNav)
+	if(controllersEnabled && navOn_)
+		WithholdHeld();
 
 	const float touchWidth = ps5 ? kPs5TouchpadWidth : kPs4TouchpadWidth;
 	const float touchHeight = ps5 ? kPs5TouchpadHeight : kPs4TouchpadHeight;
@@ -2156,11 +2169,11 @@ void InputHub::ThreadMain()
 								break;
 							case SDL_GAMEPAD_AXIS_LEFT_TRIGGER:
 								pad->l2 = static_cast<uint8_t>(std::clamp(event.gaxis.value >> 7, 0, 255));
-								pad->withheldL2 = pad->withheldL2 && pad->l2 > 20;
+								pad->withheldL2 = pad->withheldL2 && pad->l2 > kTriggerLeft;
 								break;
 							case SDL_GAMEPAD_AXIS_RIGHT_TRIGGER:
 								pad->r2 = static_cast<uint8_t>(std::clamp(event.gaxis.value >> 7, 0, 255));
-								pad->withheldR2 = pad->withheldR2 && pad->r2 > 20;
+								pad->withheldR2 = pad->withheldR2 && pad->r2 > kTriggerLeft;
 								break;
 							default:
 								break;

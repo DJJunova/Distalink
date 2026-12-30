@@ -245,6 +245,7 @@ private:
 	void TickDpadChord(int64_t now);
 	void TickMenuChord();
 	void TickNav(int64_t now);
+	void WithholdHeld();
 	uint32_t MappedButtons(const Pad &pad) const;
 	uint32_t EffectiveButtons(const Pad &pad) const;
 	void RecomputeKeyStateLocked();

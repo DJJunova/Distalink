@@ -65,6 +65,15 @@ struct Capture
 		}
 	}
 
+	/// All that came so far.
+	std::vector<psr_controller_state> All()
+	{
+		std::lock_guard lock(mutex);
+		std::vector<psr_controller_state> all(states.begin(), states.end());
+		states.clear();
+		return all;
+	}
+
 	/// The next state that fits, leaving out the ones before it.
 	psr_controller_state NextWhere(const std::function<bool(const psr_controller_state &)> &fits, const char *message)
 	{
@@ -375,16 +384,39 @@ void CheckInput()
 		std::this_thread::sleep_for(80ms);
 		SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFTX, 0);
 		std::this_thread::sleep_for(80ms);
-		only("right", "One push of the stick is not one step");
+		// (on a computer that is very busy the push can last long enough to repeat)
+		auto steps = take();
+		std::erase_if(steps, [](const auto &one) { return one.second; });
+		Check(steps.size() == 1 && steps[0].first == "right", "One push of the stick is not one step");
 		// (the button that closes the menu is not played by the game)
 		SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_EAST, true);
 		std::this_thread::sleep_for(60ms);
 		only("back", "The button that goes back was not told");
+		// (a finger rests on a trigger meanwhile, and the other one is pulled; both are R2 here)
+		const auto pull = [joystick](SDL_GamepadAxis trigger, int amount) { SDL_SetJoystickVirtualAxis(joystick, trigger, static_cast<Sint16>(amount * 257 - 32768)); };
+		pull(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 25);
+		pull(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 255);
+		std::this_thread::sleep_for(60ms);
+		take();
 		capture.Settle();
-		hub.SetNavEnabled(false);
+		// (in the application's order: for a moment both are allowed, and a state can go out then)
 		hub.SetGameInputEnabled(true, false);
-		std::this_thread::sleep_for(120ms);
+		std::this_thread::sleep_for(60ms);
+		hub.SetNavEnabled(false);
+		std::this_thread::sleep_for(60ms);
+		for(const psr_controller_state &state : capture.All())
+			Check(state.buttons == 0 && state.l2 == 0 && state.r2 < 40, "The button that closed the menu reached the game");
+		pull(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 255);
+		capture.NextWhere([](const psr_controller_state &s) { return s.r2 > 200; }, "A trigger that was only touched stays dead in the game");
+		pull(SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 0);
+		pull(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 0);
+		std::this_thread::sleep_for(60ms);
 		capture.Settle(); // (nothing but the state at rest)
+		pull(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 255);
+		capture.NextWhere([](const psr_controller_state &s) { return s.r2 > 200; }, "The game does not get the trigger back");
+		pull(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, 0);
+		std::this_thread::sleep_for(60ms);
+		capture.Settle();
 		SDL_SetJoystickVirtualButton(joystick, SDL_GAMEPAD_BUTTON_EAST, false);
 		std::this_thread::sleep_for(60ms);
 		capture.Settle();

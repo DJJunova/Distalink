@@ -21,6 +21,22 @@ import { Hints } from '../components/top.js';
 
 // file -> the address of its small picture, or null when it has none: asked for once, as it comes into view.
 const small = new Map();
+// Two at a time, the last to come into view first; those that left it before their turn are not asked for.
+const queue = [];
+let asked = 0;
+function next() {
+  while (asked < 2 && queue.length) {
+    const { file, wants, done } = queue.pop();
+    if (!wants()) continue;
+    asked += 1;
+    call('captures.small', { file }).then((r) => (r && r.url) || null, () => null).then((url) => {
+      asked -= 1;
+      small.set(file, url);
+      done(url);
+      next();
+    });
+  }
+}
 let watcher = null;
 const wanted = new WeakMap();
 function watch(el, fn) {
@@ -47,10 +63,8 @@ function Shot({ capture, onOpen }) {
     if (src !== undefined || video || !ref.current) return undefined;
     let alive = true;
     const stop = watch(ref.current, () => {
-      call('captures.small', { file: capture.file }).then((r) => (r && r.url) || null, () => null).then((url) => {
-        small.set(capture.file, url);
-        if (alive) setSrc(url);
-      });
+      queue.push({ file: capture.file, wants: () => alive, done: (url) => alive && setSrc(url) });
+      next();
     });
     return () => {
       alive = false;

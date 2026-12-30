@@ -194,7 +194,7 @@ bool App::Init(int showCommand)
 	events.onCloseRequest = [this] { OnCloseRequest(); };
 	events.onActivate = [this](bool active) { OnActivate(active); };
 	events.onRawInput = [this](HRAWINPUT input) { OnRawInput(input); };
-	events.onPointer = [this] { OnPointer(); };
+	events.onPointer = [this](bool pressed) { OnPointer(pressed); };
 	events.onPower = [this](bool suspending) { OnPower(suspending); };
 	events.onDisplayChange = [this] { OnDisplayChange(); };
 	events.onFullscreenChange = [this](bool fullscreen) { OnFullscreenChange(fullscreen); };
@@ -658,6 +658,11 @@ void App::Shutdown()
 	releaseNotes_.Stop();
 	if(window_.Handle())
 		KillTimer(window_.Handle(), kTickTimer);
+	// (closed on a game: its last picture goes straight to the disk, nothing here hears of it any more)
+	renderer_.SetLastPicture(!settings_.GetBool("scene.keep") ? Renderer::LastPicture{} : [this, folder = scenes_.Folder()](const std::string &of, std::shared_ptr<StillPicture> picture) {
+		if(picture && !of.empty())
+			sceneWorker_.Post([of, folder, picture = std::move(picture)] { Scenes::Write(folder, of, *picture); });
+	});
 	// Nothing queued by other threads may run from here on.
 	MainThread::Shutdown();
 	Log::SetSink(nullptr);
@@ -680,7 +685,7 @@ void App::Shutdown()
 	CancelRegistration();
 	ioWorker_.Stop();
 	diagWorker_.Stop();
-	sceneWorker_.Stop(); // (a picture on its way to the disk gets there)
+	captureWorker_.reset();
 	preview_.Stop();
 
 	window_.ClearNotification();
@@ -695,6 +700,7 @@ void App::Shutdown()
 	audio_.Close();
 	input_.Stop();
 	renderer_.Stop();
+	sceneWorker_.Stop(); // (a picture on its way to the disk gets there)
 	web_.Destroy();
 	// Settings forced from the command line are for that run only.
 	if(options_.overrides.empty())
@@ -1232,7 +1238,14 @@ void App::OnGraphicsLost()
 	if(shuttingDown_)
 		return;
 
-	if(!device_.Create(settings_.GetString("system.gpu")) || !renderer_.Start(window_.Handle(), &device_, (Paths::LocalDir() / L"rtx").wstring()))
+	const bool created = device_.Create(settings_.GetString("system.gpu"));
+	if(created)
+	{
+		// (another driver may be in place by now, which does more or less than the one before)
+		renderer_.ForgetKnownGraphics();
+		ReadKnownGraphics();
+	}
+	if(!created || !renderer_.Start(window_.Handle(), &device_, (Paths::LocalDir() / L"rtx").wstring()))
 	{
 		Fatal(Widen(Tr("L'affichage n'a pas pu redémarrer après la réinitialisation de la carte graphique.",
 				"The display could not restart after the graphics card was reset.")));

@@ -35,6 +35,8 @@ public:
 
 	/// Writes the picture of a console and its small one. Any thread.
 	static bool Write(const std::filesystem::path &folder, const std::string &consoleId, const StillPicture &picture);
+	/// What is on the disk for this console, whatever was noted (a write that failed).
+	void Reread(const std::string &consoleId);
 	void Noted(const std::string &consoleId, int64_t atMs) { kept_[Name(consoleId, false)] = atMs; }
 	void OwnNoted(int64_t atMs) { ownAt_ = atMs; }
 
