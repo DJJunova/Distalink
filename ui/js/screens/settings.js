@@ -129,7 +129,7 @@ function ImageMain({ focus }) {
   useEffect(() => {
     if (pending) run('system.probeGraphics');
   }, [pending]);
-  return html`<${SettingBlock} name="image.upscaler" focus=${focus} text=${text} info=${dlss5Info({ chosen: chosen === 'dlss5', app, text })} end=${measured.failed ? null : measured.ms === null ? t('image.measuring') : t('image.cost', { ms: fmtNumber(measured.ms, 1) })} />
+  return html`<${SettingBlock} name="image.upscaler" focus=${focus} text=${text} info=${dlss5Info({ chosen: chosen === 'dlss5', able: system.gpu.dlss5 === true, app })} end=${measured.failed ? null : measured.ms === null ? t('image.measuring') : t('image.cost', { ms: fmtNumber(measured.ms, 1) })} />
     ${lacking(system.gpu).map(
       (part) => html`<p class="g-text" key=${part.state}>${t(`image.parts.${part.state}.text`, { list: part.list })}
         ${' '}<button type="button" class="link" onClick=${() => run('app.openExternal', { url: RELEASES_URL })}>${t('image.parts.download')}</button></p>`,

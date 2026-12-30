@@ -76,7 +76,8 @@ function buildEntries(state) {
       }
     }
   }
-  for (const { id, at, words = [] } of OWN_PLACES) {
+  for (const { id, at, words = [], when } of OWN_PLACES) {
+    if (when && !when(state.app)) continue;
     const target = href('settings', ...at, { focus: id });
     add('settings', { id: `o-${id}`, icon: 'settings', label: t(id), sub: placeAt(target), keywords: words.map((w) => t(w)).join(' '), run: go(target) });
   }

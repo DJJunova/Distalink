@@ -112,7 +112,8 @@ if (-not $NoStage) {
     $nvidiaBuild = Join-Path $buildDir 'nvidia'
     if (-not $NoNvidia -and (Test-Path (Join-Path $nvidiaBuild 'distalink_nvidia.dll'))) {
         New-Item -ItemType Directory -Force $nvidiaDist | Out-Null
-        Get-ChildItem $nvidiaBuild -File | Where-Object { $_.Name -eq 'distalink_nvidia.dll' -or $_.Name -like 'nvngx_*.dll' } |
+        # (the library of DLSS 5 is only NVIDIA's to give: never in what is handed on, wherever it came from)
+        Get-ChildItem $nvidiaBuild -File | Where-Object { $_.Name -eq 'distalink_nvidia.dll' -or $_.Name -like 'nvngx_*.dll' } | Where-Object { $_.Name -notlike 'nvngx_dlssnr*' } |
             ForEach-Object {
                 if ($_.Name -like 'nvngx_*.dll') { Assert-Signed $_.FullName 'NVIDIA' }
                 Copy-Item $_.FullName $nvidiaDist -Force

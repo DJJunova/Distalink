@@ -63,20 +63,19 @@ async function pickDlss5() {
   if (path) await run('dlss5.add', { path });
 }
 
-async function removeDlss5(size) {
+/** The library of DLSS 5 on this PC, where there is one: what it takes, in MB. */
+export const dlss5Size = (app) => (app && app.dlss5 && app.dlss5.version ? megabytes(app.dlss5.diskBytes) : null);
+
+export async function removeDlss5(size) {
   const ok = await confirmDialog({ title: t('dlss5.remove.title'), text: t('dlss5.remove.text', { size }), confirmLabel: t('common.delete') });
   if (ok) await run('dlss5.remove');
 }
 
 /** What is under the choice of the technology when it is DLSS 5. Its library comes by itself:
- *  it is only spoken of as long as it is not there. */
-export function dlss5Info({ chosen, app, text }) {
-  const kit = chosen && app ? app.dlss5 : null;
-  if (!kit) return null;
-  if (kit.version) {
-    const size = megabytes(kit.diskBytes);
-    return { text, tone: 'info', actions: [{ label: t('dlss5.remove', { size }), run: () => removeDlss5(size) }] };
-  }
+ *  it is only spoken of as long as it is not there. able: this graphics card can run it. */
+export function dlss5Info({ chosen, able, app }) {
+  const kit = chosen && able && app ? app.dlss5 : null;
+  if (!kit || kit.version) return null;
   const total = megabytes(kit.totalBytes);
   if (kit.state === 'error') {
     return {

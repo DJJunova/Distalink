@@ -12,6 +12,7 @@ import { href } from '../lib/router.js';
 import { useStoreValue } from '../lib/mini-store.js';
 import { notesStore, loadReleaseNotes, compareVersions, RELEASES_URL } from '../lib/release-notes.js';
 import { sectionOf } from '../lib/settings-map.js';
+import { dlss5Size, removeDlss5 } from '../lib/smoothness.js';
 import { Button, Badge, Notice, EmptyState, Progress, Spinner } from '../components/ui.js';
 import { Icon } from '../components/icon.js';
 import { LogoGlyph } from '../components/logo.js';
@@ -263,8 +264,12 @@ function WatchWhat() {
 // What the graphics card can do, by the name it has there when it has one.
 const DOES = [['vsrSdk'], ['vsrDriver'], ['rtxHdr'], ['dlss'], ['dlss5'], ['fsr', 'fsrName'], ['xess', 'xessName'], ['vfg'], ['reflex'], ['hevc'], ['hevc10']];
 
-function ThisPc() {
-  const { gpu, display } = useApp((s) => s.system);
+function ThisPc({ focus }) {
+  const [{ gpu, display }, app] = useApp((s) => [s.system, s.app]);
+  const file = useRef(null);
+  const found = focus === 'dlss5.file';
+  useFound(file, found);
+  const size = dlss5Size(app);
   const pending = gpu.rtxPending || gpu.upscalersPending;
   useEffect(() => {
     if (pending) run('system.probeGraphics');
@@ -274,6 +279,7 @@ function ThisPc() {
   return html`<section class="g"><h2 class="g-head">${t('pc.title')}</h2><div class="rows">
     ${line('frames', gpu.name, pending ? t('settings.graphicsDetecting') : t('pc.gpu.does', { list }))}
     ${line('monitor', t('pc.display', { w: display.width, h: display.height, hz: fmtNumber(display.refreshHz) }), t('pc.display.more', { scale: Math.round(display.scale * 100), bits: display.bits, hdr: display.hdr ? t('pc.display.hdr') : '' }))}
+    ${size ? html`<div class=${cx('r', found && 'r--found')} ref=${file}><span class="r-icon"><${Icon} name="download" size=${24} /></span><div class="r-text"><span class="r-name">${t('dlss5.file')}</span><span class="r-help">${t('dlss5.file.help', { size })}</span></div><div class="r-ctl"><${Button} size="sm" icon="trash" onClick=${() => removeDlss5(size)}>${t('common.delete')}<//></div></div>` : null}
   </div></section>`;
 }
 
@@ -292,7 +298,7 @@ export function Application({ page, focus }) {
   if (page) {
     const Own = OWN[page.id];
     return html`<${Sheet} id=${`app/${page.id}`} title=${t(`set.app.${page.id}`)} back=${href('settings', 'app')} end=${page.id === 'notes' ? html`<${Button} size="sm" iconEnd="external" onClick=${open(RELEASES_URL)}>${t('notes.onGithub')}<//>` : null}>
-      ${page.id === 'watch' ? html`<${WatchWhat} />` : page.id === 'journal' ? html`<${ThisPc} />` : null}
+      ${page.id === 'watch' ? html`<${WatchWhat} />` : page.id === 'journal' ? html`<${ThisPc} focus=${focus} />` : null}
       ${Own ? html`<${Own} />` : html`<${PageRows} section="app" page=${page} focus=${focus} />`}
       ${page.id === 'journal' ? html`<${LogViewer} />` : null}
     <//>`;

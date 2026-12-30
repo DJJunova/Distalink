@@ -94,13 +94,14 @@ export function settingHref(key) {
 }
 
 /** What is set in the pages besides the settings of the schema: its name (a text), where it is,
- *  and other texts it is looked for by. */
+ *  other texts it is looked for by, and when it is there at all (of the application's state). */
 export const OWN_PLACES = [
   ...['accent', 'tone', 'veil', 'font', 'scale', 'round', 'motion'].map((id) => ({ id: `look.${id}`, at: ['look'] })),
   { id: 'look.exchange', at: ['look'], words: ['look.export', 'look.import', 'look.reset'] },
   ...['hudStyle', 'hudOpacity', 'hudScale'].map((id) => ({ id: `look.${id}`, at: ['look', 'hud'] })),
   { id: 'account.title', at: ['connection'], words: ['account.link', 'account.unlink', 'psn.login', 'xbox.login'] },
   { id: 'settings.resetAll.title', at: ['app'], words: ['settings.resetAll.button'] },
+  { id: 'dlss5.file', at: ['app', 'journal'], words: ['common.delete'], when: (app) => !!(app.dlss5 && app.dlss5.version) },
 ];
 
 /** The addresses earlier versions used, and what they were for. */

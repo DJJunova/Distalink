@@ -87,13 +87,15 @@ int64_t SizeOf(const std::filesystem::path &file)
 
 /// Its compressed bytes, added to those that are there.
 PackageAnswer Receive(const std::string &package, const PackagePart &part, const std::filesystem::path &file, const std::atomic<bool> &cancel,
-		const std::function<void(int64_t)> &progress)
+		const std::function<void(int64_t)> &progress, const std::function<bool()> &mayAsk)
 {
 	const std::string name = Narrow(part.file);
 	int64_t have = SizeOf(file), toldMs = 0;
 	progress(have);
 	for(int idle = 0; have < part.packed;)
 	{
+		if(mayAsk && !mayAsk())
+			return Failed("later", "not on this connection");
 		const int64_t before = have;
 		std::ofstream out(file, std::ios::binary | std::ios::app);
 		HttpsRequest request;
@@ -200,7 +202,7 @@ std::wstring UnfinishedName(const PackagePart &part)
 }
 
 PackageAnswer FetchPackagePart(const std::string &package, const PackagePart &part, const std::filesystem::path &folder, const std::atomic<bool> &cancel,
-		const std::function<void(int64_t)> &progress)
+		const std::function<void(int64_t)> &progress, const std::function<bool()> &mayAsk)
 {
 	std::error_code ec;
 	std::filesystem::create_directories(folder, ec);
@@ -221,7 +223,7 @@ PackageAnswer FetchPackagePart(const std::string &package, const PackagePart &pa
 		const auto space = std::filesystem::space(folder, ec);
 		if(!ec && static_cast<int64_t>(space.available) < part.packed - before + part.size + kSpareBytes)
 			return Failed("disk", std::format("not enough room for {}", Narrow(part.file)));
-		PackageAnswer answer = Receive(package, part, received, cancel, progress);
+		PackageAnswer answer = Receive(package, part, received, cancel, progress, mayAsk);
 		if(!answer.ok)
 			return answer;
 		answer = Unpack(part, received, folder / part.file, cancel);

@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <format>
 #include <fstream>
+#include <functional>
 #include <mutex>
 #include <random>
 #include <stdexcept>
@@ -168,7 +169,7 @@ void CheckPackage(const std::filesystem::path &folder)
 	const std::filesystem::path unfinished = folder / UnfinishedName(part);
 	std::atomic<bool> cancel{ false };
 	int64_t told = 0, stopAt = INT64_MAX;
-	const auto fetch = [&](Server::Way way) {
+	const auto fetch = [&](Server::Way way, const std::function<bool()> &mayAsk = {}) {
 		server.way = way;
 		server.Asked();
 		cancel = false;
@@ -176,7 +177,7 @@ void CheckPackage(const std::filesystem::path &folder)
 			told = received;
 			if(received >= stopAt)
 				cancel = true;
-		});
+		}, mayAsk);
 	};
 	const auto alone = [&] {
 		size_t others = 0;
@@ -210,6 +211,13 @@ void CheckPackage(const std::filesystem::path &folder)
 	answer = fetch(Server::Way::Right);
 	Check(answer.ok && Read(folder / part.file) == file && alone() && server.Asked() == std::vector<int64_t>{ 777 + static_cast<int64_t>(kept) }, "called off, then begun again from nothing");
 	std::printf("  cut every 300 KB, called off and gone on with\n");
+
+	// (the connection is looked at before each request: here it changes after the second)
+	forget();
+	int looks = 0;
+	answer = fetch(Server::Way::Cut, [&] { return ++looks <= 2; });
+	Check(!answer.ok && answer.error == "later" && server.Asked().size() == 2 && std::filesystem::file_size(unfinished) == 600000, "goes on where it may not: " + answer.error);
+	Check(fetch(Server::Way::Right, [] { return true; }).ok && server.Asked() == std::vector<int64_t>{ 777 + 600000 } && Read(folder / part.file) == file, "does not go on once it may");
 
 	// (as GitHub does: another server gives it, and has to be asked for that part as well)
 	forget();

@@ -11,6 +11,7 @@
 #include <objbase.h>
 #include <wil/com.h>
 
+#include <chrono>
 #include <format>
 #include <fstream>
 #include <mutex>
@@ -28,6 +29,7 @@ constexpr const wchar_t *kFolderName = L"nvidia-dlss5";
 constexpr const wchar_t *kFileName = L"nvngx_dlssnr.dll";
 constexpr const wchar_t *kRemoved = L"removed";
 constexpr const wchar_t *kDeclined = L"declined"; // (the user deleted it)
+constexpr const wchar_t *kRefused = L"refused";   // (says what came from NVIDIA's server and was not it)
 constexpr const wchar_t *kChosen = L"chosen";     // (says which version was last given)
 
 /// NVIDIA's own package: a release of RTX Remix (a published one does not change), and where the
@@ -43,6 +45,8 @@ constexpr int64_t kSettleMs = 30 * 1000;
 /// After a failure: when the user waits for it, and when not.
 constexpr int64_t kAgainMs = 60 * 1000;
 constexpr int64_t kLaterMs = 60LL * 60 * 1000;
+/// What a download that was cut short has brought is kept this long.
+constexpr auto kKept = std::chrono::hours(24 * 7);
 
 struct Source
 {
@@ -84,6 +88,9 @@ int64_t Wait(int64_t ms)
 	return Dlss5Kit::Tested() ? ms / 15 : ms;
 }
 
+/// What the disk must have left for the library to come without having been asked for.
+constexpr uintmax_t kRoomBytes = 5ULL * 1000 * 1000 * 1000;
+
 /// The connection is paid for by the amount, or has a limit: nothing is fetched there that was
 /// not asked for.
 bool ConnectionCounted()
@@ -116,6 +123,13 @@ void Dlss5Kit::Init(std::function<void()> changed)
 	if(!std::filesystem::exists(place, ec))
 		return;
 	declined_ = std::filesystem::exists(place / kDeclined, ec);
+	{
+		// (another version of this program expects another file)
+		std::string what;
+		std::ifstream file(place / kRefused);
+		std::getline(file, what);
+		refused_ = !what.empty() && what == Narrow(UnfinishedName(Library()));
+	}
 	// Deleted while the program was still running it: it is done now.
 	if(std::filesystem::exists(place / kRemoved, ec))
 	{
@@ -159,9 +173,13 @@ void Dlss5Kit::Init(std::function<void()> changed)
 	}
 	std::vector<std::filesystem::path> others;
 	const std::filesystem::path next = place / Widen(Dlss5VersionText(kVersion));
+	const std::filesystem::path begun = next / UnfinishedName(Library());
+	const auto written = std::filesystem::last_write_time(begun, ec);
+	const bool goesOn = !ec && !There() && std::filesystem::file_time_type::clock::now() - written < kKept;
+	ec.clear();
 	const auto keep = [&](const std::filesystem::path &path) {
 		const std::wstring name = path.filename().wstring();
-		return path == folder_ || name == kChosen || name == kDeclined || (path == next && std::filesystem::exists(next / UnfinishedName(Library()), ec));
+		return path == folder_ || name == kChosen || name == kDeclined || (refused_ && name == kRefused) || (goesOn && path == next);
 	};
 	for(std::filesystem::directory_iterator it(place, ec), end; !ec && it != end; it.increment(ec))
 	{
@@ -172,8 +190,7 @@ void Dlss5Kit::Init(std::function<void()> changed)
 		{
 			for(std::filesystem::directory_iterator in(it->path(), ignored), last; !ignored && in != last; in.increment(ignored))
 			{
-				const std::wstring name = in->path().filename().wstring();
-				if(name != kFileName && !(name == UnfinishedName(Library()) && !There()))
+				if(in->path().filename() != kFileName && !(goesOn && in->path() == begun))
 					others.push_back(in->path());
 			}
 		}
@@ -216,7 +233,9 @@ bool Dlss5Kit::Tick(const Moment &now)
 		Changed(); // (how far it is was told to nobody so far)
 	if(dueMs_ == 0)
 		dueMs_ = now.ms + Wait(kSettleMs);
-	if(phase_ == Phase::Fetching && now.playing)
+	// Out of the way of the game. Or the user has moved on: it then goes on only if it may
+	// without having been asked for.
+	if(phase_ == Phase::Fetching && (now.playing || (asked_ && !Needed())))
 	{
 		Interrupt();
 		dueMs_ = now.ms;
@@ -226,45 +245,73 @@ bool Dlss5Kit::Tick(const Moment &now)
 		waiting_ = false;
 		return false;
 	}
-	// (chosen: at once, then again from time to time when it fails. Not chosen: when it is due)
-	const bool wanted = chosen_ ? phase_ != Phase::Error || now.ms >= dueMs_ : now.unasked && !declined_ && now.ms >= dueMs_;
+	if(refused_)
+	{
+		waiting_ = false;
+		if(Needed() && phase_ != Phase::Error)
+		{
+			phase_ = Phase::Error;
+			error_ = "verify";
+			Changed();
+		}
+		return false;
+	}
+	// (needed: at once, then again from time to time when it fails. Otherwise when it is due: an
+	// older version that is there does meanwhile)
+	const bool due = now.ms >= dueMs_;
+	const bool wanted = Needed() ? phase_ != Phase::Error || due : now.unasked && !declined_ && due;
 	if(now.playing)
 	{
-		const bool told = waiting_;
-		waiting_ = chosen_;
+		const bool told = std::exchange(waiting_, Needed());
 		if(waiting_ != told)
 			Changed();
 		return waiting_ && !told;
 	}
 	waiting_ = false;
 	if(wanted)
-		Fetch(!chosen_);
+		Fetch(Needed());
 	return false;
 }
 
 void Dlss5Kit::Retry()
 {
-	if(phase_ == Phase::Fetching || phase_ == Phase::Adding || There())
+	if(phase_ == Phase::Adding || There())
 		return;
 	// (Tick does the rest: after the game, should there be one)
-	phase_ = folder_.empty() ? Phase::Absent : Phase::Ready;
+	if(refused_)
+		Refuse(false);
 	error_.clear();
-	dueMs_ = nowMs_;
+	if(phase_ != Phase::Fetching)
+	{
+		phase_ = folder_.empty() ? Phase::Absent : Phase::Ready;
+		dueMs_ = nowMs_;
+	}
 	Changed();
 }
 
-void Dlss5Kit::Fetch(bool unasked)
+void Dlss5Kit::Refuse(bool refused)
 {
+	refused_ = refused;
+	std::error_code ec;
+	if(refused)
+		std::ofstream(Place() / kRefused, std::ios::trunc) << Narrow(UnfinishedName(Library()));
+	else
+		std::filesystem::remove(Place() / kRefused, ec);
+}
+
+void Dlss5Kit::Fetch(bool asked)
+{
+	// (after a failure, that is what is said until something comes)
 	phase_ = Phase::Fetching;
-	error_.clear();
+	asked_ = asked;
 	received_ = 0;
 	checking_ = false;
 	if(cancel_)
 		cancel_->store(true);
 	cancel_ = std::make_shared<std::atomic<bool>>(false);
-	LogInfo("dlss5", "Fetching the library of DLSS 5 from NVIDIA ({} MB{})", Library().packed / 1000000, unasked ? "" : ", asked for");
+	LogInfo("dlss5", "Fetching the library of DLSS 5 from NVIDIA ({} MB{})", Library().packed / 1000000, asked ? ", asked for" : "");
 	Changed();
-	std::thread([this, unasked, place = Place(), cancel = cancel_] {
+	std::thread([this, asked, place = Place(), cancel = cancel_] {
 		SetThreadDescription(GetCurrentThread(), L"Distalink DLSS 5 download");
 		SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 		// (one that was called off may still be at the end of its last read)
@@ -272,24 +319,32 @@ void Dlss5Kit::Fetch(bool unasked)
 		std::lock_guard lock(*turn);
 		const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 		PackageAnswer answer;
+		std::error_code ec;
+		const auto space = std::filesystem::space(Paths::LocalDir(), ec);
 		if(cancel->load())
 			answer.error = "cancelled";
-		else if(unasked && ConnectionCounted())
-			answer = { false, "counted", "the connection is paid for by the amount: not without being asked" };
+		else if(!asked && !ec && space.available < kRoomBytes)
+			answer = { false, "later", "the disk has little room left" };
 		else
 		{
-			std::error_code ec;
 			std::filesystem::remove(place / kRemoved, ec);
 			const std::filesystem::path folder = place / Widen(Dlss5VersionText(kVersion));
-			answer = FetchPackagePart(From().package, Library(), folder, *cancel, [this, cancel](int64_t received) {
-				MainThread::Post([this, received, cancel] {
+			int64_t first = -1;
+			const auto progress = [&](int64_t received) {
+				if(first < 0)
+					first = received;
+				MainThread::Post([this, received, comes = received > first, cancel] {
 					if(cancel->load() || phase_ != Phase::Fetching)
 						return;
 					received_ = received;
+					if(comes)
+						error_.clear();
 					if(chosen_)
 						Changed();
 				});
-			});
+			};
+			// (looked at before each request: the PC may have changed its network meanwhile)
+			answer = FetchPackagePart(From().package, Library(), folder, *cancel, progress, [&] { return asked || !ConnectionCounted(); });
 			// (as the file of anybody else: it is what a test put in the place of NVIDIA's that this is for)
 			if(answer.ok && Tested())
 			{
@@ -316,6 +371,7 @@ void Dlss5Kit::Fetch(bool unasked)
 
 void Dlss5Kit::OnFetched(const PackageAnswer &answer)
 {
+	error_.clear();
 	if(answer.ok)
 	{
 		LogInfo("dlss5", "The library of DLSS 5 is there and checked (version {})", Dlss5VersionText(kVersion));
@@ -327,16 +383,22 @@ void Dlss5Kit::OnFetched(const PackageAnswer &answer)
 		checked_ = true;
 		declined_ = false;
 	}
+	else if(answer.error == "later")
+	{
+		LogInfo("dlss5", "The library of DLSS 5 is not fetched without having been asked for: {}", answer.message);
+		phase_ = folder_.empty() ? Phase::Absent : Phase::Ready;
+		dueMs_ = nowMs_ + Wait(kLaterMs);
+	}
 	else
 	{
-		if(answer.error == "counted")
-			LogInfo("dlss5", "The library of DLSS 5 is not fetched: {}", answer.message);
-		else
-			LogWarn("dlss5", "The library of DLSS 5 could not be fetched: {}", answer.message);
+		LogWarn("dlss5", "The library of DLSS 5 could not be fetched: {}", answer.message);
 		// (nobody waits for it: nothing is said, and it is tried again later)
 		phase_ = !folder_.empty() ? Phase::Ready : chosen_ ? Phase::Error : Phase::Absent;
-		error_ = phase_ == Phase::Error ? answer.error : std::string();
-		dueMs_ = nowMs_ + Wait(chosen_ && answer.error == "network" ? kAgainMs : kLaterMs);
+		if(phase_ == Phase::Error)
+			error_ = answer.error;
+		dueMs_ = nowMs_ + Wait(phase_ == Phase::Error && answer.error == "network" ? kAgainMs : kLaterMs);
+		if(answer.error == "verify")
+			Refuse(true);
 	}
 	Changed();
 }
@@ -347,6 +409,7 @@ void Dlss5Kit::Interrupt()
 	if(cancel_)
 		cancel_->store(true);
 	phase_ = folder_.empty() ? Phase::Absent : Phase::Ready;
+	error_.clear();
 	Changed();
 }
 
@@ -425,6 +488,7 @@ void Dlss5Kit::Add(const std::filesystem::path &file)
 				error_ = found.error;
 				// (the one that was there before still is)
 				phase_ = folder_.empty() ? Phase::Error : Phase::Ready;
+				dueMs_ = nowMs_ + Wait(kAgainMs); // (NVIDIA's again, once this has been read)
 			}
 			Changed();
 		});
@@ -470,7 +534,8 @@ std::wstring Dlss5Kit::Folder()
 
 json Dlss5Kit::ToJson() const
 {
-	const char *state = phase_ == Phase::Ready ? "ready" : phase_ == Phase::Fetching ? "downloading" : phase_ == Phase::Adding ? "adding" : phase_ == Phase::Error ? "error" : "absent";
+	const bool failing = phase_ == Phase::Error || (phase_ == Phase::Fetching && !error_.empty()); // (tried again: nothing comes yet)
+	const char *state = failing ? "error" : phase_ == Phase::Ready ? "ready" : phase_ == Phase::Fetching ? "downloading" : phase_ == Phase::Adding ? "adding" : "absent";
 	return { { "state", state }, { "version", folder_.empty() ? json(nullptr) : json(Dlss5VersionText(version_)) }, { "waiting", waiting_ }, { "receivedBytes", received_ },
 		{ "totalBytes", Library().packed }, { "diskBytes", folder_.empty() ? 0 : size_ }, { "error", error_.empty() ? json(nullptr) : json(error_) } };
 }
@@ -495,6 +560,7 @@ void Dlss5Kit::Remove()
 	}
 	// (it does not come back by itself)
 	declined_ = true;
+	refused_ = false;
 	std::filesystem::create_directories(Place(), ec);
 	std::ofstream(Place() / kDeclined) << "declined";
 	Changed();

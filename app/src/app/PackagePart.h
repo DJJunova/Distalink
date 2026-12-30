@@ -23,7 +23,7 @@ struct PackagePart
 struct PackageAnswer
 {
 	bool ok = false;
-	std::string error;   // "network", "disk", "verify", "cancelled"
+	std::string error;   // "network", "disk", "verify", "cancelled", "later" (see mayAsk)
 	std::string message; // for the log
 };
 
@@ -35,9 +35,10 @@ std::wstring UnfinishedName(const PackagePart &part);
 
 /// Has it in that folder: the very file described, or none at all. A download that is cut short
 /// goes on from where it was, at once when the server lets go, the next time when it was called
-/// off. progress: how many of its compressed bytes are there. Blocking (worker threads only);
-/// two calls must not be about the same file at the same time.
+/// off. progress: how many of its compressed bytes are there. mayAsk: before each request; false
+/// leaves it at that. Blocking (worker threads only); two calls must not be about the same file
+/// at the same time.
 PackageAnswer FetchPackagePart(const std::string &package, const PackagePart &part, const std::filesystem::path &folder, const std::atomic<bool> &cancel,
-		const std::function<void(int64_t)> &progress);
+		const std::function<void(int64_t)> &progress, const std::function<bool()> &mayAsk = {});
 
 } // namespace psr

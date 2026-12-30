@@ -19,9 +19,10 @@ namespace psr {
 /// licence of NVIDIA's RTX kits (the one shown before the installation).
 ///
 /// It happens by itself on a PC that can run it, so that DLSS 5 is there like the other
-/// technologies: once, a moment after the start, never while a game is played nor on a
-/// connection that is paid for by the amount. Deleted by the user, it only comes back when they
-/// choose DLSS 5 again. Should NVIDIA's server not answer, a file of the user's does as well.
+/// technologies: once, a moment after the start. Never while a game is played; and on a
+/// connection that is paid for by the amount, on a disk that is nearly full, or once the user
+/// has deleted it, only when they choose DLSS 5. Should NVIDIA's server not answer, a file of
+/// the user's does as well.
 ///
 /// Only NVIDIA's own file is taken: the very one this version was made with when it is fetched;
 /// when it is given, one that carries NVIDIA's signature, intact, says of itself that it is that
@@ -73,11 +74,16 @@ public:
 private:
 	static std::filesystem::path Place();
 	void Changed();
-	void Fetch(bool unasked);
+	/// asked: the user waits for it.
+	void Fetch(bool asked);
 	void Interrupt();
 	void OnFetched(const PackageAnswer &answer);
 	/// The one there, if any, is at least as recent as the one that would be fetched.
 	bool There() const;
+	/// DLSS 5 is chosen, and there is no library for it at all.
+	bool Needed() const { return chosen_ && folder_.empty(); }
+	/// What NVIDIA's server gives there is not the file expected: not again by itself.
+	void Refuse(bool refused);
 
 	std::function<void()> changed_;
 	std::shared_ptr<std::atomic<bool>> cancel_;
@@ -94,8 +100,10 @@ private:
 	int64_t dueMs_ = 0;       // when it may next be fetched by itself (0: not known yet)
 	int64_t chosenAtMs_ = 0;  // since when DLSS 5 is chosen (0: it is not)
 	bool chosen_ = false;     // ... for long enough to be meant
+	bool asked_ = false;      // what is being fetched was asked for
 	bool waiting_ = false;    // for the end of the game, and the user knows
 	bool declined_ = false;   // the user deleted it
+	bool refused_ = false;    // see Refuse
 };
 
 } // namespace psr
