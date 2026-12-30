@@ -370,7 +370,7 @@ void Renderer::LeavePicture(bool still)
 		device_->Context()->ClearRenderTargetView(before.view.get(), black);
 		ShaderParams last = windowPass_.params;
 		last.adjust[2] = outputHdr_ ? 1.0f : 0.0f;
-		DrawFinal(*shown, windowPass_.compare ? rgb_.resource.get() : nullptr, before.view.get(), backWidth_, backHeight_, last, &windowPass_.viewport);
+		DrawFinal(*shown, windowPass_.compare ? Received() : nullptr, before.view.get(), backWidth_, backHeight_, last, &windowPass_.viewport);
 		if(still)
 			DrawShade(before.view.get());
 		backdropBefore_ = std::move(before);

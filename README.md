@@ -90,14 +90,14 @@ What it takes, measured against 0.8.4 on the same PC (Ryzen 9 9950X, RTX 5080, 2
 
 | | 0.8.4 | 1.0 |
 | --- | --- | --- |
-| Memory reserved, on the home | 433 MB | 328 MB |
-| Video memory, on the home | 272 MB | 195 MB |
-| Memory reserved, in the picture settings | 686 MB | 488 MB |
-| Memory reserved by the page, in a game | 282 MB | 212 MB |
-| Work for a change of page (settings, home, controls) | 27, 21, 27 ms | 20, 5, 5 ms |
-| First picture of the interface after the launch | 0.31 s | 0.29 s |
+| Memory reserved, on the home | 434 MB | 343 MB |
+| Video memory, on the home | 272 MB | 201 MB |
+| Memory reserved, in the picture settings | 665 MB | 504 MB |
+| Memory in use by the page, in a game | 90 MB | 64 MB |
+| Work for a change of page (settings, home, controls) | 32, 19, 26 ms | 10, 6, 5 ms |
+| First picture of the interface after the launch | 0.32 s | 0.30 s |
 
-After a game, NVIDIA's libraries are given back three seconds later: the program goes from about 970 MB reserved to 420. While you play and the interface has nothing to show, its page is put out of the way altogether; it is back 4 ms after being called.
+After a game, NVIDIA's libraries are given back three seconds later: the program goes from about 970 MB reserved to 410. While you play and the interface has nothing to show, its page is put out of the way altogether; it is back 4 ms after being called.
 
 ## About 4K
 

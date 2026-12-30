@@ -1626,7 +1626,7 @@ bool Renderer::DrawToWindow(const Target &picture)
 		device_->Context()->ClearRenderTargetView(target, black);
 	}
 	windowPass_.params.extra[3] = static_cast<float>(shownPictures_ % 61);
-	DrawFinal(picture, windowPass_.compare ? rgb_.resource.get() : nullptr, target, backWidth_, backHeight_, windowPass_.params, &windowPass_.viewport);
+	DrawFinal(picture, windowPass_.compare ? Received() : nullptr, target, backWidth_, backHeight_, windowPass_.params, &windowPass_.viewport);
 	if(stillShown_ && !outputHdr_)
 		DrawShade(target);
 	return true;
@@ -4336,7 +4336,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 	if(method == "sharp")
 		sharpen = std::max(sharpen, 0.5f);
 	last.misc[0] = sharpen;
-	last.misc[1] = config.compare ? std::clamp(config.compareSplit, 0.02f, 0.98f) : -1.0f;
+	last.misc[1] = !config.compare ? -1.0f : stillShown_ ? std::clamp(config.compareSplit, 0.0f, 1.0f) : std::clamp(config.compareSplit, 0.02f, 0.98f);
 	last.extra[2] = enlarged ? 1.0f : 0.0f;
 	last.look[0] = static_cast<float>(std::clamp(config.shadows, -50, 50)) / 50.0f;
 	last.look[1] = static_cast<float>(std::clamp(config.highlights, -50, 50)) / 50.0f;
@@ -4347,6 +4347,7 @@ void Renderer::DrawFrame(AVFrame *frame)
 	last.look2[0] = tabled ? static_cast<float>(std::clamp(config.tableStrength, 0, 100)) / 100.0f : 0.0f;
 	last.look2[1] = tabled ? static_cast<float>(config.table->size) : 2.0f;
 	last.look2[2] = static_cast<float>(std::clamp(config.grain, 0, 100)) / 100.0f;
+	last.look2[3] = stillShown_ ? 1.0f : 0.0f;
 	const D3D11_VIEWPORT viewport{ static_cast<float>(dest.left), static_cast<float>(dest.top), static_cast<float>(shownWidth),
 		static_cast<float>(shownHeight), 0.0f, 1.0f };
 	windowPass_ = WindowPass{ last, viewport, bars, config.compare, true };

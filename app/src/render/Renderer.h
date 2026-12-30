@@ -505,6 +505,9 @@ private:
 	void ReportRefreshes();
 	/// The final pass of one picture into the window's next buffer.
 	bool DrawToWindow(const Target &picture);
+	/// The other side of the comparison: the stream's own picture. In the settings of the picture
+	/// that is the one before the clean-up too (the two are exchanged when there is one).
+	ID3D11ShaderResourceView *Received() const { return (stillShown_ && clean_.resource ? clean_ : rgb_).resource.get(); }
 	/// The final pass of one picture into any target, with what it needs of that picture.
 	void DrawFinal(const Target &picture, ID3D11ShaderResourceView *beside, ID3D11RenderTargetView *target, int width, int height, const ShaderParams &params,
 			const D3D11_VIEWPORT *viewport);

@@ -23,7 +23,9 @@ cbuffer Params : register(b0)
 	                  // final: z: 1 when tex0 is enlarged by this pass (zoom), w: a number that changes every frame
 	float4 look;      // final: x: shadows, y: highlights, z: vibrance (-1..1 each), w: clarity 0..1
 	                  // clean: x: the largest difference that counts as the encoder's
-	float4 look2;     // final: x: share of the colour table 0..1, y: its size, z: film grain 0..1
+	float4 look2;     // final: x: share of the colour table 0..1, y: its size, z: film grain 0..1,
+	                  //        w: 1 = the comparison of the settings: the stream's own picture is at the
+	                  //           left of the split, and the interface draws the line
 };
 
 Texture2D tex0 : register(t0);
@@ -482,7 +484,11 @@ float4 PSFinal(VSOut i) : SV_Target
 {
 	float3 c;
 	bool compare = misc.y >= 0.0;
-	if(compare && i.uv.x > misc.y)
+	bool settings = look2.w > 0.5;
+	// (what was received, as it is: none of what is set below is on it)
+	if(compare && settings && i.uv.x < misc.y)
+		return float4(tex1.SampleLevel(sampLinear, i.uv, 0).rgb, 1);
+	if(compare && !settings && i.uv.x > misc.y)
 	{
 		c = tex1.SampleLevel(sampLinear, i.uv, 0).rgb;
 		// The stream's own picture is SDR while the output is HDR10 (RTX Video
@@ -545,7 +551,7 @@ float4 PSFinal(VSOut i) : SV_Target
 	}
 	// The dividing line: white, which in an HDR10 picture means the level of
 	// SDR white and not the brightest value there is.
-	if(compare && abs(i.uv.x - misc.y) < dstSize.z * 1.5)
+	if(compare && !settings && abs(i.uv.x - misc.y) < dstSize.z * 1.5)
 		c = dir.y > 0.0 ? LinearToPQ((dir.y / 10000.0).xxx) : float3(1, 1, 1);
 
 	c = (c - 0.5) * adjust.y + 0.5 + adjust.x;

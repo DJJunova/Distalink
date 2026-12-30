@@ -54,7 +54,7 @@ Version 1.0.
 2. Pour une PlayStation, sur la PS5 : **Paramètres > Système > Lecture à distance > Activer la Lecture à distance**. Pour pouvoir la réveiller depuis le PC, coche aussi, dans **Paramètres > Système > Gestion de l'alimentation > Fonctionnalités disponibles en mode repos**, « Rester connecté à Internet » et « Activer la mise en marche de la PS5 depuis le réseau ».
 3. Dans Distalink, connecte-toi à ton compte PlayStation Network. La fenêtre qui s'ouvre affiche la page de Sony ; Distalink ne voit jamais ton mot de passe, il ne garde que l'identifiant du compte et les jetons de session, chiffrés pour ton compte Windows.
 4. Appaire la console : sur la PS5, **Paramètres > Système > Lecture à distance > Associer un appareil** affiche un code à 8 chiffres, à saisir dans Distalink.
-5. Clique sur **Se connecter**.
+5. Clique sur **Jouer**.
 
 Une Xbox ne s'appaire pas : connecte ton compte Microsoft, ses consoles arrivent dans la liste (voir [Xbox](#xbox) plus bas).
 
@@ -77,7 +77,7 @@ Distalink joue aussi sur une Xbox One ou Series X|S, chez toi comme ailleurs, pa
 
 1. Sur la console : **Paramètres > Appareils et connexions > Fonctionnalités à distance**, coche « Activer les fonctionnalités à distance ». Pour pouvoir l'allumer depuis le PC, choisis le mode d'alimentation « Veille » (mise en route instantanée).
 2. Dans Distalink, **Ajouter une console > Relier mon compte Microsoft** affiche un code : ouvre microsoft.com/link, entre le code et connecte-toi avec le compte de ta Xbox. Distalink ne voit jamais ton mot de passe ; il garde, chiffré pour ton compte Windows, le jeton qui renouvelle la connexion.
-3. Tes Xbox apparaissent dans la liste des consoles, avec leur état (allumée, en veille, éteinte). **Se connecter**, ou **Réveiller et jouer** pour une console en veille.
+3. Tes Xbox apparaissent dans la liste des consoles, avec leur état (allumée, en veille, éteinte). **Jouer**, ou **Réveiller et jouer** pour une console en veille.
 
 Ce que la console envoie : du H.264 en 1080p ou 720p à 60 images par seconde, selon le profil (Flux) ; le débit du profil est un plafond. L'image passe ensuite par les mêmes réglages que celle d'une PS5 (mise à l'échelle 4K, génération d'images, HUD). La manette est vue comme une manette Xbox : croix A, rond B, carré X, triangle Y, Options Menu, Create (ou le clic du pavé tactile) Affichage, PS le bouton Xbox. Hors de chez toi, si la connexion échoue, ouvre les ports 9002 et 3074 vers la console sur ta box.
 
@@ -246,7 +246,7 @@ La sensibilité finale dépend aussi de celle que le jeu applique lui-même au g
 
 Trois endroits : **Jouer**, **Réglages**, **Captures**. L'accueil montre une console à la fois, sur la dernière image de son jeu : Distalink en garde une à la fin de chaque partie, sur ton PC et nulle part ailleurs (**Réglages > Apparence** permet de ne pas le faire, ou d'y mettre une autre image). Un bouton suffit pour y retourner ; les autres consoles sont en bas.
 
-À côté des consoles, tes derniers jeux joués, avec leur image officielle, d'après l'historique de ton compte PlayStation ou Xbox. Pour PlayStation, relie la liste une fois depuis l'accueil : l'accord se donne sur la page de Sony. Celle de l'Xbox vient avec ton compte Microsoft. La liste est demandée au démarrage de Distalink, après une partie et quand tu reviens à sa fenêtre, jamais pendant un flux ; elle est gardée sur ton PC avec les images, et le mode streamer la cache. Aucun des deux services ne laisse un autre programme lancer un jeu : en choisir un t'emmène sur la console. **Réglages > Apparence** permet de tout couper, ce qui efface ce qui était gardé.
+À côté des consoles, tes derniers jeux joués, avec leur image officielle, d'après l'historique de ton compte PlayStation ou Xbox. Pour PlayStation, relie la liste une fois depuis l'accueil : l'accord se donne sur la page de Sony. Celle de l'Xbox vient avec ton compte Microsoft. La liste est demandée au démarrage de Distalink, après une partie et quand tu reviens à sa fenêtre, jamais pendant un flux ; elle est gardée sur ton PC avec les images, et le mode diffusion la cache. Aucun des deux services ne laisse un autre programme lancer un jeu : en choisir un t'emmène sur la console. **Réglages > Apparence** permet de tout couper, ce qui efface ce qui était gardé.
 
 À la manette, les flèches ou le stick gauche déplacent, le bouton du bas valide, celui de droite revient en arrière, L1 et R1 passent d'un endroit à l'autre, le stick droit fait défiler. Celui de gauche ouvre les options de la console. Pendant le jeu, L1 + R1 + L3 + R3 (ou Ctrl+Maj+M) ouvre le menu : cinq choses à régler en bas de l'image, quelques lignes pour chacune, et le jeu reste visible. Un bouton pressé pour l'interface n'est jamais envoyé au jeu.
 
@@ -256,14 +256,14 @@ L'image derrière l'interface n'est pas celle de la page : c'est le moteur vidé
 
 | | 0.8.4 | 1.0 |
 | --- | --- | --- |
-| Mémoire réservée, à l'accueil | 433 Mo | 328 Mo |
-| Mémoire vidéo, à l'accueil | 272 Mo | 195 Mo |
-| Mémoire réservée, dans les réglages de l'image | 686 Mo | 488 Mo |
-| Mémoire réservée par la page, en jeu | 282 Mo | 212 Mo |
-| Travail pour un changement de page (réglages, accueil, commandes) | 27, 21, 27 ms | 20, 5, 5 ms |
-| Première image de l'interface après le lancement | 0,31 s | 0,29 s |
+| Mémoire réservée, à l'accueil | 434 Mo | 343 Mo |
+| Mémoire vidéo, à l'accueil | 272 Mo | 201 Mo |
+| Mémoire réservée, dans les réglages de l'image | 665 Mo | 504 Mo |
+| Mémoire occupée par la page, en jeu | 90 Mo | 64 Mo |
+| Travail pour un changement de page (réglages, accueil, commandes) | 32, 19, 26 ms | 10, 6, 5 ms |
+| Première image de l'interface après le lancement | 0,32 s | 0,30 s |
 
-- **Après une partie**, les bibliothèques de NVIDIA sont rendues au bout de trois secondes : le programme passe d'environ 970 Mo réservés à 420. Leurs réseaux restent chargés, à dessein : les décharger laissait derrière eux une centaine de mégaoctets à chaque partie.
+- **Après une partie**, les bibliothèques de NVIDIA sont rendues au bout de trois secondes : le programme passe d'environ 970 Mo réservés à 410. Leurs réseaux restent chargés, à dessein : les décharger laissait derrière eux une centaine de mégaoctets à chaque partie.
 - **Pendant le jeu**, quand l'interface n'a rien à montrer (HUD masqué, pointeur immobile), sa page est retirée : plus d'image à garder pour elle, plus rien à calculer. Elle est de retour 4 ms après avoir été appelée.
 - **Les captures** sont montrées en petit : Distalink en fait une version réduite une seule fois, au lieu de faire relire à la page des fichiers de plusieurs mégaoctets.
 - **Au défilement**, à 240 Hz, aucune image n'est en retard (vérifié sur les pages les plus longues).
@@ -371,7 +371,7 @@ Il faut une GeForce série 900 ou plus récente et un pilote NVIDIA 455 ou plus 
 Ce que l'application fait pour que rien n'attende inutilement, et ce que cela coûte, mesuré sur un Ryzen 9 9950X et une RTX 5080 :
 
 - **Fils prioritaires.** Le fil qui lit le flux et remet images et son, celui qui envoie l'état de la manette à la console et celui qui lit les manettes passent devant le travail ordinaire quand le processeur est occupé ; le fil d'affichage l'était déjà. Ils travaillent par à-coups très brefs : rien d'autre n'en est ralenti. Chaque fil de la bibliothèque de protocole porte aussi un nom, lisible dans un profil ou un rapport d'incident.
-- **Démarrage.** Le pilote graphique et le navigateur de l'interface (WebView2) sont ce qui prend le plus de temps : ils démarrent tous les deux dès le premier instant, chacun de son côté, et tout le reste se met en place pendant ce temps. La fenêtre n'attend ni l'un ni l'autre : elle s'ouvre 0,06 s après le lancement, au lieu de 0,19 avec la 0.7.4, dans la couleur du fond de l'interface, qui s'y dessine 0,29 s après le lancement. Les manettes et le son (SDL) s'initialisent sur leur propre fil.
+- **Démarrage.** Le pilote graphique et le navigateur de l'interface (WebView2) sont ce qui prend le plus de temps : ils démarrent tous les deux dès le premier instant, chacun de son côté, et tout le reste se met en place pendant ce temps. La fenêtre n'attend ni l'un ni l'autre : elle s'ouvre 0,06 s après le lancement, au lieu de 0,19 avec la 0.7.4, dans la couleur du fond de l'interface, qui s'y dessine 0,30 s après le lancement. Les manettes et le son (SDL) s'initialisent sur leur propre fil.
 - **En arrière-plan.** Le clavier et la souris bruts ne sont demandés à Windows que pendant que la fenêtre est active : avant, chaque mouvement de souris réveillait l'application tant qu'elle était ouverte, même réduite. Fenêtre réduite, les images du flux ne sont plus ni agrandies ni dessinées (depuis la 0.7.3 ; Windows ne signalait pas toujours que la fenêtre n'était plus visible) : avec DLSS, la carte graphique redescend de 86 à 28 W. La vigie reçoit toujours les siennes. Pendant un flux, le journal n'est plus envoyé ligne par ligne à la page, qui ne l'affiche pas à ce moment-là (elle demande les dernières lignes quand on ouvre le journal).
 - **Coût pendant un flux.** Lecture d'un flux de test 1080p60 HEVC à 100 Mb/s agrandi par DLSS (modèle L) dans une fenêtre de 3154 × 1772, HUD masqué : 4,6 % d'un cœur pour l'application, 0,3 % pour l'interface, 60 images par seconde sans image perdue. Au repos sur l'accueil : 0,3 % d'un cœur (la mémoire est dans [L'interface](#linterface)).
 
